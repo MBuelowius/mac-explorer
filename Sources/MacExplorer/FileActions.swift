@@ -1,0 +1,198 @@
+import AppKit
+import ExplorerCore
+import UniformTypeIdentifiers
+
+extension FileTag {
+    @MainActor var image: NSImage {
+        let colors: [NSColor] = [.secondaryLabelColor, .systemGray, .systemGreen, .systemPurple, .systemBlue, .systemYellow, .systemRed, .systemOrange]
+        return NSImage(systemSymbolName: "tag.fill", accessibilityDescription: name)!.withSymbolConfiguration(.init(paletteColors: [colors[min(max(color, 0), 7)]]))!
+    }
+}
+
+@MainActor
+extension ExplorerWindow {
+    func newItemsMenu() -> NSMenu {
+        let menu = NSMenu(title: "New")
+        menu.addItem(withTitle: "Folder…", action: #selector(newFolder(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        for template in FileTemplate.allCases {
+            let item = menu.addItem(withTitle: template.rawValue, action: #selector(newFile(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = template
+            item.image = NSWorkspace.shared.icon(for: UTType(filenameExtension: URL(fileURLWithPath: template.filename).pathExtension) ?? .data)
+            item.image?.size = NSSize(width: 16, height: 16)
+        }
+        return menu
+    }
+
+    func fileContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let selected = browser.selected
+        if !selected.isEmpty {
+            menu.addItem(withTitle: "Open", action: #selector(openSelection(_:)), keyEquivalent: "")
+            let openWith = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+            openWith.submenu = openWithMenu()
+            menu.addItem(openWith)
+            menu.addItem(withTitle: "Quick Look", action: #selector(quickLook(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Share…", action: #selector(shareItems(_:)), keyEquivalent: "")
+            let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
+            tags.submenu = tagsMenu()
+            menu.addItem(tags)
+            menu.addItem(.separator())
+            for (title, action) in [("Cut", #selector(cut(_:))), ("Copy", #selector(copy(_:))), ("Paste", #selector(paste(_:))), ("Rename…", #selector(renameItem(_:))), ("Duplicate", #selector(duplicateItems(_:))), ("Move to Trash…", #selector(trashItems(_:)))] {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            }
+            if selected.count == 1, selected[0].canBrowse {
+                menu.addItem(withTitle: "Open Folder in New Tab", action: #selector(openFolderTab(_:)), keyEquivalent: "")
+                menu.addItem(withTitle: "Add to Favorites", action: #selector(pinSelection(_:)), keyEquivalent: "")
+            }
+            menu.addItem(withTitle: "Copy Path", action: #selector(copyPath(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Show in Finder", action: #selector(revealInFinder(_:)), keyEquivalent: "")
+        } else {
+            let new = NSMenuItem(title: "New", action: nil, keyEquivalent: "")
+            new.submenu = newItemsMenu()
+            menu.addItem(new)
+            menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Refresh", action: #selector(refresh(_:)), keyEquivalent: "")
+        }
+        menu.addItem(.separator())
+        let terminal = NSMenuItem(title: "Open in Terminal", action: nil, keyEquivalent: "")
+        terminal.submenu = terminalMenu()
+        menu.addItem(terminal)
+        for item in menu.items where item.action != nil { item.target = self }
+        return menu
+    }
+
+    @objc func openFolderTab(_ sender: Any?) { if let folder = browser.selected.first, folder.canBrowse { application.openLocation(folder.url, tab: true) } }
+    @objc func pinSelection(_ sender: Any?) { application.insertFavorites(browser.selected.filter(\.canBrowse).map(\.url)) }
+
+    func openWithMenu() -> NSMenu {
+        let menu = NSMenu(title: "Open With")
+        let urls = browser.selected.map(\.url)
+        if let first = urls.first {
+            let defaultApp = NSWorkspace.shared.urlForApplication(toOpen: first)
+            let choices = NSWorkspace.shared.urlsForApplications(toOpen: first).filter { app in urls.dropFirst().allSatisfy { NSWorkspace.shared.urlsForApplications(toOpen: $0).contains(app) } }
+            for app in choices {
+                let title = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "") + (app == defaultApp ? " (default)" : "")
+                let item = menu.addItem(withTitle: title, action: #selector(openInApplication(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = app
+                item.image = NSWorkspace.shared.icon(forFile: app.path)
+                item.image?.size = NSSize(width: 16, height: 16)
+            }
+            if !choices.isEmpty { menu.addItem(.separator()) }
+        }
+        menu.addItem(withTitle: "Other Application…", action: #selector(openWith(_:)), keyEquivalent: "").target = self
+        return menu
+    }
+    @objc func openInApplication(_ sender: NSMenuItem) { launchFiles(browser.selected.map(\.url), application: sender.representedObject as! URL) }
+    private func launchFiles(_ urls: [URL], application: URL) {
+        NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init()) { [weak self] _, error in
+            Task { @MainActor in
+                if let error { self?.showError(error) }
+                else { for url in urls { self?.application.recordRecent(url) } }
+            }
+        }
+    }
+    @objc func openWith(_ sender: Any?) {
+        let entries = browser.selected
+        guard !entries.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.prompt = "Open"
+        panel.title = "Choose an Application"
+        let always = NSButton(checkboxWithTitle: "Always use this application for \(entries[0].kind) files", target: nil, action: nil)
+        always.isEnabled = !entries[0].isDirectory && entries.allSatisfy { $0.typeIdentifier == entries[0].typeIdentifier }
+        panel.accessoryView = always
+        panel.beginSheetModal(for: window!) { [weak self] response in
+            guard response == .OK, let app = panel.url, let self else { return }
+            let urls = entries.map(\.url)
+            if always.state == .on {
+                NSWorkspace.shared.setDefaultApplication(at: app, toOpenContentTypeOfFileAt: urls[0]) { error in
+                    Task { @MainActor in if let error { self.showError(error) } else { self.launchFiles(urls, application: app) } }
+                }
+            } else { self.launchFiles(urls, application: app) }
+        }
+    }
+
+    func terminalMenu() -> NSMenu {
+        let menu = NSMenu(title: "Open in Terminal")
+        menu.addItem(withTitle: "Open in \(application.terminalName)", action: #selector(openTerminal(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        for url in application.terminalApps {
+            let title = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            let item = menu.addItem(withTitle: title, action: #selector(openInTerminalApp(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.image = NSWorkspace.shared.icon(forFile: url.path)
+            item.image?.size = NSSize(width: 16, height: 16)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Choose Another Terminal…", action: #selector(ExplorerApp.chooseTerminal(_:)), keyEquivalent: "").target = application
+        menu.addItem(withTitle: "Set Preferred Terminal…", action: #selector(ExplorerApp.showSettings(_:)), keyEquivalent: "").target = application
+        return menu
+    }
+    @objc func openInTerminalApp(_ sender: NSMenuItem) { openTerminalApplication(sender.representedObject as! URL) }
+    func openTerminalApplication(_ app: URL) {
+        let entry = browser.selected.count == 1 ? browser.selected[0] : nil
+        guard let folder = entry.map({ $0.canBrowse ? $0.url : $0.url.deletingLastPathComponent() }) ?? history.current else { return }
+        NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
+            if let error { Task { @MainActor in self?.showError(error) } }
+        }
+    }
+
+    func tagsMenu() -> NSMenu {
+        let menu = NSMenu(title: "Tags")
+        for tag in application.knownTags {
+            let item = menu.addItem(withTitle: tag.name, action: #selector(toggleTag(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tag
+            item.image = tag.image
+            let counts = browser.selected.filter { $0.tags.contains(where: { $0.name == tag.name }) }.count
+            item.state = counts == browser.selected.count ? .on : counts > 0 ? .mixed : .off
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Edit Tags…", action: #selector(editTags(_:)), keyEquivalent: "").target = self
+        return menu
+    }
+    @objc func toggleTag(_ sender: NSMenuItem) {
+        let tag = sender.representedObject as! FileTag
+        let entries = browser.selected
+        let remove = entries.allSatisfy { $0.tags.contains { $0.name == tag.name } }
+        applyTags(entries.map { entry in (entry.url, entry.tags.filter { $0.name != tag.name } + (remove ? [] : [tag])) })
+    }
+    @objc func editTags(_ sender: Any?) {
+        let entries = browser.selected
+        guard let first = entries.first else { return }
+        let common = first.tags.filter { tag in entries.allSatisfy { $0.tags.contains { $0.name == tag.name } } }
+        let alert = NSAlert()
+        alert.messageText = entries.count == 1 ? "Tags for \(first.name)" : "Tags for \(entries.count) items"
+        alert.informativeText = "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."
+        alert.addButton(withTitle: "Save Tags")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTokenField(frame: NSRect(x: 0, y: 0, width: 380, height: 26))
+        field.objectValue = common.map(\.name)
+        field.setAccessibilityLabel("File tags")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window!) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            field.validateEditing()
+            let names = (field.objectValue as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let requested = names.map { name in self.application.knownTags.first { $0.name == name } ?? FileTag(name) }
+            self.applyTags(entries.map { entry in (entry.url, entry.tags.filter { tag in !common.contains { $0.name == tag.name } && !names.contains(tag.name) } + requested) })
+        }
+    }
+    private func applyTags(_ changes: [(URL, [FileTag])]) {
+        application.runOperation { [application] in
+            var failures: [String] = []
+            for (url, tags) in changes {
+                do { try await Task.detached { try FileTags.write(tags, to: url) }.value; application.rememberTags(tags) }
+                catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            if !failures.isEmpty { throw NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: failures.joined(separator: "\n")]) }
+        }
+    }
+    @objc func filterTag(_ sender: NSMenuItem) { options.tag = sender.representedObject as? String; refresh(nil) }
+}

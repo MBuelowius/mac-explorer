@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:mac-explorer}",
+            "name": "Debug MacExplorer",
+            "target": "MacExplorer",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacExplorer"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:mac-explorer}",
+            "name": "Release MacExplorer",
+            "target": "MacExplorer",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacExplorer"
+        }
+    ]
+}
