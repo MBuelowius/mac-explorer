@@ -181,16 +181,16 @@ private struct ActivityView: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 20) {
+                ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 8) {
                     if let record = state.records.first(where: { $0.id == state.activeID }) {
                         let finished = record.items.filter { $0.outcome != .running }.count
                         Text(state.isStopping ? "Stopping the operation…" : "\(record.title) · \(finished) of \(record.items.count) items finished").font(.callout)
-                        ProgressView(value: Double(finished), total: Double(max(1, record.items.count))).accessibilityLabel("Items finished")
                     } else {
                         Text(state.isStopping ? "Stopping the operation…" : "Preparing file operation…").font(.callout)
-                        ProgressView().progressViewStyle(.linear)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button(state.isStopping ? "Stopping…" : "Stop", action: state.stop)
                     .disabled(state.isStopping).controlSize(.regular)
                     .help("Stop the operation. Items already completed are kept.").accessibilityLabel("Stop file operation")
@@ -233,8 +233,16 @@ private struct ActivityEntry: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: 12) {
+                ActivityOperationProgress(record: record, isActive: isActive)
                 HStack(spacing: 12) {
-                    Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if isActive {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text("\(duration(from: record.started, to: context.date)) elapsed")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     Spacer(minLength: 4)
                     if let singleItem { ActivityReveal(item: singleItem) }
                     Button {
@@ -285,6 +293,37 @@ private struct ActivityEntry: View {
     }
 }
 
+private struct ActivityOperationProgress: View {
+    let record: OperationRecord
+    let isActive: Bool
+
+    private var finished: Int { isActive ? record.items.filter { $0.outcome != .running }.count : record.completed }
+    private var indeterminate: Bool { isActive && record.items.count == 1 && finished == 0 }
+    private var label: String { "\(finished) of \(record.items.count) \(isActive ? "items finished" : "completed")" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(label)
+                Spacer()
+                if !indeterminate {
+                    Text("\(finished * 100 / max(1, record.items.count))%")
+                        .monospacedDigit()
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if indeterminate {
+                ProgressView().progressViewStyle(.linear)
+                    .accessibilityLabel("Processing \(record.items[0].source.lastPathComponent)")
+            } else {
+                ProgressView(value: Double(finished), total: Double(max(1, record.items.count)))
+                    .tint(isActive ? Color.accentColor : Color(nsColor: .systemGreen))
+                    .accessibilityLabel(label)
+            }
+        }
+    }
+}
+
 private struct ActivityFileRow: View {
     let item: OperationItem
     let isCurrent: Bool
@@ -309,6 +348,10 @@ private struct ActivityFileRow: View {
                 Spacer(minLength: 8)
                 Text(status).font(.caption).foregroundStyle(item.outcome == .failed ? Color(nsColor: .systemRed) : .secondary)
                 ActivityReveal(item: item)
+            }
+            if isCurrent && item.outcome == .running {
+                ProgressView().progressViewStyle(.linear)
+                    .accessibilityLabel("Processing \(item.source.lastPathComponent)")
             }
             if let message = item.message { ActivityMessage(message: message) }
             DisclosureGroup("Locations", isExpanded: $expanded) { ActivityPaths(item: item).padding(.top, 8) }
@@ -395,7 +438,7 @@ private func duration(from start: Date, to end: Date) -> String {
 }
 
 private func itemSummary(_ record: OperationRecord) -> String {
-    let counts: [(ItemOutcome, String)] = [(.completed, "completed"), (.failed, "failed"), (.skipped, "skipped"), (.cancelled, "stopped")]
+    let counts: [(ItemOutcome, String)] = [(.failed, "failed"), (.skipped, "skipped"), (.cancelled, "stopped")]
     return counts.compactMap { outcome, label in
         let count = record.items.filter { $0.outcome == outcome }.count
         return count > 0 ? "\(count) \(label)" : nil

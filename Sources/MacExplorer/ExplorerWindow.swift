@@ -42,6 +42,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         super.init(window: window)
         window.title = "Home"
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.toolbarStyle = .expanded
         window.tabbingMode = .disallowed
         window.tabbingIdentifier = "MacExplorer"
@@ -70,6 +71,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         let toolbar = NSToolbar(identifier: "ExplorerNavigation")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        toolbar.sizeMode = .small
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         let accessory = NSTitlebarAccessoryViewController()
@@ -82,8 +84,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         header.view = headerTabs
         window.addTitlebarAccessoryViewController(header)
         window.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(updateChromeAlignment(_:)), name: NSSplitView.didResizeSubviewsNotification, object: splits.splitView)
         window.center()
-        headerTabs.frame.size.width = window.frame.width
         address.navigate = { [weak self] in self?.navigate($0) }
         address.invalid = { [weak self] in self?.showError($0) }
         sidebar.navigate = { [weak self] url in if let url { self?.navigate(url) } else { self?.showHome() } }
@@ -117,10 +119,21 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     required init?(coder: NSCoder) { fatalError("Programmatic window") }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("new"), .init("view"), .init("more"), .flexibleSpace, .init("search")]
+        [.init("sidebar"), .init("new"), .init("view"), .init("more"), .flexibleSpace, .init("search")]
     }
+
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "sidebar" {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Sidebar"
+            item.toolTip = "Show or hide the sidebar"
+            item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle sidebar")
+            item.target = self
+            item.action = #selector(toggleSidebar(_:))
+            return item
+        }
         if ["new", "view", "more"].contains(id.rawValue) {
             let definitions = ["new": ("New", "plus"), "view": ("View", "list.bullet"), "more": ("Actions", "ellipsis")]
             let definition = definitions[id.rawValue]!
@@ -148,7 +161,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func makeAddressRow() -> NSView {
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1240, height: 42))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 40))
         address.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(address)
         NSLayoutConstraint.activate([
@@ -157,6 +170,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             address.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
         return content
+    }
+
+    @objc private func updateChromeAlignment(_ notification: Notification? = nil) {
+        let collapsed = splits.splitViewItems[0].isCollapsed
+        let width = collapsed ? 0 : sidebar.view.frame.width
+        if abs(headerTabs.sidebarWidth - width) > 0.5 { headerTabs.sidebarWidth = width }
     }
 
     private func makeMenu(_ identifier: String) -> NSMenu {
@@ -398,7 +417,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     @objc func goUp(_ sender: Any?) { if let current = history.current, current.path != "/" { navigate(current.deletingLastPathComponent()) } }
     @objc func goHome(_ sender: Any?) { showHome() }
     @objc func toggleInspector(_ sender: Any?) { inspectorItem.isCollapsed.toggle(); validateCommands() }
-    @objc func toggleSidebar(_ sender: Any?) { splits.splitViewItems[0].isCollapsed.toggle() }
+    @objc func toggleSidebar(_ sender: Any?) { splits.splitViewItems[0].isCollapsed.toggle(); updateChromeAlignment() }
     @objc func showDetails(_ sender: Any?) { browser.icons = false; validateCommands(); application.saveSession() }
     @objc func showIcons(_ sender: Any?) { browser.icons = true; validateCommands(); application.saveSession() }
     @objc func toggleHidden(_ sender: Any?) { options.showHidden.toggle(); refresh(nil) }
@@ -668,7 +687,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         application.refreshTabHeaders()
     }
     func windowDidResize(_ notification: Notification) {
-        headerTabs.frame.size.width = window!.frame.width
+        headerTabs.needsLayout = true
+        updateChromeAlignment()
         validateCommands()
     }
     func windowWillClose(_ notification: Notification) { headerTabs.stopTracking(); listingTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); application.remove(self) }

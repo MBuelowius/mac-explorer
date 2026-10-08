@@ -9,5 +9,13 @@ mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources"
 cp "$binary_directory/MacExplorer" "$application/Contents/MacOS/MacExplorer.next"
 mv -f "$application/Contents/MacOS/MacExplorer.next" "$application/Contents/MacOS/MacExplorer"
 cp Resources/Info.plist "$application/Contents/Info.plist"
+iconset="build/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" Resources/AppIcon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    retina_size=$((size * 2))
+    sips -z "$retina_size" "$retina_size" Resources/AppIcon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$application/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$application"
 print -r -- "$PWD/$application"

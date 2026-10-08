@@ -52,9 +52,9 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         let navigation = NSStackView(views: [back, forward, up])
-        navigation.spacing = 0
+        navigation.spacing = 2
         navigation.alignment = .centerY
-        navigation.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        navigation.widthAnchor.constraint(equalToConstant: 88).isActive = true
         navigation.setContentHuggingPriority(.required, for: .horizontal)
         for (button, title) in [(back, "Back"), (forward, "Forward"), (up, "Parent Folder"), (refresh, "Refresh")] {
             button.bezelStyle = .glass

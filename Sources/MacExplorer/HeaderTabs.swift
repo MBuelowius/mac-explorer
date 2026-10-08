@@ -37,6 +37,15 @@ final class HeaderTabs: NSView, NSMenuDelegate {
     private var contextTab: ExplorerWindow?
     private var fileHover: Task<Void, Never>?
     private var fileTarget: UUID?
+    private var contentStart: NSLayoutConstraint!
+    private var identityStart: NSLayoutConstraint!
+    private let identity = NSStackView()
+    var sidebarWidth: CGFloat = 210 {
+        didSet {
+            laidOutWidth = -1
+            needsLayout = true
+        }
+    }
     private var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
 
     override init(frame: NSRect) {
@@ -49,6 +58,20 @@ final class HeaderTabs: NSView, NSMenuDelegate {
         document.hover = { [weak self] point in self?.updateCloseButtons(at: point) }
         tabMenu.delegate = self
         scroll.documentView = document
+        let logo = NSImageView()
+        logo.image = NSApp.applicationIconImage
+        logo.image?.isTemplate = false
+        logo.imageScaling = .scaleProportionallyDown
+        logo.setAccessibilityElement(false)
+        logo.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        logo.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        let name = NSTextField(labelWithString: "Mac Explorer")
+        name.font = .systemFont(ofSize: 11, weight: .semibold)
+        name.textColor = .secondaryLabelColor
+        identity.addArrangedSubview(logo)
+        identity.addArrangedSubview(name)
+        identity.alignment = .centerY
+        identity.spacing = 5
         add.bezelStyle = .accessoryBarAction
         add.borderShape = .circle
         add.showsBorderOnlyWhileMouseInside = true
@@ -69,16 +92,19 @@ final class HeaderTabs: NSView, NSMenuDelegate {
         (allTabs.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         let actions = NSStackView(views: [allTabs, add])
         actions.alignment = .centerY
-        actions.spacing = 8
+        actions.spacing = 4
         for button in [allTabs, add] {
             button.widthAnchor.constraint(equalToConstant: 30).isActive = true
             button.heightAnchor.constraint(equalToConstant: 30).isActive = true
         }
-        for child in [scroll, actions] { child.translatesAutoresizingMaskIntoConstraints = false; addSubview(child) }
+        for child in [identity, scroll, actions] { child.translatesAutoresizingMaskIntoConstraints = false; addSubview(child) }
+        contentStart = scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: sidebarWidth + 12)
+        identityStart = identity.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 82)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24), scroll.trailingAnchor.constraint(equalTo: actions.leadingAnchor, constant: -12),
+            identityStart, identity.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            contentStart, scroll.trailingAnchor.constraint(equalTo: actions.leadingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.heightAnchor.constraint(equalToConstant: 32),
-            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -90), actions.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), actions.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
         ])
         insertion.wantsLayer = true
         insertion.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
@@ -135,12 +161,20 @@ final class HeaderTabs: NSView, NSMenuDelegate {
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
     override func layout() {
+        if let window {
+            // AppKit reserves the traffic-light area outside a top accessory's frame.
+            let origin = convert(.zero, to: nil).x
+            let width = window.frame.width - origin
+            if abs(frame.width - width) > 0.5 { frame.size.width = width }
+            identityStart.constant = max(0, 82 - origin)
+            contentStart.constant = max(210, sidebarWidth) + 12 - origin
+        }
         super.layout()
         if abs(bounds.width - laidOutWidth) > 0.5, !windows.isEmpty {
             arrangeTabs()
             document.scrollToVisible(tabFrames[windows.firstIndex(where: { $0 === selectedWindow })!])
         }
-        allTabs.isHidden = document.frame.width <= max(0, bounds.width - 156)
+        allTabs.isHidden = document.frame.width <= scroll.contentSize.width
     }
 
     func update(windows: [NSWindow], selected: NSWindow) {
@@ -160,8 +194,9 @@ final class HeaderTabs: NSView, NSMenuDelegate {
             button.isBordered = true
             button.showsBorderOnlyWhileMouseInside = window !== selected
             button.borderShape = .capsule
+            button.contentTintColor = window === selected ? .labelColor : .secondaryLabelColor
             button.controlSize = .regular
-            button.font = font
+            button.font = window === selected ? .systemFont(ofSize: 12, weight: .semibold) : font
             button.alignment = .left
             button.lineBreakMode = .byTruncatingMiddle
             button.imagePosition = .imageLeading
@@ -203,7 +238,7 @@ final class HeaderTabs: NSView, NSMenuDelegate {
 
     private func arrangeTabs() {
         laidOutWidth = bounds.width
-        let available = max(0, bounds.width - 156)
+        let available = max(0, scroll.contentSize.width)
         let maximum = max(100, min(220, (available - CGFloat(windows.count - 1) * 6) / CGFloat(windows.count)))
         tabFrames = []
         var x: CGFloat = 0
