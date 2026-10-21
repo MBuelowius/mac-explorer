@@ -336,7 +336,16 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         status.lineBreakMode = .byTruncatingMiddle
         status.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         status.toolTip = status.stringValue
-        activity.bezelStyle = .accessoryBarAction
+        activity.bezelStyle = .glass
+        activity.borderShape = .roundedRectangle
+        activity.controlSize = .regular
+        activity.font = .systemFont(ofSize: 12, weight: .medium)
+        activity.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: nil)
+        activity.imagePosition = .imageLeading
+        activity.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        activity.setAccessibilityLabel("File Activity")
+        activity.toolTip = "Show file activity"
+        activity.heightAnchor.constraint(equalToConstant: 28).isActive = true
         sizeSlider.isContinuous = true
         sizeSlider.target = self
         sizeSlider.action = #selector(changeSize(_:))

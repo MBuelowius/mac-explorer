@@ -98,7 +98,8 @@ final class HeaderTabs: NSView, NSMenuDelegate {
         add.bezelStyle = .accessoryBarAction
         add.borderShape = .circle
         add.showsBorderOnlyWhileMouseInside = true
-        add.controlSize = .small
+        add.controlSize = .regular
+        add.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
         add.setAccessibilityLabel("New tab")
         add.toolTip = "New tab — Command-T"
         allTabs.bezelStyle = .accessoryBarAction

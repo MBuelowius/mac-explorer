@@ -132,13 +132,22 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         search.searchField.sendsSearchStringImmediately = true
         search.searchField.setAccessibilityLabel("Search within the current folder")
         let sidebarToggle = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle sidebar")!, target: self, action: #selector(toggleSidebar(_:)))
-        sidebarToggle.bezelStyle = .glass
-        sidebarToggle.controlSize = .small
         sidebarToggle.setAccessibilityLabel("Toggle sidebar")
-        let activityToggle = NSButton(image: NSImage(systemSymbolName: "arrow.up.arrow.down.circle", accessibilityDescription: "File Activity")!, target: application, action: #selector(ExplorerApp.showActivity(_:)))
-        activityToggle.bezelStyle = .glass
-        activityToggle.controlSize = .small
+        sidebarToggle.toolTip = "Show or hide the sidebar"
+        let activityToggle = NSButton(image: NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "File Activity")!, target: application, action: #selector(ExplorerApp.showActivity(_:)))
         activityToggle.setAccessibilityLabel("File Activity")
+        activityToggle.toolTip = "Show file activity"
+        for button in [sidebarToggle, activityToggle] {
+            button.bezelStyle = .glass
+            button.borderShape = .circle
+            button.controlSize = .regular
+            button.imagePosition = .imageOnly
+            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 32),
+                button.heightAnchor.constraint(equalToConstant: 32)
+            ])
+        }
         let navigation = NSStackView(views: [sidebarToggle, address, search.searchField, activityToggle])
         navigationExtras = [sidebarToggle, search.searchField, activityToggle]
         navigation.detachesHiddenViews = true

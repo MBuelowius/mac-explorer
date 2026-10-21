@@ -67,8 +67,8 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         navigation.target = self
         navigation.action = #selector(navigateSegment(_:))
         for (index, button) in [back, forward, up, refresh].enumerated() {
-            navigation.setImage(button.image, forSegment: index)
-            navigation.setWidth(28, forSegment: index)
+            navigation.setImage(button.image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)), forSegment: index)
+            navigation.setWidth(30, forSegment: index)
             navigation.setToolTip(["Back", "Forward", "Parent Folder", "Refresh"][index], forSegment: index)
         }
         navigation.setContentHuggingPriority(.required, for: .horizontal)
@@ -80,9 +80,6 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         surface.addSubview(pathGlass)
         surface.addSubview(path)
         let navigationSurface = NSView()
-        let navigationGlass = ChromeGlassBackdrop(cornerRadius: 10)
-        navigationGlass.autoresizingMask = [.width, .height]
-        navigationSurface.addSubview(navigationGlass)
         navigationSurface.addSubview(navigation)
         locations.bezelStyle = .accessoryBarAction
         locations.isBordered = false

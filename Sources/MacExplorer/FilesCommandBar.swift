@@ -11,6 +11,7 @@ final class FilesCommandBar: NSView {
         let button: NSButton
         let menu: NSMenu?
         let context: Bool
+        let width: CGFloat
         var visible = true
     }
 
@@ -73,9 +74,10 @@ final class FilesCommandBar: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func configure(_ button: NSButton, title: String, symbol: String) {
-        button.title = ""
+        button.title = title == "New" ? "New" : ""
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        button.imagePosition = .imageOnly
+        button.imagePosition = title == "New" ? .imageLeading : .imageOnly
+        button.imageHugsTitle = true
         button.bezelStyle = .accessoryBarAction
         button.isBordered = true
         button.showsBorderOnlyWhileMouseInside = true
@@ -84,7 +86,7 @@ final class FilesCommandBar: NSView {
         button.focusRingType = .exterior
         button.contentTintColor = .labelColor
         button.font = .systemFont(ofSize: 13, weight: .medium)
-        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         button.setButtonType(.momentaryPushIn)
         button.toolTip = title
         button.setAccessibilityLabel(title)
@@ -103,7 +105,8 @@ final class FilesCommandBar: NSView {
             button.target = actionTarget
             button.action = action.map(NSSelectorFromString)
         }
-        commands.append(Command(title: title, button: button, menu: menu, context: context))
+        commands.append(Command(title: title, button: button, menu: menu, context: context,
+                                width: title == "New" ? 72 : buttonWidth))
         (context ? contextBackdrop : baseBackdrop).contentView.addSubview(button)
     }
 
@@ -162,26 +165,40 @@ final class FilesCommandBar: NSView {
         super.layout()
         let available = max(0, bounds.width - 16)
         let visible = commands.indices.filter { commands[$0].visible }
-        let fullWidth = CGFloat(visible.count) * (buttonWidth + gap) - gap + 12
+        let fullWidth = visible.reduce(CGFloat.zero) { $0 + commands[$1].width } + CGFloat(max(0, visible.count - 1)) * gap + 12
         let needsOverflow = fullWidth > available
-        let capacity = max(0, Int((available + gap) / (buttonWidth + gap)) - (needsOverflow ? 1 : 0))
         // Match ContextCommandBar.IsDynamicOverflowEnabled: retain base commands
         // first, then move context commands into a native menu rather than clipping.
         let priority = visible.filter { !commands[$0].context } + visible.filter { commands[$0].context }
-        let retained = Set(priority.prefix(needsOverflow ? capacity : visible.count))
+        var retained = Set<Int>()
+        var used: CGFloat = 0
+        let budget = needsOverflow ? max(0, available - buttonWidth - gap - 12) : available
+        for index in priority {
+            let width = commands[index].width + (retained.isEmpty ? 0 : gap)
+            if !needsOverflow || used + width <= budget {
+                retained.insert(index)
+                used += width
+            }
+        }
         overflowIndices = visible.filter { !retained.contains($0) }
         for index in commands.indices { commands[index].button.isHidden = !retained.contains(index) }
         let left = visible.filter { retained.contains($0) && commands[$0].context }
         let right = visible.filter { retained.contains($0) && !commands[$0].context }
         let y = max(0, (bounds.height - 28) / 2)
-        let leftFrames = left.indices.map { offset in
-            NSRect(x: 8 + CGFloat(offset) * (buttonWidth + gap), y: y, width: buttonWidth, height: 28)
+        var leftX: CGFloat = 8
+        let leftFrames = left.map { index in
+            let frame = NSRect(x: leftX, y: y, width: commands[index].width, height: 28)
+            leftX = frame.maxX + gap
+            return frame
         }
         overflowButton.isHidden = overflowIndices.isEmpty
         let overflowWidth: CGFloat = overflowIndices.isEmpty ? 0 : buttonWidth + gap
-        let rightX = bounds.width - 8 - overflowWidth - CGFloat(right.count) * (buttonWidth + gap) + (right.isEmpty ? 0 : gap)
-        let rightFrames = right.indices.map { offset in
-            NSRect(x: rightX + CGFloat(offset) * (buttonWidth + gap), y: y, width: buttonWidth, height: 28)
+        let rightWidth = right.reduce(CGFloat.zero) { $0 + commands[$1].width } + CGFloat(max(0, right.count - 1)) * gap
+        var rightX = bounds.width - 8 - overflowWidth - rightWidth
+        let rightFrames = right.map { index in
+            let frame = NSRect(x: rightX, y: y, width: commands[index].width, height: 28)
+            rightX = frame.maxX + gap
+            return frame
         }
         let overflowFrame = NSRect(x: max(0, bounds.width - 8 - buttonWidth), y: y,
                                    width: min(buttonWidth, bounds.width), height: min(28, bounds.height))
