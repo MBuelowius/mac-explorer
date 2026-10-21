@@ -12,9 +12,11 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var isOperating: Bool { operationTask != nil }
     private(set) var records: [OperationRecord] = []
     private var activityPanel: ActivityPanel?
+    private lazy var liveTransfer = TransferLiveActivity(showActivity: { [weak self] in self?.showActivity(nil) }, stop: { [weak self] in self?.cancelOperation(nil) })
     private var currentOperationID: UUID?
     private var isStoppingOperation = false
-    private var settingsPanel: NSPanel?
+    private var settingsPanel: NSWindow?
+    private var settingsController: ExplorerSettings?
     private var launching = true
     private var terminating = false
     private(set) var cloudDrives: [CloudDrive] = []
@@ -46,7 +48,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !apps.contains(terminalURL), FileManager.default.fileExists(atPath: terminalURL.path) { apps.append(terminalURL) }
         return apps
     }
-    var active: ExplorerWindow? { controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window === NSApp.mainWindow } ?? controllers.last }
+    var active: ExplorerWindow? { controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window === NSApp.mainWindow } ?? controllers.first { $0.window?.isVisible == true } ?? controllers.last }
 
     func locationTitle(for url: URL) -> String {
         if let drive = cloudDrives.first(where: { $0.url.path == url.path }) { return drive.title }
@@ -122,7 +124,12 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         file.addItem(withTitle: "Open With…", action: #selector(ExplorerWindow.openWith(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Tags…", action: #selector(ExplorerWindow.editTags(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Rename…", action: #selector(ExplorerWindow.renameItem(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Batch Rename…", action: #selector(ExplorerWindow.batchRenameItems(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Compress to ZIP", action: #selector(ExplorerWindow.compressItems(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Extract ZIP", action: #selector(ExplorerWindow.extractArchive(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Quick Look", action: #selector(ExplorerWindow.quickLook(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Get Info", action: #selector(ExplorerWindow.showProperties(_:)), keyEquivalent: "i")
+        file.addItem(withTitle: "Calculate SHA-256…", action: #selector(ExplorerWindow.calculateChecksum(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Move to Trash…", action: #selector(ExplorerWindow.trashItems(_:)), keyEquivalent: "\u{8}")
         file.addItem(.separator())
         file.addItem(withTitle: "Close Tab", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -143,16 +150,28 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         navigate.addItem(withTitle: "Forward", action: #selector(ExplorerWindow.goForward(_:)), keyEquivalent: "]")
         navigate.addItem(withTitle: "Parent Folder", action: #selector(ExplorerWindow.goUp(_:)), keyEquivalent: "\u{f700}")
         navigate.addItem(withTitle: "Home", action: #selector(ExplorerWindow.goHome(_:)), keyEquivalent: "")
+        navigate.addItem(withTitle: "Connect to Server…", action: #selector(ExplorerWindow.connectToServer(_:)), keyEquivalent: "k")
         navigate.addItem(withTitle: "Edit Address", action: #selector(ExplorerWindow.editAddress(_:)), keyEquivalent: "l")
         navigate.addItem(withTitle: "Refresh", action: #selector(ExplorerWindow.refresh(_:)), keyEquivalent: "r")
         append(navigate, to: main)
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Details", action: #selector(ExplorerWindow.showDetails(_:)), keyEquivalent: "1")
         view.addItem(withTitle: "Icons", action: #selector(ExplorerWindow.showIcons(_:)), keyEquivalent: "2")
+        for (title, raw, key) in [("Columns", "columns", "3"), ("Gallery", "gallery", "4"), ("List", "list", "5"), ("Cards", "tiles", "6")] {
+            view.addItem(withTitle: title, action: #selector(ExplorerWindow.chooseLayout(_:)), keyEquivalent: key).representedObject = raw
+        }
+        view.addItem(withTitle: "Choose Layout…", action: #selector(ExplorerWindow.showLayoutPicker(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Dual Pane", action: #selector(ExplorerWindow.toggleDualPane(_:)), keyEquivalent: "\\").keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Show Hidden Files", action: #selector(ExplorerWindow.toggleHidden(_:)), keyEquivalent: ".").keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Toggle Details Pane", action: #selector(ExplorerWindow.toggleInspector(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Preview Pane", action: #selector(ExplorerWindow.togglePreviewPane(_:)), keyEquivalent: "p").keyEquivalentModifierMask = [.command, .option]
+        view.addItem(withTitle: "Arrange Panes Side by Side", action: #selector(ExplorerWindow.arrangePanesVertically(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Arrange Panes Top and Bottom", action: #selector(ExplorerWindow.arrangePanesHorizontally(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Swap Panes", action: #selector(ExplorerWindow.swapPanes(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Show Sidebar", action: #selector(ExplorerWindow.toggleSidebar(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Activity", action: #selector(showActivity(_:)), keyEquivalent: "").target = self
+        view.addItem(withTitle: "Command Palette…", action: #selector(ExplorerWindow.showCommandPalette(_:)), keyEquivalent: "p").keyEquivalentModifierMask = [.command, .shift]
+        view.addItem(withTitle: "Customize Toolbar…", action: #selector(ExplorerWindow.customizeToolbar(_:)), keyEquivalent: "")
         append(view, to: main)
         let search = NSMenu(title: "Search")
         search.addItem(withTitle: "Search Current Folder", action: #selector(ExplorerWindow.focusSearch(_:)), keyEquivalent: "f")
@@ -199,9 +218,13 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         windows.addItem(withTitle: "Duplicate Tab", action: #selector(duplicateTab(_:)), keyEquivalent: "").target = self
         windows.addItem(withTitle: "Move Tab to New Window", action: #selector(detachTab(_:)), keyEquivalent: "").target = self
         windows.addItem(withTitle: "Merge All Windows", action: #selector(mergeWindows(_:)), keyEquivalent: "").target = self
+        windows.addItem(.separator())
+        windows.addItem(withTitle: "Enter Compact Overlay", action: #selector(ExplorerWindow.toggleCompactOverlay(_:)), keyEquivalent: "")
+        windows.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control, .command]
         append(windows, to: main)
         NSApp.windowsMenu = windows
         NSApp.mainMenu = main
+        ExplorerSettings.applySavedShortcuts()
     }
     private func append(_ menu: NSMenu, to main: NSMenu) {
         let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
@@ -214,15 +237,37 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let controller = ExplorerWindow(saved: saved)
         if restoring, let restored = saved?.group { controller.group = restored }
         else if tab, let previous { controller.group = previous.group }
-        controllers.append(controller)
-        if tab, let previous { controller.window!.setFrame(previous.window!.frame, display: false) }
-        selectWindow(controller.window!)
+        let defaults = UserDefaults.standard
+        if tab, !restoring, defaults.string(forKey: "newTabPlacement") == "afterCurrent",
+           let previous, let index = controllers.firstIndex(where: { $0 === previous }) {
+            controllers.insert(controller, at: index + 1)
+        } else { controllers.append(controller) }
+        if !restoring, defaults.bool(forKey: "alwaysOpenDualPane"), controller.companion == nil {
+            controller.openCompanion(controller.history.current ?? FileManager.default.homeDirectoryForCurrentUser)
+        }
+        if tab, let previous, !restoring || previous.group == controller.group {
+            let previousWindow = previous.window as! FilesWindow
+            controller.window!.setFrame(previousWindow.restorationFrame, display: false)
+            if previous.isCompactOverlay { controller.setCompactOverlay(true) }
+        }
+        let switchToTab = defaults.object(forKey: "switchToNewTab") as? Bool ?? true
+        if tab, !restoring, !switchToTab, let previous {
+            controller.window!.orderOut(nil)
+            selectWindow(previous.window!)
+        } else { selectWindow(controller.window!) }
         saveSession()
     }
     @objc func newTab(_ sender: Any?) { addWindow(saved: nil, tab: true) }
     @objc func newWindow(_ sender: Any?) { addWindow(saved: nil, tab: false) }
     func openLocation(_ url: URL?, tab: Bool) {
         addWindow(saved: url.map { SavedTab(path: $0.path, options: BrowseOptions(), icons: false) }, tab: tab)
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let preferTabs = ExplorerSettingsValues(defaults: .standard).openFoldersInTabs
+        for url in urls where url.isFileURL {
+            let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])).map { $0.isDirectory == true && $0.isPackage != true } == true
+            openLocation(isFolder ? url : url.deletingLastPathComponent(), tab: preferTabs)
+        }
     }
     @objc func duplicateTab(_ sender: Any?) { if let active { duplicate(active) } }
     func duplicate(_ controller: ExplorerWindow) {
@@ -262,6 +307,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate()
         let controller = controllers.first { $0.window === window }!
         if let previous = controllers.first(where: { $0.group == controller.group && $0.window!.isVisible && $0.window !== window }) {
+            controller.setCompactOverlay(previous.isCompactOverlay)
             window.setFrame(previous.window!.frame, display: false)
         }
         hideOtherTabs(in: controller.group, except: window)
@@ -294,7 +340,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let controller = controllers.first(where: { $0.id == id }) else { return false }
         let oldGroup = controller.group
         let oldFrame = controller.window!.frame
-        let destinationFrame = controllers.first(where: { $0.group == group && $0.window!.isVisible })?.window!.frame
+        let destination = controllers.first { $0.group == group && $0.window!.isVisible }
+        let destinationFrame = (destination?.window as? FilesWindow)?.restorationFrame
+        let destinationCompact = destination?.isCompactOverlay ?? false
         var arrangement = TabArrangement(controllers.map { TabPlacement(id: $0.id, group: $0.group) })
         guard arrangement.move(id, into: group, before: target) else { return false }
         let byID = Dictionary(uniqueKeysWithValues: controllers.map { ($0.id, $0) })
@@ -307,7 +355,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             next.window!.setFrame(oldFrame, display: false)
             selectWindow(next.window!)
         }
+        controller.setCompactOverlay(false)
         if let destinationFrame { controller.window!.setFrame(destinationFrame, display: false) }
+        controller.setCompactOverlay(destinationCompact)
         selectWindow(controller.window!)
         saveSession()
         return true
@@ -327,11 +377,23 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         selectWindow(controller.window!)
     }
     func closeOtherTabs(_ controller: ExplorerWindow, toRight: Bool = false) {
-        let tabs = controllers.filter { $0.group == controller.group }
-        let index = tabs.firstIndex { $0 === controller }!
-        for (position, tab) in tabs.enumerated() where tab !== controller && (!toRight || position > index) { tab.window!.performClose(nil) }
+        let group = controllers.filter { $0.group == controller.group }
+        guard let index = group.firstIndex(where: { $0 === controller }) else { return }
+        let closing = group.enumerated().filter { $0.element !== controller && (!toRight || $0.offset > index) }.map(\.element)
+        guard confirmClosingTabs(closing.count) else { return }
+        for item in closing { item.window!.performClose(nil) }
         selectWindow(controller.window!)
     }
+    func confirmClosingTabs(_ count: Int) -> Bool {
+        guard count > 1, UserDefaults.standard.object(forKey: "confirmClosingMultipleTabs") as? Bool ?? true else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Close \(count) tabs?"
+        alert.informativeText = "You can reopen recently closed tabs from the Window menu."
+        alert.addButton(withTitle: "Close Tabs")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     @objc private func mergeWindows(_ sender: Any?) {
         guard let destination = active else { return }
         for controller in controllers where controller.group != destination.group { _ = moveTab(controller.id, into: destination.group) }
@@ -339,7 +401,16 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     func saveSession() {
         guard !controllers.isEmpty, !launching else { return }
-        do { UserDefaults.standard.set(try JSONEncoder().encode(controllers.map(\.saved)), forKey: "tabs") }
+        var placements: [UUID: String] = [:]
+        for controller in controllers where controller.window?.isVisible == true {
+            placements[controller.group] = controller.saved.windowFrame
+        }
+        let tabs = controllers.map { controller in
+            var tab = controller.saved
+            if let frame = placements[controller.group] { tab.windowFrame = frame }
+            return tab
+        }
+        do { UserDefaults.standard.set(try JSONEncoder().encode(tabs), forKey: "tabs") }
         catch { active?.showError(error) }
     }
     func pin(_ url: URL) {
@@ -364,6 +435,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard names != previous || colors != previousColors else { return }
         UserDefaults.standard.set(names, forKey: "tagNames")
         UserDefaults.standard.set(colors, forKey: "tagColors")
+        controllers.forEach { $0.sidebar.reload() }
         if let menu = NSApp.mainMenu?.item(withTitle: "Search")?.submenu?.item(withTitle: "Tags")?.submenu {
             menu.removeAllItems()
             menu.addItem(withTitle: "All Tags", action: #selector(ExplorerWindow.filterTag(_:)), keyEquivalent: "")
@@ -454,7 +526,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.operationTask = nil
             self.currentOperationID = nil
             self.isStoppingOperation = false
-            for controller in self.controllers { controller.refresh(nil); controller.validateCommands() }
+            for controller in self.controllers { controller.refresh(nil); controller.companion?.refresh(); controller.validateCommands() }
             self.updateActivity()
         }
         controllers.forEach { $0.validateCommands() }
@@ -482,45 +554,44 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         activityPanel!.window!.makeKeyAndOrderFront(nil)
     }
     private func updateActivity() {
+        let current = records.first { $0.id == currentOperationID }
         activityPanel?.update(records: records, activeID: currentOperationID, isOperating: isOperating, isStopping: isStoppingOperation)
+        liveTransfer.update(record: current, isOperating: isOperating, isStopping: isStoppingOperation)
+        let attention = records.contains { ActivityOutcome(record: $0, isActive: false).needsAttention }
+        var title = isOperating ? "Working…" : attention ? "Activity · needs attention" : "Activity"
+        if isStoppingOperation { title = "Stopping…" }
+        else if let current, isOperating {
+            title = current.title
+            if current.transferProgress?.phase == "verifying" { title += " · Verifying" }
+            else if let fraction = current.transferProgress?.fractionCompleted { title += " · \(Int(fraction * 100))%" }
+        }
         for controller in controllers {
-            controller.browser.activity.title = isOperating ? "Working…" : records.contains(where: { ActivityOutcome(record: $0, isActive: false).needsAttention }) ? "Activity · needs attention" : "Activity"
+            controller.browser.activity.title = title
+            controller.companion?.browser.activity.title = title
+            if let item = controller.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "activity" }) {
+                item.label = title
+                item.toolTip = title + " — Show File Activity"
+            }
         }
     }
 
     @objc func showSettings(_ sender: Any?) {
-        if let settingsPanel { settingsPanel.makeKeyAndOrderFront(nil); return }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 250), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        panel.title = "Settings"
-        let restore = NSButton(checkboxWithTitle: "Reopen tabs on launch", target: self, action: #selector(toggleRestore(_:)))
-        restore.state = UserDefaults.standard.bool(forKey: "disableRestore") ? .off : .on
-        let startup = NSButton(title: "Use Current Folder at Startup", target: self, action: #selector(setStartupFolder(_:)))
-        startup.bezelStyle = .rounded
-        let home = NSButton(title: "Start at Home", target: self, action: #selector(clearStartupFolder(_:)))
-        home.bezelStyle = .rounded
-        let terminal = NSPopUpButton(frame: .zero, pullsDown: false)
-        terminal.setAccessibilityLabel("Preferred terminal application")
-        for url in terminalApps {
-            let item = NSMenuItem(title: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), action: #selector(selectTerminal(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = url
-            terminal.menu!.addItem(item)
-            if url == terminalURL { terminal.select(item) }
+        if let settingsController { settingsController.showWindow(nil); settingsController.window?.makeKeyAndOrderFront(nil); return }
+        let controller = ExplorerSettings(terminalApps: terminalApps, currentFolder: { [weak self] in self?.active?.commandLocation }) { [weak self] values, key in
+            guard let self else { return }
+            values.applyAppearance()
+            for controller in self.controllers {
+                values.apply(to: controller, includeLayout: true)
+                controller.applyPresentationSettings(values)
+                controller.refresh(nil)
+                controller.companion?.refresh()
+            }
+            self.refreshTabHeaders()
+            self.saveSession()
         }
-        terminal.menu!.addItem(.separator())
-        terminal.menu!.addItem(withTitle: "Choose Another Terminal…", action: #selector(chooseTerminal(_:)), keyEquivalent: "").target = self
-        let terminalRow = NSStackView(views: [NSTextField(labelWithString: "Terminal app:"), terminal])
-        terminalRow.spacing = 12
-        let stack = NSStackView(views: [restore, startup, home, terminalRow])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 16
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView!.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 24), stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 24)])
-        settingsPanel = panel
-        panel.center()
-        panel.makeKeyAndOrderFront(nil)
+        settingsController = controller
+        settingsPanel = controller.window
+        controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
     }
     @objc private func toggleRestore(_ sender: NSButton) { UserDefaults.standard.set(sender.state != .on, forKey: "disableRestore") }
     @objc private func selectTerminal(_ sender: NSMenuItem) { UserDefaults.standard.set((sender.representedObject as! URL).path, forKey: "terminalApp") }

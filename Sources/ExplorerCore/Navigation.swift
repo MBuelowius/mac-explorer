@@ -67,10 +67,28 @@ public struct SavedTab: Codable, Sendable {
     public var options: BrowseOptions
     public var icons: Bool
     public var group: UUID?
-    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil) {
+    public var companionPath: String?
+    public var viewMode: String?
+    public var iconGrouping: String?
+    public var iconSize: Double?
+    public var companionViewMode: String?
+    public var companionOptions: BrowseOptions?
+    public var companionIconSize: Double?
+    public var paneVertical: Bool?
+    public var windowFrame: String?
+    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil) {
         self.path = path
         self.options = options
         self.icons = icons
         self.group = group
+        self.companionPath = companionPath
+        self.viewMode = viewMode
+        self.iconGrouping = iconGrouping
+        self.iconSize = iconSize
+        self.companionViewMode = companionViewMode
+        self.companionOptions = companionOptions
+        self.companionIconSize = companionIconSize
+        self.paneVertical = paneVertical
+        self.windowFrame = windowFrame
     }
 }

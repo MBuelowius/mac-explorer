@@ -21,6 +21,7 @@ public struct OperationRecord: Codable, Identifiable, Sendable {
     public var started: Date
     public var finished: Date?
     public var items: [OperationItem]
+    public var transferProgress: TransferProgress? = nil
     public var completed: Int { items.filter { $0.outcome == .completed }.count }
     public var failed: Int { items.filter { $0.outcome == .failed }.count }
 }
@@ -123,7 +124,7 @@ public actor FileOperations {
                 let entry = try FileEntry(url: source)
                 if entry.isDirectory && (destinationPath.hasPrefix(sourcePath + "/")) { throw ExplorerError.insideSource }
                 if exists(destination) {
-                    let originalDestination = try fingerprint(destination, identity: true)
+                    let originalDestination = try Self.fingerprint(destination, identity: true)
                     switch await collision(source, destination) {
                     case .skip:
                         record.items[index].outcome = .skipped
@@ -134,7 +135,7 @@ public actor FileOperations {
                     case .keepBoth: destination = uniqueDestination(destination)
                     case .replace:
                         guard sourcePath != destinationPath else { throw ExplorerError.sameLocation }
-                        guard try fingerprint(destination, identity: true) == originalDestination else { throw ExplorerError.changedSinceOperation }
+                        guard try Self.fingerprint(destination, identity: true) == originalDestination else { throw ExplorerError.changedSinceOperation }
                         displaced = folder.appendingPathComponent(".mac-explorer-replaced-\(UUID().uuidString)")
                     }
                 }
@@ -150,13 +151,24 @@ public actor FileOperations {
                     staging = temporary
                     record.items[index].staging = temporary
                     try save(record)
-                    try manager.copyItem(at: source, to: temporary)
+                    let baseline = record.transferProgress?.completedBytes ?? 0
+                    try await NativeTransfer.copy(source, to: temporary) { update in
+                        var update = update
+                        update.completedBytes += baseline
+                        update.totalBytes = sources.count == 1 ? update.totalBytes : nil
+                        record.transferProgress = update
+                        await progress(record)
+                    }
+                    try Task.checkCancellation()
+                    record.transferProgress?.phase = "verifying"
+                    await progress(record)
                     try Task.checkCancellation()
                     if mode == .move {
-                        guard try fingerprint(source) == fingerprint(temporary) else { throw ExplorerError.changedSinceOperation }
+                        guard try await transferFingerprint(source, record: record, progress: progress) == transferFingerprint(temporary, record: record, progress: progress) else { throw ExplorerError.changedSinceOperation }
                     }
                 }
                 try save(record)
+                try Task.checkCancellation()
                 if let displaced { try manager.moveItem(at: destination, to: displaced) }
                 do {
                     try manager.moveItem(at: atomicMove ? source : staging!, to: destination)
@@ -184,16 +196,23 @@ public actor FileOperations {
                     }
                 } else {
                     do {
+                        if record.transferProgress == nil { record.transferProgress = TransferProgress(completedBytes: 0) }
+                        record.transferProgress?.phase = "verifying"
+                        record.transferProgress?.currentPath = destination.path
+                        // Once committed, finish the fingerprint so Stop cannot discard Undo.
                         undo.append(UndoAction(location: destination, inverse: mode == .copy ? .remove : .move(source),
-                            fingerprint: try fingerprint(destination, identity: true, cancellable: false), title: record.title))
+                            fingerprint: try await transferFingerprint(destination, identity: true, record: record, progress: progress, cancellable: false), title: record.title))
                     } catch {
                         record.items[index].message = "Completed; Undo is unavailable: \(error.localizedDescription)"
                     }
                 }
                 record.items[index].outcome = .completed
             } catch {
-                if let staging, exists(staging), !committed {
-                    do { try manager.removeItem(at: staging); record.items[index].staging = nil }
+                if let staging, !committed {
+                    do {
+                        if exists(staging) { try manager.removeItem(at: staging) }
+                        record.items[index].staging = nil
+                    }
                     catch { record.items[index].message = "Partial copy remains at \(staging.path): \(error.localizedDescription)" }
                 }
                 record.items[index].outcome = error is CancellationError ? .cancelled : .failed
@@ -218,7 +237,7 @@ public actor FileOperations {
         try Self.validateName(name)
         let destination = parent.appendingPathComponent(name)
         try contents.write(to: destination, options: .withoutOverwriting)
-        return UndoAction(location: destination, inverse: .remove, fingerprint: try fingerprint(destination, identity: true), title: "New File")
+        return UndoAction(location: destination, inverse: .remove, fingerprint: try Self.fingerprint(destination, identity: true), title: "New File")
     }
 
     public func createFolder(in parent: URL, name: String) throws -> UndoAction {
@@ -227,7 +246,7 @@ public actor FileOperations {
         let url = parent.appendingPathComponent(name)
         guard !exists(url) else { throw CocoaError(.fileWriteFileExists) }
         try manager.createDirectory(at: url, withIntermediateDirectories: false)
-        return UndoAction(location: url, inverse: .remove, fingerprint: try fingerprint(url, identity: true), title: "New Folder")
+        return UndoAction(location: url, inverse: .remove, fingerprint: try Self.fingerprint(url, identity: true), title: "New Folder")
     }
 
     public func rename(_ source: URL, to name: String) throws -> UndoAction {
@@ -241,7 +260,7 @@ public actor FileOperations {
             guard fromID == toID else { throw CocoaError(.fileWriteFileExists) }
         }
         try movePreservingCase(from: source, to: destination)
-        return UndoAction(location: destination, inverse: .move(source), fingerprint: try fingerprint(destination, identity: true), title: "Rename")
+        return UndoAction(location: destination, inverse: .move(source), fingerprint: try Self.fingerprint(destination, identity: true), title: "Rename")
     }
 
     private func movePreservingCase(from source: URL, to destination: URL) throws {
@@ -268,7 +287,7 @@ public actor FileOperations {
             do {
                 let result = try recycle(sources[index])
                 record.items[index].destination = result
-                undo.append(UndoAction(location: result, inverse: .move(sources[index]), fingerprint: try fingerprint(result, identity: true), title: "Move to Trash"))
+                undo.append(UndoAction(location: result, inverse: .move(sources[index]), fingerprint: try Self.fingerprint(result, identity: true), title: "Move to Trash"))
                 record.items[index].outcome = .completed
             } catch {
                 record.items[index].outcome = .failed
@@ -285,7 +304,7 @@ public actor FileOperations {
         guard !busy else { throw ExplorerError.busy }
         // Validate the entire group before applying any inverse.
         for action in actions {
-            guard try fingerprint(action.location, identity: true) == action.fingerprint else { throw ExplorerError.changedSinceOperation }
+            guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else { throw ExplorerError.changedSinceOperation }
             if case .move(let destination) = action.inverse, exists(destination),
                try FileEntry(url: destination).id != FileEntry(url: action.location).id { throw CocoaError(.fileWriteFileExists) }
         }
@@ -301,7 +320,7 @@ public actor FileOperations {
                     let staging = destination.deletingLastPathComponent().appendingPathComponent(".mac-explorer-undo-\(UUID().uuidString)")
                     do {
                         try manager.copyItem(at: action.location, to: staging)
-                        guard try fingerprint(action.location) == fingerprint(staging) else { throw ExplorerError.changedSinceOperation }
+                        guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else { throw ExplorerError.changedSinceOperation }
                         try manager.moveItem(at: staging, to: destination)
                     } catch {
                         if exists(staging) { try manager.removeItem(at: staging) }
@@ -313,7 +332,37 @@ public actor FileOperations {
         }
     }
 
-    private func fingerprint(_ url: URL, identity: Bool = false, cancellable: Bool = true) throws -> String {
+    private func transferFingerprint(_ url: URL, identity: Bool = false, record: OperationRecord,
+                                     progress: @Sendable (OperationRecord) async -> Void,
+                                     cancellable: Bool = true) async throws -> String {
+        let stream = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let worker = Task.detached {
+            defer { stream.continuation.finish() }
+            return try Self.fingerprint(url, identity: identity, cancellable: cancellable) {
+                stream.continuation.yield($0)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            for await path in stream.stream {
+                if cancellable && Task.isCancelled { worker.cancel() }
+                var update = record
+                if update.transferProgress == nil { update.transferProgress = TransferProgress(completedBytes: 0) }
+                update.transferProgress?.phase = "verifying"
+                update.transferProgress?.currentPath = path
+                update.transferProgress?.bytesPerSecond = nil
+                await progress(update)
+            }
+            return try await worker.value
+        } onCancel: {
+            if cancellable { worker.cancel() }
+        }
+    }
+
+    private nonisolated static func fingerprint(_ url: URL, identity: Bool = false, cancellable: Bool = true,
+                                                visited: (String) -> Void = { _ in }) throws -> String {
+        let manager = FileManager()
+        if cancellable { try Task.checkCancellation() }
+        visited(url.path)
         let attributes = try manager.attributesOfItem(atPath: url.path)
         let type = attributes[.type] as? FileAttributeType
         var hash = SHA256()
@@ -342,13 +391,14 @@ public actor FileOperations {
         } else if type == .typeDirectory {
             for child in try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 if cancellable { try Task.checkCancellation() }
-                hash.update(data: Data("\(child.lastPathComponent):\(try fingerprint(child, identity: identity, cancellable: cancellable))".utf8))
+                hash.update(data: Data("\(child.lastPathComponent):\(try Self.fingerprint(child, identity: identity, cancellable: cancellable, visited: visited))".utf8))
             }
         } else if type == .typeRegular {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
                 if cancellable { try Task.checkCancellation() }
+                visited(url.path)
                 hash.update(data: data)
             }
         }

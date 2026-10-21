@@ -1,0 +1,50 @@
+{
+  "repository": "https://github.com/files-community/Files",
+  "commit": "37506839c60b405b5d6c4966052666842121bca9",
+  "license": "MIT",
+  "copiedUnmodified": [
+    {
+      "source": "src/Files.Shared/Helpers/FileExtensionHelpers.cs",
+      "destination": "Upstream/FileExtensionHelpers.cs",
+      "sha256": "6afd0af1765289d5532f3422e78d3ce1f4bbffdaa3dcc635cad16e90a974aa18"
+    },
+    {
+      "source": "src/Files.Shared/Helpers/ChecksumHelpers.cs",
+      "destination": "Upstream/ChecksumHelpers.cs",
+      "sha256": "1563d4973eadb7fd0ee14639212fb8db6a9cd42d2f05ffe52382db252308d8ed"
+    }
+  ],
+  "adapted": [
+    {
+      "source": "src/Files.App/Helpers/Layout/AdaptiveLayoutHelpers.cs",
+      "destination": "Port.cs",
+      "behavior": "GetContentLayout strict greater-than 60 percent threshold and audio/video/image classification; empty input defaults to details; existing directories are excluded from media"
+    }
+  ],
+  "abi": {
+    "requestDiscriminator": "op",
+    "acceptedAlias": "operation",
+    "encoding": "UTF-8",
+    "ownership": "Call files_port_free once for every non-null response; allocation failure returns null",
+    "status": "Historical only; the app uses the hand-written Swift implementation."
+  },
+  "swiftPort": {
+    "runtime": "Swift and Foundation/CryptoKit; no managed runtime or C ABI used by the app",
+    "translations": [
+      {
+        "source": "Port.cs",
+        "destination": "Sources/ExplorerCore/FilesNativeCore.swift"
+      },
+      {
+        "source": "Upstream/ChecksumHelpers.cs",
+        "destination": "Sources/ExplorerCore/FileChecksum.swift"
+      },
+      {
+        "source": "Upstream/FileExtensionHelpers.cs",
+        "destination": "Sources/ExplorerCore/FilesNativeCore.swift"
+      }
+    ],
+    "destinationsBase": "repository root"
+  },
+  "referencePurpose": "Historical C# intermediate and upstream sources retained for provenance; not compiled or used at runtime."
+}

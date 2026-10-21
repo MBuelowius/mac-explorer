@@ -110,11 +110,9 @@ public actor DirectoryReader {
 
     public func read(_ url: URL, options: BrowseOptions,
                      receive: @Sendable (DirectorySnapshot) async -> Void) async throws {
-        let manager = FileManager()
         let values = try url.resourceValues(forKeys: [.isDirectoryKey])
         guard values.isDirectory == true else { throw ExplorerError.notDirectory(url.path) }
-        let immediate = try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: FileEntry.keys,
-            options: options.showHidden ? [] : [.skipsHiddenFiles])
+        let immediate = try listing(url, showHidden: options.showHidden)
         var entries: [FileEntry] = []
         var skipped = 0
         var pending = immediate
@@ -128,9 +126,7 @@ public actor DirectoryReader {
                 entries.append(entry)
                 if options.recursive && entry.canBrowse && !entry.isSymbolicLink {
                     do {
-                        pending.append(contentsOf: try manager.contentsOfDirectory(at: child,
-                            includingPropertiesForKeys: FileEntry.keys,
-                            options: options.showHidden ? [] : [.skipsHiddenFiles]))
+                        pending.append(contentsOf: try listing(child, showHidden: options.showHidden))
                     } catch { skipped += 1 }
                 }
             } catch { skipped += 1 }
@@ -140,6 +136,9 @@ public actor DirectoryReader {
         }
         try Task.checkCancellation()
         await receive(DirectorySnapshot(entries: options.arrange(entries), finished: true, skipped: skipped))
+    }
+    private func listing(_ folder: URL, showHidden: Bool) throws -> [URL] {
+        try FilesNativeCore.enumerate(folder, showHidden: showHidden).filter { showHidden || (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) != true }
     }
 
     public func completions(for address: String) throws -> [URL] {

@@ -3,7 +3,19 @@ import ExplorerCore
 
 @MainActor
 private final class HomeDocument: NSView {
+    var didLayout: (() -> Void)?
     override var isFlipped: Bool { true }
+    override func layout() { super.layout(); didLayout?() }
+}
+
+@MainActor
+private final class RecentFilesScroll: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let table = documentView as? NSTableView, contentSize.width > 0 else { return }
+        table.setFrameSize(NSSize(width: contentSize.width, height: table.frame.height))
+        table.sizeLastColumnToFit()
+    }
 }
 
 @MainActor
@@ -14,19 +26,32 @@ final class LocationButton: NSButton {
 @MainActor
 final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     private let stack = NSStackView()
-    private let recentTable = NSTableView()
+    private let recentTable = RecentFilesTable()
     private var recent: [FileEntry] = []
+    private weak var application: ExplorerApp?
+    private let widgets = LocationSections(key: "home.widgets", titles: ["Quick Access", "Cloud Drives", "Locations", "Recent Folders", "Devices and Drives", "Recent Files"])
+    private var widgetStarts: [(String, Int)] = []
+    private var locationRows: [(row: NSStackView, spacer: NSView?, widths: [NSLayoutConstraint])] = []
+    private var headingRows: [NSStackView] = []
+    private var updatingRecent = false
+    private weak var firstControl: NSView?
     var navigate: ((URL) -> Void)?
     var open: ((FileEntry) -> Void)?
     var selectionChanged: (([FileEntry]) -> Void)?
     var selected: [FileEntry] { recentTable.selectedRowIndexes.compactMap { recent.indices.contains($0) ? recent[$0] : nil } }
+    var preferredFirstResponder: NSView {
+        _ = view
+        return recentTable.isDescendant(of: stack) ? recentTable : (firstControl ?? view)
+    }
     func refreshLabels() { if isViewLoaded { recentTable.reloadData() } }
 
     override func loadView() {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.backgroundColor = .textBackgroundColor
         let document = HomeDocument()
+        document.didLayout = { [weak self] in self?.updateRows() }
         scroll.documentView = document
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -45,16 +70,18 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         recentTable.style = .fullWidth
         recentTable.rowHeight = 34
         recentTable.allowsMultipleSelection = true
-        recentTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        recentTable.autoresizingMask = [.width]
+        recentTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         for (title, id, width) in [("Name", "name", 240.0), ("Location", "location", 220.0)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
             column.width = width
-            column.minWidth = 140
+            column.minWidth = id == "name" ? 100 : 80
             recentTable.addTableColumn(column)
         }
         recentTable.dataSource = self
         recentTable.delegate = self
+        recentTable.openSelection = { [weak self] in self?.openRecent(nil) }
         recentTable.target = self
         recentTable.doubleAction = #selector(openRecent(_:))
         recentTable.setAccessibilityLabel("Recently opened files")
@@ -65,24 +92,49 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
 
     func update(application: ExplorerApp) {
         _ = view
+        self.application = application
+        widgetStarts = []
         let selectedURLs = selected.map(\.url)
+        let restoreRecentFocus = view.window?.firstResponder === recentTable
+        updatingRecent = true
+        defer {
+            updatingRecent = false
+            if restoreRecentFocus { view.window?.makeFirstResponder(preferredFirstResponder) }
+            selectionChanged?(selected)
+        }
+        locationRows = []
+        headingRows = []
         recentTable.removeFromSuperview()
         for child in stack.arrangedSubviews { stack.removeArrangedSubview(child); child.removeFromSuperview() }
         let heading = NSTextField(labelWithString: "Home")
         heading.font = .systemFont(ofSize: 26, weight: .bold)
-        stack.addArrangedSubview(heading)
+        let customize = NSButton(title: "Customize Home…", target: self, action: #selector(customizeHome(_:)))
+        customize.bezelStyle = .push
+        firstControl = customize
+        let headingRow = NSStackView(views: [heading, NSView(), customize])
+        headingRows.append(headingRow)
+        fullWidth(headingRow)
         section("Quick Access")
         locations(application.favorites.map { ($0 == FileManager.default.homeDirectoryForCurrentUser ? "Home Folder" : $0.lastPathComponent, $0) })
-        if !application.cloudDrives.isEmpty {
-            section("Cloud Drives")
-            locations(application.cloudDrives.map { ($0.title, $0.url) })
-        }
+        if application.favorites.isEmpty { emptyMessage("Pin folders to Quick Access to find them here.") }
+        section("Cloud Drives")
+        locations(application.cloudDrives.map { ($0.title, $0.url) })
         if let error = application.cloudDiscoveryError {
             let label = NSTextField(wrappingLabelWithString: "Cloud locations could not be read: \(error)")
             label.textColor = .secondaryLabelColor
-            stack.addArrangedSubview(label)
-        }
-        section("Devices and Drives")
+            fullWidth(label)
+        } else if application.cloudDrives.isEmpty { emptyMessage("No cloud drives detected.") }
+        let useful = HomeLocations.standard.filter { !application.favorites.contains($0.1) }
+        section("Locations")
+        locations(useful)
+        if useful.isEmpty { emptyMessage("Your useful locations are already in Quick Access.") }
+        section("Recent Folders")
+        locations(Array(application.recentFolders.prefix(6)).map { ($0.lastPathComponent, $0) })
+        if application.recentFolders.isEmpty { emptyMessage("Folders you visit appear here.") }
+        let connect = NSButton(title: "Connect to Server…", target: self, action: #selector(connectServer(_:)))
+        connect.bezelStyle = .push
+        section("Devices and Drives", action: connect)
+
         for volume in application.volumes {
             let button = locationButton(volume.title, url: volume.url)
             let label = NSTextField(labelWithString: volume.availableCapacity.map { available in
@@ -91,10 +143,28 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
             } ?? (volume.isLocal ? "Local volume" : "Network volume"))
             label.textColor = .secondaryLabelColor
             label.font = .systemFont(ofSize: 11)
+            label.lineBreakMode = .byTruncatingMiddle
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.toolTip = label.stringValue
             let details = NSStackView(views: [button, label])
             details.orientation = .vertical
             details.alignment = .leading
             details.spacing = 3
+            button.widthAnchor.constraint(lessThanOrEqualTo: details.widthAnchor).isActive = true
+            label.widthAnchor.constraint(lessThanOrEqualTo: details.widthAnchor).isActive = true
+            if let total = volume.totalCapacity, total > 0, let available = volume.availableCapacity {
+                let meter = NSProgressIndicator()
+                meter.style = .bar
+                meter.isIndeterminate = false
+                meter.minValue = 0
+                meter.maxValue = Double(total)
+                meter.doubleValue = Double(max(0, total - max(0, available)))
+                meter.setAccessibilityLabel("Storage used on \(volume.title)")
+                meter.setAccessibilityValue(label.stringValue)
+                details.addArrangedSubview(meter)
+                meter.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
+            }
+
             let row = NSStackView(views: [details, NSView()])
             row.alignment = .centerY
             if volume.canEject {
@@ -112,25 +182,73 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         clear.bezelStyle = .accessoryBarAction
         clear.setAccessibilityLabel("Clear recently opened files")
         recent = application.recent.compactMap { try? FileEntry(url: $0) }
+        let unavailableCount = application.recent.count - recent.count
         clear.isEnabled = !application.recent.isEmpty
+
+        recentTable.setAccessibilityHelp("Use the arrow keys to select files, Return to open, and Space for Quick Look.")
+
         section("Recent Files", action: clear)
+        if unavailableCount > 0 {
+            let notice = NSTextField(wrappingLabelWithString: "\(unavailableCount) recent item\(unavailableCount == 1 ? " is" : "s are") unavailable. Reconnect the drive or check access permissions to show them.")
+            notice.textColor = .secondaryLabelColor
+            fullWidth(notice)
+        }
+
         if recent.isEmpty {
-            let label = NSTextField(wrappingLabelWithString: "Files you open in Mac Explorer appear here.")
-            label.textColor = .secondaryLabelColor
-            stack.addArrangedSubview(label)
+            recentTable.deselectAll(nil)
+            emptyMessage(application.recent.isEmpty ? "Files you open in Mac Explorer appear here." : "No recent files are currently accessible.")
         } else {
-            let scroll = NSScrollView()
+            let scroll = RecentFilesScroll()
             scroll.documentView = recentTable
             scroll.hasVerticalScroller = true
+            scroll.hasHorizontalScroller = true
+            scroll.autohidesScrollers = true
             fullWidth(scroll)
             scroll.heightAnchor.constraint(equalToConstant: min(340, CGFloat(recent.count) * 34 + 28)).isActive = true
             recentTable.reloadData()
             recentTable.selectRowIndexes(IndexSet(recent.indices.filter { selectedURLs.contains(recent[$0].url) }), byExtendingSelection: false)
         }
+        let views = stack.arrangedSubviews
+        let groups = widgetStarts.enumerated().map { index, widget in
+            (widget.0, Array(views[widget.1..<(index + 1 < widgetStarts.count ? widgetStarts[index + 1].1 : views.count)]))
+        }
+        for (_, children) in groups { for child in children { stack.removeArrangedSubview(child); child.removeFromSuperview() } }
+        for title in widgets.order where widgets.visible(title) {
+            for child in groups.first(where: { $0.0 == title })?.1 ?? [] { fullWidth(child) }
+        }
+        if !widgets.visible("Recent Files") { recentTable.deselectAll(nil) }
         let picker = NSButton(title: "Open Folder…", target: nil, action: #selector(ExplorerWindow.openFolder(_:)))
         picker.bezelStyle = .push
         stack.addArrangedSubview(picker)
-        selectionChanged?(selected)
+        updateRows()
+    }
+
+    private func updateRows() {
+        guard stack.bounds.width > 0 else { return }
+        let compact = stack.bounds.width < 360
+        for item in locationRows {
+            let orientation: NSUserInterfaceLayoutOrientation = compact ? .vertical : .horizontal
+            guard item.row.orientation != orientation else { continue }
+            item.row.orientation = orientation
+            item.row.alignment = compact ? .leading : .centerY
+            item.row.spacing = compact ? 8 : 16
+            item.spacer?.isHidden = compact
+            if compact { NSLayoutConstraint.activate(item.widths) }
+            else { NSLayoutConstraint.deactivate(item.widths) }
+        }
+        for row in headingRows {
+            let orientation: NSUserInterfaceLayoutOrientation = stack.bounds.width < 320 ? .vertical : .horizontal
+            guard row.orientation != orientation else { continue }
+            row.orientation = orientation
+            row.alignment = orientation == .vertical ? .leading : .centerY
+            row.views[1].isHidden = orientation == .vertical
+        }
+    }
+
+    private func emptyMessage(_ text: String) {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.textColor = .secondaryLabelColor
+        fullWidth(label)
     }
 
     private func fullWidth(_ view: NSView) {
@@ -139,11 +257,15 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
     }
 
     private func section(_ title: String, action: NSView? = nil) {
+        widgetStarts.append((title, stack.arrangedSubviews.count))
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 15, weight: .semibold)
         let row = NSStackView(views: [label, NSView()])
         row.alignment = .centerY
-        if let action { row.addArrangedSubview(action) }
+        if let action {
+            row.addArrangedSubview(action)
+            headingRows.append(row)
+        }
         fullWidth(row)
         stack.setCustomSpacing(10, after: row)
     }
@@ -153,12 +275,17 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
             let row = NSStackView()
             row.distribution = .fillEqually
             row.spacing = 16
+            var widths: [NSLayoutConstraint] = []
             for item in locations[index..<min(index + 2, locations.count)] {
-                row.addArrangedSubview(locationButton(item.0, url: item.1))
+                let button = locationButton(item.0, url: item.1)
+                row.addArrangedSubview(button)
+                button.heightAnchor.constraint(equalToConstant: 32).isActive = true
+                widths.append(button.widthAnchor.constraint(equalTo: row.widthAnchor))
             }
-            if row.arrangedSubviews.count == 1 { row.addArrangedSubview(NSView()) }
+            let spacer = row.arrangedSubviews.count == 1 ? NSView() : nil
+            if let spacer { row.addArrangedSubview(spacer) }
+            locationRows.append((row, spacer, widths))
             fullWidth(row)
-            row.heightAnchor.constraint(equalToConstant: 32).isActive = true
         }
     }
 
@@ -172,17 +299,40 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         button.imagePosition = .imageLeading
         button.imageScaling = .scaleProportionallyDown
         button.lineBreakMode = .byTruncatingMiddle
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.toolTip = url.path
         button.setAccessibilityLabel("Open \(title)")
+        let menu = NSMenu()
+        menu.addItem(LocationMenuItem(application?.favorites.contains(url) == true ? "Unpin from Quick Access" : "Pin to Quick Access") { [weak self] in
+            guard let self, let app = self.application else { return }
+            if app.favorites.contains(url) { app.unpin(url) } else { app.pin(url) }
+            self.update(application: app)
+        })
+        if application?.recentFolders.contains(url) == true {
+            menu.addItem(LocationMenuItem("Remove from Recent Folders") { [weak self] in
+                guard let self, let app = self.application else { return }
+                UserDefaults.standard.set(app.recentFolders.filter { $0 != url }.map(\.path), forKey: "recentFolders")
+                self.update(application: app)
+            })
+        }
+        button.menu = menu
         return button
     }
 
+    @objc private func customizeHome(_ sender: NSButton) {
+        widgets.menu { [weak self] in
+            guard let self, let app = self.application else { return }
+            self.update(application: app)
+        }.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+    }
+
+    @objc private func connectServer(_ sender: Any?) { HomeLocations.connect(from: view.window) }
     @objc private func openLocation(_ sender: LocationButton) { navigate?(sender.url) }
     @objc private func ejectVolume(_ sender: LocationButton) { (NSApp.delegate as! ExplorerApp).eject(sender.url) }
     @objc private func clearRecent(_ sender: Any?) { (NSApp.delegate as! ExplorerApp).clearRecent() }
-    @objc private func openRecent(_ sender: Any?) { if let entry = selected.first { open?(entry) } }
+    @objc private func openRecent(_ sender: Any?) { for entry in selected { open?(entry) } }
     func numberOfRows(in tableView: NSTableView) -> Int { recent.count }
-    func tableViewSelectionDidChange(_ notification: Notification) { selectionChanged?(selected) }
+    func tableViewSelectionDidChange(_ notification: Notification) { if !updatingRecent { selectionChanged?(selected) } }
     func menuNeedsUpdate(_ menu: NSMenu) {
         if recentTable.clickedRow >= 0, !recentTable.selectedRowIndexes.contains(recentTable.clickedRow) {
             recentTable.selectRowIndexes(IndexSet(integer: recentTable.clickedRow), byExtendingSelection: false)
@@ -191,12 +341,25 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         let contents = controller.fileContextMenu()
         menu.removeAllItems()
         for item in contents.items { contents.removeItem(item); menu.addItem(item) }
+        menu.addItem(.separator())
+        let urls = selected.map(\.url)
+        let remove = LocationMenuItem("Remove from Recent Files") { [weak self] in
+            guard let self, let app = self.application else { return }
+            UserDefaults.standard.set(app.recent.filter { !urls.contains($0) }.map(\.path), forKey: "recent")
+            self.update(application: app)
+        }
+        remove.isEnabled = !urls.isEmpty
+        menu.addItem(remove)
     }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = recent[row]
         let label = NSTextField(labelWithString: tableColumn?.identifier.rawValue == "name" ? entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions")) : entry.url.deletingLastPathComponent().path)
         label.lineBreakMode = .byTruncatingMiddle
-        let cell = NSTableCellView()
+        let cell = FileCell()
+        cell.metadata = tableColumn?.identifier.rawValue != "name"
+        if cell.metadata { label.textColor = .secondaryLabelColor }
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        cell.toolTip = entry.url.path
         cell.textField = label
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)

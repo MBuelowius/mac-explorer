@@ -1,0 +1,165 @@
+{
+  "upstreamRepository": "https://github.com/files-community/Files",
+  "upstreamCommit": "37506839c60b405b5d6c4966052666842121bca9",
+  "license": "MIT",
+  "licenseFile": "Upstream/LICENSE-MIT",
+  "files": [
+    {
+      "path": "src/Files.App/UserControls/NavigationToolbar.xaml",
+      "sha256": "fd99dafbbb82fdddbbc144740640c7a8cd37f404e9e63212d2544e8f33fd64aa"
+    },
+    {
+      "path": "src/Files.App/UserControls/Toolbar.xaml",
+      "sha256": "37a34e67a3aaddf9332c8bcab897987efa91578aaf4d9d8f96cf17c459dcc5c0"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/HashesPage.xaml",
+      "sha256": "8f8b7f772cbac192be0d7d244247ea2fc648fb76526a7176853542bf941700a3"
+    },
+    {
+      "path": "src/Files.App/Views/Settings/LayoutPage.xaml",
+      "sha256": "25357b3f288bcb2648ab1a8b78e68dcfa6dafb217a4ddaacdac848fcf972c16b"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/GeneralPage.xaml",
+      "sha256": "89b97c13aeeffd08cd2e5afe4f4847e1560d88b8150a3b149eb69f207fc6b36c"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/MainPropertiesPage.xaml",
+      "sha256": "e5028966fd6f639365835f7a9ff2a56aca6c27649ab08b3cf64c1d6bc6cece25"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/DetailsPage.xaml",
+      "sha256": "dc88650112265f7e8220e1c67b58b50da6f97560b49ed6b1f69d42cfa308165b"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/SecurityPage.xaml",
+      "sha256": "10f067d0afec89e91cc01eea2a8b8bda013bb88e35e80849bc114ffb12e0fbbd"
+    },
+    {
+      "path": "src/Files.App/UserControls/TabBar/TabBar.xaml",
+      "sha256": "51e13c5e3adcae1885acaeb49b0690951912d0f729d650bbe7f50a0fb56e3990"
+    },
+    {
+      "path": "src/Files.App/Views/Settings/GeneralPage.xaml",
+      "sha256": "b471fab95cf1951809dedb0e8106ca3c9a27f3d24d110886464a01ae5abdf038"
+    },
+    {
+      "path": "src/Files.App/Views/Settings/AppearancePage.xaml",
+      "sha256": "fa4fb7def1db4248f4ff9748dbb118ccd2ee02a8ede790d15a5883e9c8e6683d"
+    },
+    {
+      "path": "src/Files.App/Views/Settings/FoldersPage.xaml",
+      "sha256": "829d0fae57e02df59109da6fe48d803ddf23cdff8b5e8ec3cc2e0ae649efec2a"
+    },
+    {
+      "path": "src/Files.App/Views/Properties/ShortcutPage.xaml",
+      "sha256": "4c5d53087354253e9a19ef0ae06aa1b8a60e6d533ac7b5b775f861cb0d3f0ca4"
+    },
+    {
+      "path": "src/Files.App/Views/MainPage.xaml",
+      "sha256": "0d9de9202a896b220c20c6596723f444057dd93ec63b70f5e6c7f7ba4e57f62d"
+    },
+    {
+      "path": "src/Files.App/UserControls/Toolbar.xaml.cs",
+      "sha256": "6ca227e3c879e1c00058d301385ea8be7fb5e28e0f3c07f4dc6af164a9de0cd7"
+    },
+    {
+      "path": "src/Files.App/UserControls/NavigationToolbar.xaml.cs",
+      "sha256": "e95d944f8b6709b29949dfa46104f5a5a7c92467aa6af8c5579af1a816f94bd2"
+    },
+    {
+      "path": "src/Files.App/UserControls/TabBar/TabBar.xaml.cs",
+      "sha256": "4836a4a88de11138b5ccb36b43384c91daa6e043270a4edc7a27e78ecfb1fb12"
+    }
+  ],
+  "nativeMappings": {
+    "LayoutDetails": "details",
+    "LayoutList": "list",
+    "LayoutCards": "tiles",
+    "LayoutGrid": "icons",
+    "LayoutColumns": "columns"
+  },
+  "extensions": [
+    {
+      "id": "gallery",
+      "platform": "macOS",
+      "origin": "native extension; not sourced from Files XAML"
+    }
+  ],
+  "titlePolicy": "Native English labels are manually chosen from upstream concepts. Hash algorithm names use their conventional names. Upstream localization is not vendored.",
+  "unsupportedNativeLayouts": [
+    {
+      "sourceId": "LayoutAdaptive",
+      "reason": "Adaptive is a preference rather than a native layout choice"
+    }
+  ],
+  "portingMethod": "Hand-written Swift/AppKit views. XAML is source reference only; no generator, XAML renderer, JSON manifest, or managed runtime participates in building or running the app.",
+  "viewPorts": [
+    {
+      "source": "src/Files.App/UserControls/Toolbar.xaml",
+      "destination": [
+        "Sources/MacExplorer/FilesCommandBar.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/LayoutPicker.swift"
+      ],
+      "adaptation": "Hand-written AppKit command groups with native Liquid Glass, validated overflow actions, customization menus, and a native layout popover for supported commands."
+    },
+    {
+      "source": "src/Files.App/UserControls/NavigationToolbar.xaml",
+      "destination": [
+        "Sources/MacExplorer/AddressBar.swift"
+      ],
+      "adaptation": "Native navigation buttons, editable path, breadcrumb and location menus."
+    },
+    {
+      "source": "src/Files.App/Views/Properties/HashesPage.xaml",
+      "destination": [
+        "Sources/MacExplorer/FileProperties.swift",
+        "Sources/MacExplorer/PropertiesHashRow.swift"
+      ],
+      "adaptation": "NSTabView page with independent streaming checksum rows, comparison, cancellation and copy."
+    },
+    {
+      "source": "src/Files.App/Views/Settings/LayoutPage.xaml",
+      "destination": [
+        "Sources/MacExplorer/ExplorerSettings.swift"
+      ],
+      "adaptation": "Native settings sections and controls for supported layout, sorting, grouping, visibility and column preferences."
+    },
+    {
+      "source": "src/Files.App/UserControls/TabBar/TabBar.xaml",
+      "destination": [
+        "Sources/MacExplorer/HeaderTabs.swift",
+        "Sources/MacExplorer/ExplorerApp.swift"
+      ],
+      "adaptation": "Native tab strip with drag/reorder/detach, tab actions, background and adjacent tab preferences, and bulk-close confirmation."
+    },
+    {
+      "source": "src/Files.App/Views/Settings/GeneralPage.xaml",
+      "destination": [
+        "Sources/MacExplorer/ExplorerSettings.swift"
+      ],
+      "adaptation": "Native Tabs settings page and persistent behavior preferences; startup choices remain in General."
+    },
+    {
+      "source": "src/Files.App/Views/MainPage.xaml",
+      "destination": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/FilesCommandBar.swift"
+      ],
+      "adaptation": "Preserves TabControl, NavToolbar, SidebarControl and InnerNavigationToolbar hierarchy with native AppKit titlebar tabs, combined navigation toolbar, sidebar split and content command bar."
+    },
+    {
+      "source": [
+        "src/Files.App/UserControls/Toolbar.xaml",
+        "src/Files.App/Views/Properties/HashesPage.xaml"
+      ],
+      "destination": [
+        "Sources/MacExplorer/FilesUI.swift"
+      ],
+      "adaptation": "Hand-written Swift layout choices and checksum algorithm metadata; no generated manifest."
+    }
+  ],
+  "swiftDestinationsBase": "repository root"
+}

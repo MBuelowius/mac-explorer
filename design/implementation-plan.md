@@ -2,7 +2,7 @@
 
 Open [the UI reference board](ui-reference-board.html) first. The revised direction makes the wide address bar and explicit command controls the central feature of the top chrome. It includes the native AppKit control study and official screenshots.
 
-Direction confirmed on 6 October 2026: retain Windows Explorer's navigation and file workflows, adapted to macOS controls. This document is a proposed build plan. The local Explorer Study app is a native AppKit control prototype with sample files. Its command buttons do not perform file operations.
+Direction confirmed on 6 October 2026: retain Windows Explorer's navigation and file workflows, adapted to macOS controls. This document preserves the historical design plan and is not the current implementation specification. The Explorer Study prototype is retained at `build/reference/Explorer Study.app`; its source remains in `design/native-prototype.swift`. It is a native AppKit control prototype with sample files. Its command buttons do not perform file operations.
 
 ## Product and platform
 

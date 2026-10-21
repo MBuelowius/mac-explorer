@@ -27,13 +27,14 @@ extension ExplorerWindow {
 
     func fileContextMenu() -> NSMenu {
         let menu = NSMenu()
-        let selected = browser.selected
+        let selected = commandBrowser.selected
         if !selected.isEmpty {
             menu.addItem(withTitle: "Open", action: #selector(openSelection(_:)), keyEquivalent: "")
             let openWith = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
             openWith.submenu = openWithMenu()
             menu.addItem(openWith)
             menu.addItem(withTitle: "Quick Look", action: #selector(quickLook(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Get Info", action: #selector(showProperties(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Share…", action: #selector(shareItems(_:)), keyEquivalent: "")
             let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
             tags.submenu = tagsMenu()
@@ -42,8 +43,16 @@ extension ExplorerWindow {
             for (title, action) in [("Cut", #selector(cut(_:))), ("Copy", #selector(copy(_:))), ("Paste", #selector(paste(_:))), ("Rename…", #selector(renameItem(_:))), ("Duplicate", #selector(duplicateItems(_:))), ("Move to Trash…", #selector(trashItems(_:)))] {
                 menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             }
+            if selected.count > 1 {
+                menu.addItem(withTitle: "Rename Selected Items…", action: #selector(batchRenameItems(_:)), keyEquivalent: "")
+            }
+            menu.addItem(withTitle: "Compress to ZIP", action: #selector(compressItems(_:)), keyEquivalent: "")
+            if selected.count == 1, selected[0].url.pathExtension.lowercased() == "zip", !selected[0].isDirectory {
+                menu.addItem(withTitle: "Extract ZIP to New Folder", action: #selector(extractArchive(_:)), keyEquivalent: "")
+            }
             if selected.count == 1, selected[0].canBrowse {
                 menu.addItem(withTitle: "Open Folder in New Tab", action: #selector(openFolderTab(_:)), keyEquivalent: "")
+                menu.addItem(withTitle: "Open Folder in Other Pane", action: #selector(openFolderInPane(_:)), keyEquivalent: "")
                 menu.addItem(withTitle: "Add to Favorites", action: #selector(pinSelection(_:)), keyEquivalent: "")
             }
             menu.addItem(withTitle: "Copy Path", action: #selector(copyPath(_:)), keyEquivalent: "")
@@ -63,12 +72,12 @@ extension ExplorerWindow {
         return menu
     }
 
-    @objc func openFolderTab(_ sender: Any?) { if let folder = browser.selected.first, folder.canBrowse { application.openLocation(folder.url, tab: true) } }
-    @objc func pinSelection(_ sender: Any?) { application.insertFavorites(browser.selected.filter(\.canBrowse).map(\.url)) }
+    @objc func openFolderTab(_ sender: Any?) { if let folder = commandBrowser.selected.first, folder.canBrowse { application.openLocation(folder.url, tab: true) } }
+    @objc func pinSelection(_ sender: Any?) { application.insertFavorites(commandBrowser.selected.filter(\.canBrowse).map(\.url)) }
 
     func openWithMenu() -> NSMenu {
         let menu = NSMenu(title: "Open With")
-        let urls = browser.selected.map(\.url)
+        let urls = commandBrowser.selected.map(\.url)
         if let first = urls.first {
             let defaultApp = NSWorkspace.shared.urlForApplication(toOpen: first)
             let choices = NSWorkspace.shared.urlsForApplications(toOpen: first).filter { app in urls.dropFirst().allSatisfy { NSWorkspace.shared.urlsForApplications(toOpen: $0).contains(app) } }
@@ -85,7 +94,7 @@ extension ExplorerWindow {
         menu.addItem(withTitle: "Other Application…", action: #selector(openWith(_:)), keyEquivalent: "").target = self
         return menu
     }
-    @objc func openInApplication(_ sender: NSMenuItem) { launchFiles(browser.selected.map(\.url), application: sender.representedObject as! URL) }
+    @objc func openInApplication(_ sender: NSMenuItem) { launchFiles(commandBrowser.selected.map(\.url), application: sender.representedObject as! URL) }
     private func launchFiles(_ urls: [URL], application: URL) {
         NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init()) { [weak self] _, error in
             Task { @MainActor in
@@ -95,7 +104,7 @@ extension ExplorerWindow {
         }
     }
     @objc func openWith(_ sender: Any?) {
-        let entries = browser.selected
+        let entries = commandBrowser.selected
         guard !entries.isEmpty else { return }
         let panel = NSOpenPanel()
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -135,8 +144,8 @@ extension ExplorerWindow {
     }
     @objc func openInTerminalApp(_ sender: NSMenuItem) { openTerminalApplication(sender.representedObject as! URL) }
     func openTerminalApplication(_ app: URL) {
-        let entry = browser.selected.count == 1 ? browser.selected[0] : nil
-        guard let folder = entry.map({ $0.canBrowse ? $0.url : $0.url.deletingLastPathComponent() }) ?? history.current else { return }
+        let entry = commandBrowser.selected.count == 1 ? commandBrowser.selected[0] : nil
+        guard let folder = entry.map({ $0.canBrowse ? $0.url : $0.url.deletingLastPathComponent() }) ?? commandLocation else { return }
         NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
             if let error { Task { @MainActor in self?.showError(error) } }
         }
@@ -149,8 +158,8 @@ extension ExplorerWindow {
             item.target = self
             item.representedObject = tag
             item.image = tag.image
-            let counts = browser.selected.filter { $0.tags.contains(where: { $0.name == tag.name }) }.count
-            item.state = counts == browser.selected.count ? .on : counts > 0 ? .mixed : .off
+            let counts = commandBrowser.selected.filter { $0.tags.contains(where: { $0.name == tag.name }) }.count
+            item.state = counts == commandBrowser.selected.count ? .on : counts > 0 ? .mixed : .off
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Edit Tags…", action: #selector(editTags(_:)), keyEquivalent: "").target = self
@@ -158,12 +167,12 @@ extension ExplorerWindow {
     }
     @objc func toggleTag(_ sender: NSMenuItem) {
         let tag = sender.representedObject as! FileTag
-        let entries = browser.selected
+        let entries = commandBrowser.selected
         let remove = entries.allSatisfy { $0.tags.contains { $0.name == tag.name } }
         applyTags(entries.map { entry in (entry.url, entry.tags.filter { $0.name != tag.name } + (remove ? [] : [tag])) })
     }
     @objc func editTags(_ sender: Any?) {
-        let entries = browser.selected
+        let entries = commandBrowser.selected
         guard let first = entries.first else { return }
         let common = first.tags.filter { tag in entries.allSatisfy { $0.tags.contains { $0.name == tag.name } } }
         let alert = NSAlert()
@@ -194,5 +203,5 @@ extension ExplorerWindow {
             if !failures.isEmpty { throw NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: failures.joined(separator: "\n")]) }
         }
     }
-    @objc func filterTag(_ sender: NSMenuItem) { options.tag = sender.representedObject as? String; refresh(nil) }
+    @objc func filterTag(_ sender: NSMenuItem) { commandOptions.tag = sender.representedObject as? String; refreshCommandPane() }
 }

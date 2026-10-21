@@ -8,6 +8,8 @@ final class FolderNode: NSObject {
     let url: URL?
     let symbol: String
     let section: Bool
+    var tag: FileTag?
+    var allTags = false
     var canEject = false
     var children: [FolderNode] = []
     var loaded = false
@@ -34,6 +36,30 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     private var roots: [FolderNode] = []
     private let reader = DirectoryReader()
     var navigate: ((URL?) -> Void)?
+    var filterTag: ((String?) -> Void)?
+    private(set) var selectedTag: String?
+    private var tagSelectionActive = false
+    private var selectedLocation: URL?
+    private let sections = LocationSections(key: "sidebar.sections", titles: ["Favorites", "Useful Locations", "Cloud Drives", "Locations", "Tags"])
+
+    func selectTag(_ name: String?) {
+        selectedTag = name
+        tagSelectionActive = true
+        restoreSelection()
+    }
+
+    private func restoreSelection() {
+        guard isViewLoaded else { return }
+        updatingSelection = true
+        let row = (0..<outline.numberOfRows).first { row in
+            guard let node = outline.item(atRow: row) as? FolderNode, !node.section else { return false }
+            if tagSelectionActive { return selectedTag.map { node.tag?.name == $0 } ?? node.allTags }
+            return node.tag == nil && !node.allTags && node.url == selectedLocation
+        }
+        if let row { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+        else { outline.deselectAll(nil) }
+        updatingSelection = false
+    }
     var favorites: [URL] = []
     var cloudDrives: [CloudDrive] = []
     var volumes: [MountedVolume] = []
@@ -101,23 +127,39 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         let cloud = FolderNode("Cloud Drives", section: true)
         cloud.children = cloudDrives.map { folder($0.title, $0.url, "icloud") }
         cloud.loaded = true
-        roots = [FolderNode("Home", symbol: "house"), favoriteRoot] + (cloud.children.isEmpty ? [] : [cloud]) + [locations]
+        let useful = FolderNode("Useful Locations", section: true)
+        useful.children = HomeLocations.standard.filter { !favorites.contains($0.1) }.map { folder($0.0, $0.1, "folder") }
+        useful.loaded = true
+        let tags = FolderNode("Tags", section: true)
+        let all = FolderNode("All Tags", symbol: "tag")
+        all.allTags = true
+        tags.children = [all] + ((NSApp.delegate as? ExplorerApp)?.knownTags ?? []).map { tag in
+            let node = FolderNode(tag.name, symbol: "circle.fill")
+            node.tag = tag
+            return node
+        }
+        tags.loaded = true
+        let groups = [favoriteRoot, useful, cloud, locations, tags]
+        roots = [FolderNode("Home", symbol: "house")] + sections.order.compactMap { title in
+            sections.visible(title) ? groups.first { $0.title == title } : nil
+        }
         updatingSelection = true
         outline.reloadData()
+        outline.expandItem(useful)
         outline.expandItem(favoriteRoot)
         outline.expandItem(cloud)
         outline.expandItem(locations)
+        outline.expandItem(tags)
         for url in expanded { if let node = existing[url] { outline.expandItem(node) } }
         updatingSelection = false
+        restoreSelection()
     }
 
     func select(_ url: URL?) {
-        guard isViewLoaded else { return }
-        updatingSelection = true
-        if let row = (0..<outline.numberOfRows).first(where: { (outline.item(atRow: $0) as? FolderNode)?.url == url && (outline.item(atRow: $0) as? FolderNode)?.section == false }) {
-            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        } else { outline.deselectAll(nil) }
-        updatingSelection = false
+        selectedLocation = url
+        selectedTag = nil
+        tagSelectionActive = false
+        restoreSelection()
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? FolderNode)?.children.count ?? roots.count }
@@ -207,16 +249,35 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !updatingSelection else { return }
         guard let node = outline.item(atRow: outline.selectedRow) as? FolderNode, !node.section else { return }
-        navigate?(node.url)
+        if let tag = node.tag {
+            selectedTag = tag.name
+            tagSelectionActive = true
+            filterTag?(tag.name)
+        } else if node.allTags {
+            selectedTag = nil
+            tagSelectionActive = true
+            filterTag?(nil)
+        } else {
+            tagSelectionActive = false
+            selectedTag = nil
+            selectedLocation = node.url
+            navigate?(node.url)
+        }
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! FolderNode
         if node.section { return NSTextField(labelWithString: node.title) }
         let cell = NSTableCellView()
+        if let volume = volumes.first(where: { $0.url == node.url }), let available = volume.availableCapacity {
+            cell.toolTip = "\(volume.title): \(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) available"
+            cell.setAccessibilityHelp(cell.toolTip)
+        } else { cell.toolTip = node.url?.path }
+
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: node.symbol, accessibilityDescription: nil)
-        icon.contentTintColor = .controlAccentColor
+        let colors: [NSColor] = [.secondaryLabelColor, .systemGray, .systemGreen, .systemPurple, .systemBlue, .systemYellow, .systemRed, .systemOrange]
+        icon.contentTintColor = node.tag.map { colors[min(max($0.color, 0), colors.count - 1)] } ?? .controlAccentColor
         let label = NSTextField(labelWithString: node.title)
         label.lineBreakMode = .byTruncatingMiddle
         for subview in [icon, label] as [NSView] { subview.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(subview) }
@@ -248,12 +309,28 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     func menuNeedsUpdate(_ menu: NSMenu) {
         contextNode = outline.item(atRow: outline.clickedRow) as? FolderNode
         menu.removeAllItems()
-        guard let node = contextNode, !node.section else { return }
+        menu.addItem(withTitle: "Connect to Server…", action: #selector(connectServer(_:)), keyEquivalent: "").target = self
+        let customize = NSMenuItem(title: "Customize Sidebar", action: nil, keyEquivalent: "")
+        customize.submenu = sections.menu { [weak self] in self?.reload() }
+        menu.addItem(customize)
+        if let node = contextNode, node.section, sections.titles.contains(node.title) {
+            menu.addItem(LocationMenuItem("Hide " + node.title) { [weak self] in
+                guard let self else { return }
+                var hidden = UserDefaults.standard.stringArray(forKey: "sidebar.sections.hidden") ?? []
+                hidden.append(node.title)
+                UserDefaults.standard.set(hidden, forKey: "sidebar.sections.hidden")
+                self.reload()
+            })
+        }
+        guard let node = contextNode, !node.section, node.tag == nil, !node.allTags else { return }
+        menu.addItem(.separator())
+
         menu.addItem(withTitle: "Open in New Tab", action: #selector(openNewTab(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open in New Window", action: #selector(openNewWindow(_:)), keyEquivalent: "").target = self
         if let url = node.url {
             menu.addItem(withTitle: "Show in Finder", action: #selector(revealLocation(_:)), keyEquivalent: "").target = self
-            if favorites.contains(url) { menu.addItem(withTitle: "Remove from Favorites", action: #selector(removeFavorite(_:)), keyEquivalent: "").target = self }
+            if favorites.contains(url) { menu.addItem(withTitle: "Unpin from Sidebar", action: #selector(removeFavorite(_:)), keyEquivalent: "").target = self }
+            else { menu.addItem(withTitle: "Pin to Sidebar", action: #selector(pinLocation(_:)), keyEquivalent: "").target = self }
             if node.canEject {
                 menu.addItem(.separator())
                 let item = menu.addItem(withTitle: "Eject \(node.title)", action: #selector(ejectLocation(_:)), keyEquivalent: "")
@@ -262,6 +339,8 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
             }
         }
     }
+    @objc private func pinLocation(_ sender: Any?) { if let url = contextNode?.url { (NSApp.delegate as? ExplorerApp)?.pin(url) } }
+    @objc private func connectServer(_ sender: Any?) { HomeLocations.connect(from: view.window) }
     @objc private func openNewTab(_ sender: Any?) { (NSApp.delegate as! ExplorerApp).openLocation(contextNode?.url, tab: true) }
     @objc private func openNewWindow(_ sender: Any?) { (NSApp.delegate as! ExplorerApp).openLocation(contextNode?.url, tab: false) }
     @objc private func revealLocation(_ sender: Any?) { if let url = contextNode?.url { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
