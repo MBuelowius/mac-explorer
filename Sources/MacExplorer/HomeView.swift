@@ -21,6 +21,73 @@ private final class RecentFilesScroll: NSScrollView {
 @MainActor
 final class LocationButton: NSButton {
     var url: URL!
+    var openInNewTab: ((URL) -> Void)?
+    private var tabPress: LocationTabPress?
+
+    override func mouseDown(with event: NSEvent) {
+        if !beginTabPress(event) { super.mouseDown(with: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard tabPress?.buttonNumber == 0 else { super.mouseDragged(with: event); return }
+        highlight(isEnabled && bounds.contains(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard tabPress?.buttonNumber == 0 else { super.mouseUp(with: event); return }
+        finishTabPress(event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !beginTabPress(event) { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2, tabPress?.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
+        highlight(isEnabled && bounds.contains(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, tabPress?.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        finishTabPress(event)
+    }
+
+    private func beginTabPress(_ event: NSEvent) -> Bool {
+        tabPress = nil
+        guard isEnabled, openInNewTab != nil, bounds.contains(convert(event.locationInWindow, from: nil)),
+              let press = LocationTabPress(event: event, url: url) else { return false }
+        tabPress = press
+        highlight(true)
+        return true
+    }
+
+    private func finishTabPress(_ event: NSEvent) {
+        let press = tabPress
+        tabPress = nil
+        highlight(false)
+        guard let press, press.matchesRelease(event), isEnabled,
+              bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        openInNewTab?(press.url)
+    }
+}
+
+struct LocationTabPress {
+    let url: URL
+    let buttonNumber: Int
+
+    init?(event: NSEvent, url: URL?) {
+        guard let url, url.isFileURL else { return nil }
+        switch event.type {
+        case .leftMouseDown where event.modifierFlags.contains(.command): buttonNumber = 0
+        case .otherMouseDown where event.buttonNumber == 2: buttonNumber = 2
+        default: return nil
+        }
+        self.url = url
+    }
+
+    func matchesRelease(_ event: NSEvent) -> Bool {
+        buttonNumber == 0 ? event.type == .leftMouseUp : event.type == .otherMouseUp && event.buttonNumber == 2
+    }
 }
 
 enum HomeLocationDestination: CaseIterable, Equatable {
@@ -302,9 +369,12 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         }
     }
 
-    private func locationButton(_ title: String, url: URL) -> LocationButton {
+    func locationButton(_ title: String, url: URL) -> LocationButton {
         let button = LocationButton(title: title, target: self, action: #selector(openLocation(_:)))
         button.url = url
+        if openDestination != nil {
+            button.openInNewTab = { [weak self] url in self?.openDestination?(url, .newTab) }
+        }
         button.isBordered = false
         button.alignment = .left
         button.image = NSWorkspace.shared.icon(forFile: url.path)

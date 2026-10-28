@@ -24,6 +24,66 @@ final class FolderNode: NSObject {
 @MainActor
 final class FolderOutline: NSOutlineView {
     var cancelSpring: (() -> Void)?
+    var openInNewTab: ((URL) -> Void)?
+    private var tabPress: (press: LocationTabPress, frame: NSRect)?
+
+    override func mouseDown(with event: NSEvent) {
+        if !beginTabPress(event) { super.mouseDown(with: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if tabPress?.press.buttonNumber != 0 { super.mouseDragged(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard tabPress?.press.buttonNumber == 0 else { super.mouseUp(with: event); return }
+        finishTabPress(event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !beginTabPress(event) { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber != 2 || tabPress?.press.buttonNumber != 2 { super.otherMouseDragged(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, tabPress?.press.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        finishTabPress(event)
+    }
+
+    func locationTabURL(at point: NSPoint) -> URL? {
+        let row = row(at: point)
+        guard bounds.contains(point), row >= 0, !frameOfOutlineCell(atRow: row).contains(point),
+              let node = item(atRow: row) as? FolderNode, !node.section, node.tag == nil, !node.allTags,
+              let url = node.url, url.isFileURL else { return nil }
+        var hit = hitTest(convert(point, to: superview))
+        while let view = hit, view !== self {
+            if view is NSButton { return nil }
+            hit = view.superview
+        }
+        return url
+    }
+
+    private func beginTabPress(_ event: NSEvent) -> Bool {
+        tabPress = nil
+        let point = convert(event.locationInWindow, from: nil)
+        guard openInNewTab != nil, let press = LocationTabPress(event: event, url: locationTabURL(at: point)) else { return false }
+        // Capture the path and hit region before selection, expansion, or a reload can remap rows.
+        tabPress = (press, rect(ofRow: row(at: point)))
+        cancelSpring?()
+        return true
+    }
+
+    private func finishTabPress(_ event: NSEvent) {
+        let pending = tabPress
+        tabPress = nil
+        let point = convert(event.locationInWindow, from: nil)
+        guard let pending, pending.press.matchesRelease(event), bounds.contains(point), pending.frame.contains(point) else { return }
+        openInNewTab?(pending.press.url)
+    }
+
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
         cancelSpring?()
         super.draggingExited(sender)
@@ -36,6 +96,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     private var roots: [FolderNode] = []
     private let reader = DirectoryReader()
     var navigate: ((URL?) -> Void)?
+    var openInNewTab: ((URL) -> Void)?
     var filterTag: ((String?) -> Void)?
     private(set) var selectedTag: String?
     private var tagSelectionActive = false
@@ -84,6 +145,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         outline.dataSource = self
         outline.delegate = self
         outline.cancelSpring = { [weak self] in self?.springTask?.cancel(); self?.springNode = nil }
+        outline.openInNewTab = { [weak self] url in self?.openInNewTab?(url) }
         outline.backgroundColor = .clear
         outline.setAccessibilityLabel("Folders and volumes")
         let menu = NSMenu()

@@ -222,6 +222,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 self.showHome()
             }
         }
+        sidebar.openInNewTab = { [weak self] url in self?.openHomeLocation(url, destination: .newTab) }
         sidebar.filterTag = { [weak self] tag in
             guard let self else { return }
             self.commandOptions.tag = tag
