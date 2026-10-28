@@ -3,7 +3,7 @@ import ExplorerCore
 import Darwin
 
 @MainActor
-final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     var controllers: [ExplorerWindow] = []
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
@@ -26,6 +26,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var cloudWatcher: (any DispatchSourceFileSystemObject)?
     private var locationsTask: Task<Void, Never>?
     private var closedTabs: [SavedTab] = []
+    private let navigationMenu = NSMenu(title: "Navigate")
     var favorites: [URL] {
         if let paths = UserDefaults.standard.stringArray(forKey: "favorites") { return paths.map { URL(fileURLWithPath: $0) } }
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -145,14 +146,20 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(withTitle: "Duplicate", action: #selector(ExplorerWindow.duplicateItems(_:)), keyEquivalent: "d")
         append(edit, to: main)
-        let navigate = NSMenu(title: "Navigate")
+        let navigate = navigationMenu
+        navigate.delegate = self
         navigate.addItem(withTitle: "Back", action: #selector(ExplorerWindow.goBack(_:)), keyEquivalent: "[")
         navigate.addItem(withTitle: "Forward", action: #selector(ExplorerWindow.goForward(_:)), keyEquivalent: "]")
+        for title in ["Back History", "Forward History"] {
+            let history = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            history.submenu = NSMenu(title: title)
+            navigate.addItem(history)
+        }
         navigate.addItem(withTitle: "Parent Folder", action: #selector(ExplorerWindow.goUp(_:)), keyEquivalent: "\u{f700}")
         navigate.addItem(withTitle: "Home", action: #selector(ExplorerWindow.goHome(_:)), keyEquivalent: "")
         navigate.addItem(withTitle: "Connect to Server…", action: #selector(ExplorerWindow.connectToServer(_:)), keyEquivalent: "k")
         navigate.addItem(withTitle: "Edit Address", action: #selector(ExplorerWindow.editAddress(_:)), keyEquivalent: "l")
-        navigate.addItem(withTitle: "Refresh", action: #selector(ExplorerWindow.refresh(_:)), keyEquivalent: "r")
+        navigate.addItem(withTitle: "Refresh", action: #selector(ExplorerWindow.refreshActivePane(_:)), keyEquivalent: "r")
         append(navigate, to: main)
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Details", action: #selector(ExplorerWindow.showDetails(_:)), keyEquivalent: "1")
@@ -644,6 +651,16 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if item.action == #selector(mergeWindows(_:)) { return Set(controllers.map(\.group)).count > 1 }
         return true
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === navigationMenu else { return }
+        let address = active.map { $0.secondaryIsActive ? $0.companion?.address ?? $0.address : $0.address }
+        for (title, direction) in [("Back History", NavigationHistory.Direction.back), ("Forward History", .forward)] {
+            guard let item = menu.items.first(where: { $0.title == title }) else { continue }
+            let history = address?.historyMenu(in: direction)
+            if item.submenu !== history { item.submenu = history }
+        }
     }
 }
 

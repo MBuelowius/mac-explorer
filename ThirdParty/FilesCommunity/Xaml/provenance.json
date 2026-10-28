@@ -106,11 +106,18 @@
       "adaptation": "Hand-written AppKit command groups with native Liquid Glass, validated overflow actions, customization menus, and a native layout popover for supported commands."
     },
     {
-      "source": "src/Files.App/UserControls/NavigationToolbar.xaml",
-      "destination": [
-        "Sources/MacExplorer/AddressBar.swift"
+      "source": [
+        "src/Files.App/UserControls/NavigationToolbar.xaml",
+        "src/Files.App/UserControls/NavigationToolbar.xaml.cs"
       ],
-      "adaptation": "Native navigation buttons, editable path, breadcrumb and location menus."
+      "destination": [
+        "Sources/MacExplorer/AddressBar.swift",
+        "Sources/MacExplorer/CompanionPane.swift",
+        "Sources/MacExplorer/ExplorerApp.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/ExplorerCore/Navigation.swift"
+      ],
+      "adaptation": "Native navigation buttons, editable path, breadcrumb and location menus. Back and Forward expose each pane's history through native hold menus and keyboard-accessible Navigate submenus. Targeted jumps preserve intervening visits in the opposite stack as a macOS adaptation. Home participates in primary history; the folder-only second pane starts at its first successfully opened folder."
     },
     {
       "source": "src/Files.App/Views/Properties/HashesPage.xaml",

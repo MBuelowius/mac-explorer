@@ -1,11 +1,21 @@
 import Foundation
 
-public struct NavigationHistory: Sendable {
+public struct NavigationHistory: Equatable, Sendable {
+    public enum Direction: Equatable, Sendable {
+        case back, forward
+    }
+
     public enum Location: Equatable, Sendable {
         case home
         case folder(URL)
         public var url: URL? { if case .folder(let url) = self { url } else { nil } }
     }
+
+    public struct Entry: Equatable, Sendable {
+        public let location: Location
+        public let distance: Int
+    }
+
     public private(set) var location: Location = .home
     private var previous: [Location] = []
     private var next: [Location] = []
@@ -14,7 +24,29 @@ public struct NavigationHistory: Sendable {
     public var forward: [URL] { next.compactMap(\.url) }
     public var canGoBack: Bool { !previous.isEmpty }
     public var canGoForward: Bool { !next.isEmpty }
-    public init() {}
+    public init(initialLocation: Location = .home) {
+        switch initialLocation {
+        case .home: location = .home
+        case .folder(let url): location = .folder(url.standardizedFileURL)
+        }
+    }
+
+    public func entries(in direction: Direction) -> [Entry] {
+        let stack = direction == .back ? previous : next
+        return stack.reversed().enumerated().map { Entry(location: $0.element, distance: $0.offset + 1) }
+    }
+
+    public mutating func go(_ direction: Direction, distance: Int) -> Bool {
+        let count = direction == .back ? previous.count : next.count
+        guard distance > 0, distance <= count else { return false }
+        for _ in 0..<distance {
+            switch direction {
+            case .back: goBack()
+            case .forward: goForward()
+            }
+        }
+        return true
+    }
 
     public mutating func visit(_ url: URL) {
         visit(.folder(url.standardizedFileURL))

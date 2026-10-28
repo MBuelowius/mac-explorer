@@ -187,6 +187,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         window.center()
         address.setNavigationTarget(self, back: #selector(primaryBack(_:)), forward: #selector(primaryForward(_:)), up: #selector(primaryUp(_:)), refresh: #selector(refresh(_:)))
         address.navigate = { [weak self] url in self?.secondaryIsActive = false; self?.navigate(url) }
+        address.jumpHistory = { [weak self] snapshot, direction, distance in
+            guard let self, self.history == snapshot else { return }
+            var proposed = snapshot
+            guard proposed.go(direction, distance: distance) else { return }
+            self.secondaryIsActive = false
+            if let url = proposed.current { self.navigate(url, proposedHistory: proposed) }
+            else { self.showHome(proposedHistory: proposed) }
+        }
         address.search = { [weak self] query in
             guard let self else { return }
             self.secondaryIsActive = false
@@ -635,6 +643,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func focusSearch(_ sender: Any?) { leaveCompactOverlay(); if secondaryIsActive { companion?.focusSearch() } else if history.current != nil { window?.makeFirstResponder(search.searchField) } }
     @objc func refresh(_ sender: Any?) { if let url = history.current { navigate(url, refresh: true) } else { showHome() } }
+    @objc func refreshActivePane(_ sender: Any?) {
+        if secondaryIsActive { companion?.refresh() }
+        else { refresh(sender) }
+    }
     @objc func toggleDualPane(_ sender: Any?) {
         leaveCompactOverlay()
         if let companion {

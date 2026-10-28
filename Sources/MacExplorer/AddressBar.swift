@@ -22,7 +22,17 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     private let refresh = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")!, target: nil, action: #selector(ExplorerWindow.refresh(_:)))
     private let navigationControl = NSSegmentedControl()
     private var usesFolderHome = false
-    private var recentMenu = NSMenu(title: "Recent Folders")
+    private var navigationHistory = NavigationHistory()
+    private let backHistoryMenu = NSMenu(title: "Back History")
+    private let forwardHistoryMenu = NSMenu(title: "Forward History")
+    private let backCommandMenu = NSMenu(title: "Back History")
+    private let forwardCommandMenu = NSMenu(title: "Forward History")
+    private var commandHistory: NavigationHistory?
+    private struct HistoryJump {
+        let snapshot: NavigationHistory
+        let direction: NavigationHistory.Direction
+        let distance: Int
+    }
     private var repositoryMenu: NSMenu?
     private let locations = NSPopUpButton(frame: .zero, pullsDown: true)
     private let editButton = NSButton(image: NSImage(systemSymbolName: "pencil", accessibilityDescription: "Edit folder path")!, target: nil, action: nil)
@@ -41,6 +51,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     var search: ((String) -> Void)?
     private var selectedSuggestion = -1
     var navigate: ((URL) -> Void)?
+    var jumpHistory: ((NavigationHistory, NavigationHistory.Direction, Int) -> Void)?
     var invalid: ((Error) -> Void)?
     var current: URL? {
         didSet {
@@ -66,10 +77,12 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         navigation.controlSize = .regular
         navigation.target = self
         navigation.action = #selector(navigateSegment(_:))
+        navigation.setMenu(backHistoryMenu, forSegment: 0)
+        navigation.setMenu(forwardHistoryMenu, forSegment: 1)
         for (index, button) in [back, forward, up, refresh].enumerated() {
             navigation.setImage(button.image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)), forSegment: index)
             navigation.setWidth(30, forSegment: index)
-            navigation.setToolTip(["Back", "Forward", "Parent Folder", "Refresh"][index], forSegment: index)
+            navigation.setToolTip(["Back — hold for history", "Forward — hold for history", "Parent Folder", "Refresh"][index], forSegment: index)
         }
         navigation.setContentHuggingPriority(.required, for: .horizontal)
         path.edit = { [weak self] in self?.edit(nil) }
@@ -300,21 +313,56 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     }
 
     func updateNavigation(_ navigation: NavigationHistory) {
+        let changed = navigationHistory != navigation || backHistoryMenu.items.isEmpty
+        navigationHistory = navigation
+        if changed {
+            fillHistory(backHistoryMenu, direction: .back)
+            fillHistory(forwardHistoryMenu, direction: .forward)
+        }
         back.isEnabled = navigation.canGoBack
         forward.isEnabled = navigation.canGoForward
         up.isEnabled = navigation.current != nil && navigation.current!.path != "/"
-        let menu = NSMenu()
-        if usesFolderHome {
-            menu.addItem(item("Home Folder", url: FileManager.default.homeDirectoryForCurrentUser))
-        } else {
-            menu.addItem(withTitle: "Home", action: #selector(ExplorerWindow.goHome(_:)), keyEquivalent: "")
-        }
-        for url in application.recentFolders { menu.addItem(item(application.locationTitle(for: url), url: url)) }
-        recentMenu = menu
-        navigationControl.setMenu(menu, forSegment: 0)
         for (index, button) in [back, forward, up].enumerated() {
             navigationControl.setEnabled(button.isEnabled, forSegment: index)
         }
+    }
+
+    func historyMenu(in direction: NavigationHistory.Direction) -> NSMenu {
+        if commandHistory != navigationHistory {
+            fillHistory(backCommandMenu, direction: .back)
+            fillHistory(forwardCommandMenu, direction: .forward)
+            commandHistory = navigationHistory
+        }
+        return direction == .back ? backCommandMenu : forwardCommandMenu
+    }
+
+    private func fillHistory(_ menu: NSMenu, direction: NavigationHistory.Direction) {
+        menu.removeAllItems()
+        let snapshot = navigationHistory
+        for entry in snapshot.entries(in: direction) {
+            let title: String
+            let symbol: String
+            switch entry.location {
+            case .home: title = "Home"; symbol = "house"
+            case .folder(let url): title = application.locationTitle(for: url); symbol = "folder"
+            }
+            let item = NSMenuItem(title: title, action: #selector(chooseHistory(_:)), keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.toolTip = entry.location.url?.path ?? "Home"
+            item.representedObject = HistoryJump(snapshot: snapshot, direction: direction, distance: entry.distance)
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            let empty = NSMenuItem(title: direction == .back ? "No Back History" : "No Forward History", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        }
+    }
+
+    @objc private func chooseHistory(_ sender: NSMenuItem) {
+        guard let jump = sender.representedObject as? HistoryJump, jump.snapshot == navigationHistory else { return }
+        jumpHistory?(jump.snapshot, jump.direction, jump.distance)
     }
 
     func updateGit(_ snapshot: GitSnapshot?, error: String? = nil) {
@@ -406,7 +454,10 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         let quickAccess = NSMenuItem.sectionHeader(title: "Quick Access")
         menu.addItem(quickAccess)
         let recent = NSMenuItem(title: "Recent Folders", action: nil, keyEquivalent: "")
+        let recentMenu = NSMenu(title: "Recent Folders")
+        for url in application.recentFolders { recentMenu.addItem(item(application.locationTitle(for: url), url: url)) }
         recent.submenu = recentMenu
+        recent.isEnabled = !recentMenu.items.isEmpty
         menu.addItem(recent)
         if let repositoryMenu {
             let repository = NSMenuItem(title: repositoryMenu.title, action: nil, keyEquivalent: "")

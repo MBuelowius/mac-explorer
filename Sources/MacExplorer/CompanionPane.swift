@@ -14,6 +14,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var generation = UUID()
     private var history = NavigationHistory()
+    private var hasLocation = false
     var location: URL? { history.current }
     var canGoBack: Bool { history.canGoBack }
     var canGoForward: Bool { history.canGoForward }
@@ -35,6 +36,13 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         view = NSView()
         address.setNavigationTarget(self, back: #selector(goBack), forward: #selector(goForward), up: #selector(goUp), refresh: #selector(refresh), homeFolder: true)
         address.navigate = { [weak self] url in self?.activate?(); self?.navigate(url) }
+        address.jumpHistory = { [weak self] snapshot, direction, distance in
+            guard let self, self.history == snapshot else { return }
+            var proposed = snapshot
+            guard proposed.go(direction, distance: distance), let url = proposed.current else { return }
+            self.activate?()
+            self.navigate(url, proposedHistory: proposed)
+        }
         address.invalid = { [weak self] error in self?.reportError?(error) }
         address.search = { [weak self] query in
             guard let self else { return }
@@ -96,7 +104,11 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 try await reader.read(url, options: requested) { snapshot in
                     await MainActor.run {
                         guard let self, self.generation == token else { return }
-                        if let proposedHistory { self.history = proposedHistory } else { self.history.visit(url) }
+                        if !self.hasLocation {
+                            self.history = NavigationHistory(initialLocation: .folder(url))
+                            self.hasLocation = true
+                        } else if let proposedHistory { self.history = proposedHistory }
+                        else { self.history.visit(url) }
                         self.address.current = url
                         self.address.finish()
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }

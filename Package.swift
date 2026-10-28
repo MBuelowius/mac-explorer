@@ -8,6 +8,7 @@ let package = Package(
     targets: [
         .target(name: "ExplorerCore"),
         .executableTarget(name: "MacExplorer", dependencies: ["ExplorerCore"]),
-        .testTarget(name: "ExplorerCoreTests", dependencies: ["ExplorerCore"])
+        .testTarget(name: "ExplorerCoreTests", dependencies: ["ExplorerCore"]),
+        .testTarget(name: "MacExplorerTests", dependencies: ["MacExplorer"])
     ]
 )
