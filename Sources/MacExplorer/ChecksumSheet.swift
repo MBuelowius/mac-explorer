@@ -156,6 +156,9 @@ final class ChecksumSheet: NSObject {
         alert.addButton(withTitle: "Copy Checksum").isEnabled = false
         field.isSelectable = true
         field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.lineBreakMode = .byCharWrapping
+        field.preferredMaxLayoutWidth = 420
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setAccessibilityLabel("SHA-256 checksum")
         progress.style = .spinning; progress.controlSize = .small
         progress.isIndeterminate = true; progress.isDisplayedWhenStopped = false
@@ -185,8 +188,11 @@ final class ChecksumSheet: NSObject {
         alert.buttons[0].title = "Cancel"
         alert.buttons[1].isEnabled = false
         progress.startAnimation(nil)
+        alert.layout()
         operation.start(urls: [url], algorithm: "SHA256", window: alert.window, update: { [weak self] phase in
-            self?.alert.informativeText = phase.statusText
+            guard let self else { return }
+            self.alert.informativeText = phase.statusText
+            self.alert.layout()
         }, completion: { [weak self] outcome in
             guard let self else { return }
             self.progress.stopAnimation(nil)
@@ -200,6 +206,7 @@ final class ChecksumSheet: NSObject {
                 self.alert.informativeText = error.localizedDescription
                 self.retry.isHidden = false
             }
+            self.alert.layout()
         })
     }
 }
