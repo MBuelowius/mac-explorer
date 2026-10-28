@@ -117,7 +117,7 @@
         "Sources/MacExplorer/ExplorerWindow.swift",
         "Sources/ExplorerCore/Navigation.swift"
       ],
-      "adaptation": "Native navigation buttons, editable path, breadcrumb and location menus. Back and Forward expose each pane's history through native hold menus and keyboard-accessible Navigate submenus. Targeted jumps preserve intervening visits in the opposite stack as a macOS adaptation. Home participates in primary history; the folder-only second pane starts at its first successfully opened folder."
+      "adaptation": "Native navigation buttons, editable path, breadcrumb and location menus. Back and Forward expose each pane's history through native hold menus and keyboard-accessible Navigate submenus. Targeted jumps preserve intervening visits in the opposite stack as a macOS adaptation. Home participates in primary history; the folder-only second pane starts at its first successfully opened folder. Visible folder breadcrumbs open tabs on Command-click or middle-button release through existing tab preferences. Overflow and subfolder menus use native Command-key alternates; middle-click is limited to visible folder buttons. Current-folder gestures are ignored. The filesystem root is a folder, while the Home dashboard remains a separate location."
     },
     {
       "source": "src/Files.App/Views/Properties/HashesPage.xaml",
@@ -168,5 +168,30 @@
       "adaptation": "Hand-written Swift layout choices and checksum algorithm metadata; no generated manifest."
     }
   ],
-  "swiftDestinationsBase": "repository root"
+  "swiftDestinationsBase": "repository root",
+  "additionalBehaviorReferences": [
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/Display/SortAction.cs",
+        "src/Files.App/Utils/Storage/Collection/SortingHelper.cs",
+        "src/Files.App/Helpers/NaturalStringComparer.cs"
+      ],
+      "vendored": false,
+      "destinations": [
+        "Sources/ExplorerCore/Directory.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/ExplorerSettings.swift",
+        "Sources/MacExplorer/FileBrowser.swift"
+      ],
+      "adaptation": "Creation-date, tag and full-path sorting follows the upstream field and direction concepts. Finder tags use the naturally first nonempty trimmed tag, ignoring tag color and stored order; untagged items stay last within the folder/file partitions in both directions. Local standardized full paths remain unresolved so symlink paths retain their own order. Name/path ties have a literal-path fallback. Existing sort preference raw values remain compatible."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": ["src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"],
+      "vendored": false,
+      "destinations": ["Sources/MacExplorer/AddressBar.swift"],
+      "adaptation": "Breadcrumb folder tab gestures route through the native app's existing tab placement and focus policy."
+    }
+  ]
 }

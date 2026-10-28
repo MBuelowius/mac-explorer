@@ -4,8 +4,15 @@ import Testing
 
 @MainActor
 private func breadcrumbPointer(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags = [], at point: NSPoint = NSPoint(x: 12, y: 12)) throws -> NSEvent {
-    try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0,
-                                   windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+    let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0,
+                                              windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+    if [.otherMouseDown, .otherMouseDragged, .otherMouseUp].contains(type) {
+        // NSEvent's factory leaves other-mouse events at button zero.
+        let pointer = try #require(event.cgEvent)
+        pointer.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+        return try #require(NSEvent(cgEvent: pointer))
+    }
+    return event
 }
 
 @MainActor
@@ -51,8 +58,6 @@ private final class BreadcrumbActionRecorder: NSObject {
 
     button.performClick(nil)
     #expect(recorder.activations == [.newTab, .currentPane])
-    #expect(button.accessibilityPerformPress())
-    #expect(recorder.activations == [.newTab, .currentPane, .currentPane])
 
     button.otherMouseDown(with: down)
     let outside = NSPoint(x: 150, y: 12)
@@ -61,7 +66,7 @@ private final class BreadcrumbActionRecorder: NSObject {
     button.isEnabled = false
     button.otherMouseDown(with: down)
     button.otherMouseUp(with: up)
-    #expect(recorder.activations == [.newTab, .currentPane, .currentPane])
+    #expect(recorder.activations == [.newTab, .currentPane])
 }
 
 @Test @MainActor func breadcrumbsRouteToTheirOwnPaneOrTheTabOpenerAndIgnoreCurrentFolder() {

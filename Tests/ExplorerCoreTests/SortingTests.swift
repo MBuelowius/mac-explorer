@@ -100,7 +100,7 @@ func fullPathSortUsesNaturalParentAndFileNamesWithoutResolvingLinks(_ ascending:
 
     let directories = try [parent, fixture.root.appendingPathComponent("Folder10")].map { try FileEntry(url: $0) }
     let arranged = options.arrange(entries + directories)
-    #expect(arranged.prefix(2).allSatisfy(\.canBrowse))
+    #expect(arranged.prefix(2).allSatisfy { $0.canBrowse })
     #expect(arranged.prefix(2).map(\.name) == (ascending ? ["Folder2", "Folder10"] : ["Folder10", "Folder2"]))
     options.foldersFirst = false
     #expect(options.arrange(entries + directories).first?.url.standardizedFileURL.path == (ascending ? linkedFile : other).standardizedFileURL.path)
