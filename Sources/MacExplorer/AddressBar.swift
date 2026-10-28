@@ -8,6 +8,58 @@ private final class PathBackground: NSView {
     override func mouseDown(with event: NSEvent) { edit?() }
 }
 
+enum BreadcrumbActivation: Equatable {
+    case currentPane
+    case newTab
+
+    init(event: NSEvent?) {
+        guard let event else { self = .currentPane; return }
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp:
+            self = event.modifierFlags.contains(.command) ? .newTab : .currentPane
+        case .otherMouseUp where event.buttonNumber == 2:
+            self = .newTab
+        default:
+            self = .currentPane
+        }
+    }
+}
+
+@MainActor
+final class BreadcrumbButton: NSButton {
+    var url: URL!
+    private(set) var activation = BreadcrumbActivation.currentPane
+    private var middlePressed = false
+
+    override func mouseDown(with event: NSEvent) {
+        activation = BreadcrumbActivation(event: event)
+        defer { activation = .currentPane }
+        super.mouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        middlePressed = isEnabled && bounds.contains(convert(event.locationInWindow, from: nil))
+        highlight(middlePressed)
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
+        highlight(middlePressed && bounds.contains(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        let shouldActivate = middlePressed && isEnabled && bounds.contains(convert(event.locationInWindow, from: nil))
+        middlePressed = false
+        highlight(false)
+        guard shouldActivate else { return }
+        activation = .newTab
+        defer { activation = .currentPane }
+        _ = sendAction(action, to: target)
+    }
+}
+
 @MainActor
 final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     let editor = NSComboBox()
@@ -51,6 +103,9 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     var search: ((String) -> Void)?
     private var selectedSuggestion = -1
     var navigate: ((URL) -> Void)?
+    var openInNewTab: (URL) -> Void = { url in
+        (NSApp.delegate as! ExplorerApp).openLocation(url, tab: true)
+    }
     var jumpHistory: ((NavigationHistory, NavigationHistory.Direction, Int) -> Void)?
     var invalid: ((Error) -> Void)?
     var current: URL? {
@@ -211,7 +266,9 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
             let label = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             label.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
             menu.addItem(label)
-            for segment in segments.prefix(hidden).reversed() { menu.addItem(item(application.locationTitle(for: segment.0), url: segment.0)) }
+            for segment in segments.prefix(hidden).reversed() {
+                addBreadcrumbItem(application.locationTitle(for: segment.0), url: segment.0, to: menu)
+            }
             parents.menu = menu
         }
         if segments.isEmpty { width = 60 }
@@ -236,7 +293,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         if let current {
             for url in NavigationHistory.ancestors(of: current) {
                 let title = application.locationTitle(for: url)
-                let name = LocationButton(title: title, target: self, action: #selector(openCrumb(_:)))
+                let name = BreadcrumbButton(title: title, target: self, action: #selector(openCrumb(_:)))
                 name.url = url
                 name.bezelStyle = .accessoryBarAction
                 name.isBordered = false
@@ -395,9 +452,22 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         item.image = image
         return item
     }
+    @discardableResult
+    private func addBreadcrumbItem(_ title: String, url: URL, to menu: NSMenu) -> NSMenuItem {
+        let folder = item(title, url: url)
+        folder.action = #selector(chooseBreadcrumb(_:))
+        folder.keyEquivalentModifierMask = []
+        menu.addItem(folder)
+        let tab = item("Open \(application.locationTitle(for: url)) in New Tab", url: url)
+        tab.action = #selector(chooseBreadcrumbInNewTab(_:))
+        tab.isAlternate = true
+        tab.keyEquivalentModifierMask = .command
+        menu.addItem(tab)
+        return folder
+    }
     private func fill(_ menu: NSMenu, folder: URL) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
-        menu.addItem(item("Open \(application.locationTitle(for: folder))", url: folder))
+        addBreadcrumbItem("Open \(application.locationTitle(for: folder))", url: folder, to: menu)
         menu.addItem(.separator())
         if let error = folderErrors[folder] {
             let unavailable = NSMenuItem(title: "Cannot read folders: \(error)", action: nil, keyEquivalent: "")
@@ -410,9 +480,8 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
                 menu.addItem(empty)
             }
             for url in folders {
-                let child = item(application.locationTitle(for: url), url: url)
+                let child = addBreadcrumbItem(application.locationTitle(for: url), url: url, to: menu)
                 if current?.isWithin(url) == true { child.state = .on }
-                menu.addItem(child)
             }
         } else {
             let loading = NSMenuItem(title: "Loading folders…", action: nil, keyEquivalent: "")
@@ -490,8 +559,25 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         loadFolders(url)
     }
     @objc private func chooseFolder(_ sender: NSMenuItem) { if let url = sender.representedObject as? URL { navigate?(url) } }
-    @objc private func openCrumb(_ sender: LocationButton) {
-        if sender.url != current { navigate?(sender.url) }
+    @objc private func chooseBreadcrumb(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL {
+            openBreadcrumb(url, activation: .currentPane)
+        }
+    }
+    @objc private func chooseBreadcrumbInNewTab(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL {
+            openBreadcrumb(url, activation: .newTab)
+        }
+    }
+    @objc private func openCrumb(_ sender: BreadcrumbButton) {
+        openBreadcrumb(sender.url, activation: sender.activation)
+    }
+    func openBreadcrumb(_ url: URL, activation: BreadcrumbActivation) {
+        guard url.standardizedFileURL.path != current?.standardizedFileURL.path else { return }
+        switch activation {
+        case .currentPane: navigate?(url)
+        case .newTab: openInNewTab(url)
+        }
     }
     @objc func edit(_ sender: Any?) {
         if editor.isHidden {
