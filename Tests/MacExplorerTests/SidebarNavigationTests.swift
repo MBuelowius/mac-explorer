@@ -259,6 +259,24 @@ private final class SidebarNavigationFixture {
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct SidebarNavigationTests {
+    @Test func sidebarSelectionUsesTheSameURLStandardizationAsHistory() throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        let spelling = fixture.primary.appendingPathComponent(".", isDirectory: true)
+        let sidebar = fixture.controller.sidebar
+        sidebar.favorites = [spelling]
+        sidebar.reload()
+        var dispatched = 0
+        sidebar.navigate = { _ in dispatched += 1 }
+        sidebar.select(fixture.primary)
+        #expect(fixture.selectedRow?.url?.standardizedFileURL == fixture.primary.standardizedFileURL)
+        #expect(fixture.selectedRow?.url == spelling)
+        #expect(dispatched == 0)
+        sidebar.select(nil)
+        #expect(fixture.selectedRow?.title == "Home")
+        #expect(dispatched == 0)
+    }
+
     @Test(arguments: [false, true])
     func menuTagsAndSearchFocusKeepSidebarWithTheActivePane(_ secondary: Bool) async throws {
         let fixture = try SidebarNavigationFixture()

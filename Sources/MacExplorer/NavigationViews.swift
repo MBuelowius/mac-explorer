@@ -54,7 +54,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         let row = (0..<outline.numberOfRows).first { row in
             guard let node = outline.item(atRow: row) as? FolderNode, !node.section else { return false }
             if tagSelectionActive { return selectedTag.map { node.tag?.name == $0 } ?? node.allTags }
-            return node.tag == nil && !node.allTags && node.url == selectedLocation
+            return node.tag == nil && !node.allTags && node.url?.standardizedFileURL == selectedLocation?.standardizedFileURL
         }
         if let row { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         else { outline.deselectAll(nil) }
