@@ -89,6 +89,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let startup = UserDefaults.standard.string(forKey: "startupFolder")
             addWindow(saved: startup.map { SavedTab(path: $0, options: BrowseOptions(), icons: false) }, tab: false)
         }
+        if active?.window?.isMiniaturized != true { NSApp.activate(ignoringOtherApps: true) }
         launching = false
         Task {
             do { records = try await operations.previousRecords(); updateActivity() }
