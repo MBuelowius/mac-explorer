@@ -5,10 +5,14 @@ public struct FileGroup: Equatable, Sendable {
     public let indexes: [Int]
 }
 
+public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
+    case ascending, descending
+}
+
 public enum FileGrouping: String, CaseIterable, Codable, Sendable {
     case none, kind, dateModified, name, size
 
-    public func sections(in entries: [FileEntry], now: Date = Date(), calendar: Calendar = .current) -> [FileGroup] {
+    public func sections(in entries: [FileEntry], direction: FileGroupDirection = .ascending, now: Date = Date(), calendar: Calendar = .current) -> [FileGroup] {
         guard !entries.isEmpty else { return [] }
         guard self != .none else { return [FileGroup(title: "", indexes: Array(entries.indices))] }
         let today = calendar.startOfDay(for: now)
@@ -40,7 +44,10 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
         let titles: [String]
         switch self {
         case .dateModified: titles = dateTitles.filter { groups[$0] != nil }
-        case .size: titles = (["Not calculated"] + Self.sizeTitles).filter { groups[$0] != nil }
+        case .size:
+            // ShellViewModel.OrderGroups keeps folders before file ranges in either direction.
+            let ranges = direction == .ascending ? Self.sizeTitles : Array(Self.sizeTitles.reversed())
+            titles = (["Not calculated"] + ranges).filter { groups[$0] != nil }
         case .name:
             titles = groups.keys.sorted {
                 let comparison = $0.localizedStandardCompare($1)
@@ -48,7 +55,8 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             }
         default: titles = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
-        return titles.map { FileGroup(title: $0, indexes: groups[$0]!) }
+        let orderedTitles = direction == .ascending || self == .size ? titles : Array(titles.reversed())
+        return orderedTitles.map { FileGroup(title: $0, indexes: groups[$0]!) }
     }
 
     // Files 37506839, GroupingHelper.cs:132-169 uses strict comparisons and these range labels.

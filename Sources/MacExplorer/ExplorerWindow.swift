@@ -57,7 +57,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var pendingLocation: URL?
     private let layoutDefaults: UserDefaults
     var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
-    var saved: SavedTab { SavedTab(path: (history.current ?? pendingLocation)?.path, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }) }
+    var saved: SavedTab { SavedTab(path: (history.current ?? pendingLocation)?.path, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }) }
 
     init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard) {
         self.layoutDefaults = layoutDefaults
@@ -247,6 +247,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             options = saved.options
             browser.viewMode = saved.viewMode.flatMap(FileBrowser.ViewMode.init(rawValue:)) ?? (saved.icons ? .icons : .details)
             browser.iconGrouping = saved.iconGrouping.flatMap(FileBrowser.IconGrouping.init(rawValue:)) ?? .none
+            browser.groupDirection = saved.groupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? .ascending
         }
         let settings = ExplorerSettingsValues(defaults: layoutDefaults)
         settings.apply(to: self, includeLayout: saved == nil)
@@ -262,6 +263,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             if let raw = saved?.companionViewMode, let mode = FileBrowser.ViewMode(rawValue: raw) { companion?.browser.viewMode = mode }
             if let size = saved?.companionIconSize { companion?.browser.iconSize = CGFloat(size) }
             if let raw = saved?.companionIconGrouping { companion?.browser.iconGrouping = FileBrowser.IconGrouping(rawValue: raw) ?? .none }
+            companion?.browser.groupDirection = saved?.companionGroupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? .ascending
             companion?.refresh()
         }
         paneSplit.splitView.isVertical = saved?.paneVertical ?? true
@@ -588,7 +590,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         var layouts = layoutDefaults.dictionary(forKey: "folderLayouts") ?? [:]
         if let path = history.current?.standardizedFileURL.path, var value = layouts[path] as? [String: Any] { value["size"] = Double(browser.iconSize); layouts[path] = value }
         if let companion, let path = companion.location?.standardizedFileURL.path {
-            layouts[path] = ["view": companion.browser.viewMode.rawValue, "group": companion.browser.iconGrouping.rawValue, "sort": companion.options.sort.rawValue, "ascending": companion.options.ascending, "size": Double(companion.browser.iconSize)]
+            layouts[path] = ["view": companion.browser.viewMode.rawValue, "group": companion.browser.iconGrouping.rawValue, "groupDirection": companion.browser.groupDirection.rawValue, "sort": companion.options.sort.rawValue, "ascending": companion.options.ascending, "size": Double(companion.browser.iconSize)]
         }
         layoutDefaults.set(layouts, forKey: "folderLayouts")
     }
@@ -598,6 +600,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let saved = values.rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[url.standardizedFileURL.path] as? [String: Any] : nil
         browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? browser.viewMode.rawValue) ?? .details
         browser.iconGrouping = values.grouping(for: url, fallback: browser.iconGrouping)
+        browser.groupDirection = values.groupDirection(for: url, fallback: browser.groupDirection)
         if let size = saved?["size"] as? Double { browser.iconSize = CGFloat(size) }
         options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? options.sort.rawValue) ?? .name
         options.ascending = saved?["ascending"] as? Bool ?? defaults.object(forKey: "defaultSortAscending") as? Bool ?? options.ascending
@@ -627,12 +630,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     func makeLayoutPicker() -> LayoutPicker {
         let choices = FilesUI.layoutChoices
-        let picker = LayoutPicker(choices: choices, selected: commandBrowser.viewMode.rawValue, size: Double(commandBrowser.iconSize), hidden: secondaryIsActive ? companion?.options.showHidden ?? false : options.showHidden, extensions: !UserDefaults.standard.bool(forKey: "hideExtensions"), adaptive: adaptiveLayoutEnabled(commandLocation), grouping: commandBrowser.iconGrouping)
+        let picker = LayoutPicker(choices: choices, selected: commandBrowser.viewMode.rawValue, size: Double(commandBrowser.iconSize), hidden: secondaryIsActive ? companion?.options.showHidden ?? false : options.showHidden, extensions: !UserDefaults.standard.bool(forKey: "hideExtensions"), adaptive: adaptiveLayoutEnabled(commandLocation), grouping: commandBrowser.iconGrouping, groupDirection: commandBrowser.groupDirection)
         picker.group = { [weak self, weak picker] grouping in
             guard let self else { return }
             self.groupFiles(by: grouping)
             picker?.displaySelectedLayout(self.commandBrowser.viewMode.rawValue)
         }
+        picker.groupDirectionChanged = { [weak self] direction in self?.setGroupDirection(direction) }
         picker.choose = { [weak self] raw in
             guard let self, let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
             self.setAdaptiveLayout(false, folder: self.commandLocation)
@@ -675,6 +679,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         leaveCompactOverlay()
         let pane = CompanionPane()
         pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
+        pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
         var groupingFolder = location.standardizedFileURL
         pane.primarySelection = { [weak self] in self?.browser.selected.map(\.url) ?? [] }
         pane.primaryLocation = { [weak self] in self?.history.current }
@@ -695,6 +700,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let self, let pane else { return }
             if groupingFolder != url.standardizedFileURL {
                 pane.browser.iconGrouping = ExplorerSettingsValues(defaults: self.layoutDefaults).grouping(for: url, fallback: pane.browser.iconGrouping)
+                pane.browser.groupDirection = ExplorerSettingsValues(defaults: self.layoutDefaults).groupDirection(for: url, fallback: pane.browser.groupDirection)
                 groupingFolder = url.standardizedFileURL
             }
             self.applyAdaptiveLayout(to: pane.browser, entries: entries, folder: url)
@@ -803,7 +809,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             item.tag = index
             item.target = self
         }
+        menu.addItem(.separator())
+        for (title, direction) in [("Group Ascending", FileGroupDirection.ascending), ("Group Descending", .descending)] {
+            let item = menu.addItem(withTitle: title, action: #selector(changeGroupDirection(_:)), keyEquivalent: "")
+            item.representedObject = direction.rawValue
+            item.target = self
+        }
         return menu
+    }
+    @objc func changeGroupDirection(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let direction = FileGroupDirection(rawValue: raw) else { return }
+        setGroupDirection(direction)
+    }
+    private func setGroupDirection(_ direction: FileGroupDirection) {
+        guard commandBrowser.iconGrouping != .none else { return }
+        commandBrowser.groupDirection = direction
+        validateCommands(); application.saveSession()
+        ExplorerSettingsValues(defaults: layoutDefaults).saveGrouping(from: commandBrowser, folder: commandLocation)
     }
     private func groupFiles(by grouping: FileBrowser.IconGrouping) {
         commandBrowser.iconGrouping = grouping
@@ -1115,6 +1137,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         case #selector(focusSearch(_:)), #selector(pinFolder(_:)), #selector(refreshGit(_:)), #selector(filterTag(_:)): return current != nil
         case #selector(openTerminal(_:)), #selector(openInTerminalApp(_:)): return current != nil || !selected.isEmpty
         case #selector(showDetails(_:)), #selector(showIcons(_:)), #selector(showGallery(_:)), #selector(chooseLayout(_:)), #selector(showLayoutPicker(_:)), #selector(changeIconGrouping(_:)): return current != nil
+        case #selector(changeGroupDirection(_:)): return current != nil && commandBrowser.iconGrouping != .none
         case #selector(compressItems(_:)): return !selected.isEmpty && current != nil && !operating
         case #selector(extractArchive(_:)): return selected.count == 1 && selected[0].url.pathExtension.lowercased() == "zip" && !selected[0].isDirectory && current != nil && !operating
         case #selector(batchRenameItems(_:)): return selected.count > 1 && !operating
@@ -1160,6 +1183,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             else { grouping = FileBrowser.IconGrouping.allCases.indices.contains(item.tag) ? FileBrowser.IconGrouping.allCases[item.tag] : nil }
             guard let grouping else { item.state = .off; return false }
             item.state = grouping == commandBrowser.iconGrouping ? .on : .off
+        case #selector(changeGroupDirection(_:)):
+            guard let raw = item.representedObject as? String, let direction = FileGroupDirection(rawValue: raw) else { item.state = .off; return false }
+            item.state = direction == commandBrowser.groupDirection ? .on : .off
         case #selector(chooseLayout(_:)): item.state = item.representedObject as? String == commandBrowser.viewMode.rawValue ? .on : .off
         case #selector(toggleCompact(_:)): item.state = commandBrowser.table.rowHeight == 23 ? .on : .off
         case #selector(toggleExtensions(_:)): item.state = UserDefaults.standard.bool(forKey: "hideExtensions") ? .off : .on

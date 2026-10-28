@@ -194,12 +194,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     var iconGrouping: IconGrouping = .none {
         didSet {
-            guard isViewLoaded, iconGrouping != oldValue else { return }
-            updatingSelection = true
-            rebuildIconSections()
-            collection.reloadData()
-            synchronizeSelection()
-            updatingSelection = false
+            guard iconGrouping != oldValue else { return }
+            reloadGrouping()
+        }
+    }
+    var groupDirection: FileGroupDirection = .ascending {
+        didSet {
+            guard groupDirection != oldValue else { return }
+            reloadGrouping()
         }
     }
     private var iconSections: [FileGroup] = []
@@ -727,8 +729,17 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         return receiveDrop?(urls, target, NSEvent.modifierFlags, info.draggingSourceOperationMask) ?? false
     }
 
+    private func reloadGrouping() {
+        guard isViewLoaded else { return }
+        updatingSelection = true
+        rebuildIconSections()
+        collection.reloadData()
+        synchronizeSelection()
+        updatingSelection = false
+    }
+
     private func rebuildIconSections() {
-        iconSections = iconGrouping.sections(in: entries)
+        iconSections = iconGrouping.sections(in: entries, direction: groupDirection)
         (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: 32)
     }
 

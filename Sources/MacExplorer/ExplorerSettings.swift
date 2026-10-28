@@ -46,6 +46,11 @@ struct ExplorerSettingsValues {
         let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] : nil
         return FileGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? fallback.rawValue) ?? .none
     }
+    func groupDirection(for folder: URL?, fallback: FileGroupDirection = .ascending) -> FileGroupDirection {
+        guard rememberFolderLayout,
+              let saved = defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] else { return fallback }
+        return FileGroupDirection(rawValue: saved["groupDirection"] as? String ?? "") ?? .ascending
+    }
     var appearance: NSAppearance? {
         switch theme {
         case "light": NSAppearance(named: .aqua)
@@ -68,6 +73,7 @@ struct ExplorerSettingsValues {
             let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder ?? ""] as? [String: Any] : nil
             controller.browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? "details") ?? .details
             controller.browser.iconGrouping = grouping(for: controller.history.current)
+            controller.browser.groupDirection = groupDirection(for: controller.history.current)
             controller.options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? "name") ?? .name
             controller.options.ascending = saved?["ascending"] as? Bool ?? (defaults.object(forKey: "defaultSortAscending") as? Bool ?? true)
             controller.options.foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
@@ -90,7 +96,7 @@ struct ExplorerSettingsValues {
     @MainActor func saveLayout(from controller: ExplorerWindow) {
         guard rememberFolderLayout, let path = controller.history.current?.standardizedFileURL.path else { return }
         var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
-        folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue,
+        folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue, "groupDirection": controller.browser.groupDirection.rawValue,
                          "sort": controller.options.sort.rawValue, "ascending": controller.options.ascending]
         defaults.set(folders, forKey: "folderLayouts")
     }
@@ -100,6 +106,7 @@ struct ExplorerSettingsValues {
         var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
         var saved = folders[path] as? [String: Any] ?? [:]
         saved["group"] = browser.iconGrouping.rawValue
+        saved["groupDirection"] = browser.groupDirection.rawValue
         saved["view"] = browser.viewMode.rawValue
         folders[path] = saved
         defaults.set(folders, forKey: "folderLayouts")

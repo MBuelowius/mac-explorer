@@ -1,0 +1,283 @@
+import AppKit
+import ExplorerCore
+import Testing
+@testable import MacExplorer
+
+private struct DirectionFixture {
+    let root: URL
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("GroupingDirection-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    }
+    func entry(_ name: String) throws -> FileEntry {
+        let url = root.appendingPathComponent(name)
+        try Data([65]).write(to: url)
+        return try FileEntry(url: url)
+    }
+    func cleanup() throws { try FileManager.default.removeItem(at: root) }
+}
+
+@MainActor
+private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
+    let application = NSApplication.shared
+    let previousDelegate = application.delegate
+    let suite = "GroupingDirection-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.set(true, forKey: "rememberFolderLayout")
+    configure(defaults)
+    let delegate = ExplorerApp()
+    application.delegate = delegate
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let window = try #require(controller.window)
+    controller.companion?.stop()
+    defer {
+        controller.showHome()
+        controller.companion?.stop()
+        controller.headerTabs.stopTracking()
+        window.delegate = nil
+        controller.close()
+        application.delegate = previousDelegate
+        defaults.removePersistentDomain(forName: suite)
+    }
+    #expect(!window.isReleasedWhenClosed)
+    try body(controller, defaults)
+}
+
+@MainActor
+private func directionPopup(in view: NSView, label: String) -> NSPopUpButton? {
+    if let popup = view as? NSPopUpButton, popup.accessibilityLabel() == label { return popup }
+    for child in view.subviews {
+        if let popup = directionPopup(in: child, label: label) { return popup }
+    }
+    return nil
+}
+
+@Suite(.serialized) @MainActor
+struct GroupingDirectionTests {
+    @Test(arguments: [FileBrowser.ViewMode.icons, .list, .tiles])
+    func sectionDirectionKeepsSelectionCountsItemOrderAndFocus(_ mode: FileBrowser.ViewMode) throws {
+        _ = NSApplication.shared
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        let entries = try ["Beta.txt", "Alpha10.txt", "Alpha2.txt"].map { try fixture.entry($0) }
+        let browser = FileBrowser()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = browser
+        defer { window.close() }
+        browser.viewMode = mode
+        browser.display(entries, directory: fixture.root)
+        browser.iconGrouping = .name
+        browser.select(urls: [entries[0].url, entries[2].url])
+        #expect(window.makeFirstResponder(browser.collection))
+        var selectionChanges = 0
+        browser.selectionChanged = { _ in selectionChanges += 1 }
+        browser.groupDirection = .descending
+        #expect(browser.entries == entries)
+        #expect(browser.viewMode == mode)
+        #expect(window.firstResponder === browser.collection)
+        #expect(browser.preferredFirstResponder === browser.collection)
+        #expect(browser.numberOfSections(in: browser.collection) == 2)
+        #expect(browser.collectionView(browser.collection, numberOfItemsInSection: 0) == 1)
+        #expect(browser.collectionView(browser.collection, numberOfItemsInSection: 1) == 2)
+        let header = try #require(browser.collectionView(browser.collection, viewForSupplementaryElementOfKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1)) as? FileGroupHeader)
+        #expect(header.label.stringValue == "A")
+        #expect(header.countLabel.stringValue == "2 items")
+        #expect(header.accessibilityLabel() == "A, 2 items")
+        #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 1)])
+        for (item, entry) in [entries[1], entries[2]].enumerated() {
+            let writer = browser.collectionView(browser.collection, pasteboardWriterForItemAt: IndexPath(item: item, section: 1)) as? NSURL
+            #expect(writer as URL? == entry.url)
+        }
+        let selection = Set(browser.selected.map(\.id))
+        browser.iconGrouping = .none
+        #expect(browser.groupDirection == .descending)
+        #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 0, section: 0), IndexPath(item: 2, section: 0)])
+        let layout = try #require(browser.collection.collectionViewLayout as? NSCollectionViewFlowLayout)
+        #expect(layout.headerReferenceSize == .zero)
+        browser.iconGrouping = .name
+        #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 1)])
+        browser.groupDirection = .ascending
+        #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 0, section: 1), IndexPath(item: 1, section: 0)])
+        #expect(Set(browser.selected.map(\.id)) == selection)
+        #expect(selectionChanges == 0)
+        #expect(window.firstResponder === browser.collection)
+        browser.display([], directory: fixture.root)
+        browser.groupDirection = .descending
+        #expect(browser.numberOfSections(in: browser.collection) == 0)
+        #expect(browser.selected.isEmpty)
+    }
+
+    @Test func menuAndPickerRouteDirectionOnlyToTheActivePane() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        try withDirectionWindow { controller, defaults in
+            controller.history.visit(fixture.root)
+            controller.browser.iconGrouping = .name
+            controller.browser.viewMode = .tiles
+            controller.options.ascending = false
+            let secondary = CompanionPane()
+            secondary.browser.iconGrouping = .size
+            secondary.browser.viewMode = .list
+            secondary.browser.groupDirection = .descending
+            secondary.options.sort = .size
+            controller.companion = secondary
+            let primaryOptions = controller.options
+            let secondaryOptions = secondary.options
+            let menu = controller.groupingMenu()
+            let directions = menu.items.filter { $0.action == #selector(ExplorerWindow.changeGroupDirection(_:)) }
+            #expect(directions.map(\.title) == ["Group Ascending", "Group Descending"])
+            #expect(directions.allSatisfy { $0.target === controller })
+            let ascending = try #require(directions.first)
+            let descending = try #require(directions.last)
+            #expect(controller.validateMenuItem(ascending))
+            #expect(ascending.state == .on)
+            menu.performActionForItem(at: menu.index(of: descending))
+            #expect(controller.browser.groupDirection == .descending)
+            #expect(secondary.browser.groupDirection == .descending)
+            let savedFolder = try #require(defaults.dictionary(forKey: "folderLayouts")?[fixture.root.path] as? [String: Any])
+            #expect(savedFolder["groupDirection"] as? String == "descending")
+            #expect(savedFolder["group"] as? String == "name")
+            for secondaryActive in [false, true] {
+                controller.secondaryIsActive = secondaryActive
+                let active = secondaryActive ? secondary.browser : controller.browser
+                let inactive = secondaryActive ? controller.browser : secondary.browser
+                let inactiveDirection = inactive.groupDirection
+                menu.performActionForItem(at: menu.index(of: ascending))
+                #expect(active.groupDirection == .ascending)
+                #expect(inactive.groupDirection == inactiveDirection)
+                let picker = controller.makeLayoutPicker()
+                picker.loadViewIfNeeded()
+                let order = try #require(directionPopup(in: picker.view, label: "Group order"))
+                #expect(order.isEnabled)
+                #expect(order.itemTitles == ["Ascending", "Descending"])
+                #expect(order.indexOfSelectedItem == 0)
+                #expect(order.focusRingType != .none)
+                order.selectItem(at: 1)
+                NSApp.sendAction(try #require(order.action), to: order.target, from: order)
+                #expect(active.groupDirection == .descending)
+                #expect(inactive.groupDirection == inactiveDirection)
+                _ = controller.validateMenuItem(descending)
+                #expect(descending.state == .on)
+                #expect(controller.options == primaryOptions)
+                #expect(secondary.options == secondaryOptions)
+                #expect(controller.browser.viewMode == .tiles)
+                #expect(secondary.browser.viewMode == .list)
+            }
+            controller.secondaryIsActive = false
+            menu.performActionForItem(at: menu.index(of: ascending))
+            #expect(controller.saved.groupDirection == "ascending")
+            #expect(controller.saved.companionGroupDirection == "descending")
+            controller.secondaryIsActive = true
+            let invalid = NSMenuItem(title: "Unknown", action: #selector(ExplorerWindow.changeGroupDirection(_:)), keyEquivalent: "")
+            invalid.representedObject = "unknown"
+            #expect(!controller.validateMenuItem(invalid))
+            controller.changeGroupDirection(invalid)
+            #expect(secondary.browser.groupDirection == .descending)
+        }
+    }
+
+    @Test func noneDisablesDirectionAndRegroupingRetainsIt() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        try withDirectionWindow { controller, _ in
+            controller.history.visit(fixture.root)
+            controller.browser.groupDirection = .descending
+            let menu = controller.groupingMenu()
+            let ascending = try #require(menu.items.first { $0.action == #selector(ExplorerWindow.changeGroupDirection(_:)) })
+            #expect(!controller.validateMenuItem(ascending))
+            controller.changeGroupDirection(ascending)
+            #expect(controller.browser.groupDirection == .descending)
+            let picker = controller.makeLayoutPicker()
+            picker.loadViewIfNeeded()
+            let grouping = try #require(directionPopup(in: picker.view, label: "Group by"))
+            let order = try #require(directionPopup(in: picker.view, label: "Group order"))
+            #expect(!order.isEnabled)
+            #expect(order.indexOfSelectedItem == 1)
+            for raw in ["name", "none", "size"] {
+                let index = try #require(grouping.itemArray.firstIndex { $0.representedObject as? String == raw })
+                grouping.selectItem(at: index)
+                NSApp.sendAction(try #require(grouping.action), to: grouping.target, from: grouping)
+                #expect(order.isEnabled == (raw != "none"))
+                #expect(controller.browser.groupDirection == .descending)
+                #expect(order.indexOfSelectedItem == 1)
+                #expect(controller.validateMenuItem(ascending) == (raw != "none"))
+            }
+            order.selectItem(at: 0)
+            NSApp.sendAction(try #require(order.action), to: order.target, from: order)
+            #expect(controller.browser.groupDirection == .ascending)
+        }
+    }
+
+    @Test func folderDirectionPersistenceKeepsSortSettingsAndLegacyDefaults() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        try withDirectionWindow { controller, defaults in
+            controller.history.visit(fixture.root)
+            let other = fixture.root.appendingPathComponent("Other")
+            let values = ExplorerSettingsValues(defaults: defaults)
+            defaults.set([fixture.root.path: ["group": "size", "sort": "modified", "ascending": false], other.path: ["group": "name", "groupDirection": "ascending"]], forKey: "folderLayouts")
+            #expect(values.groupDirection(for: fixture.root, fallback: .descending) == .ascending)
+            controller.browser.iconGrouping = .size
+            controller.browser.groupDirection = .descending
+            values.saveGrouping(from: controller.browser, folder: fixture.root)
+            let stored = try #require(defaults.dictionary(forKey: "folderLayouts")?[fixture.root.path] as? [String: Any])
+            #expect(stored["groupDirection"] as? String == "descending")
+            #expect(stored["sort"] as? String == "modified")
+            #expect(stored["ascending"] as? Bool == false)
+            #expect(values.groupDirection(for: other) == .ascending)
+            values.apply(to: controller)
+            #expect(controller.browser.groupDirection == .descending)
+            #expect(controller.options.sort == .modified)
+            #expect(!controller.options.ascending)
+            controller.rememberFolderLayout()
+            #expect(values.groupDirection(for: fixture.root) == .descending)
+            controller.navigate(other)
+            #expect(controller.browser.groupDirection == .ascending)
+            #expect(controller.browser.iconGrouping == .name)
+            controller.showHome()
+            controller.history.visit(fixture.root)
+            controller.browser.groupDirection = .descending
+            controller.openCompanion(fixture.root)
+            let pane = try #require(controller.companion)
+            pane.stop()
+            #expect(pane.browser.groupDirection == .descending)
+            pane.adaptLayout?([], fixture.root)
+            #expect(pane.browser.groupDirection == .descending)
+            pane.adaptLayout?([], other)
+            #expect(pane.browser.groupDirection == .ascending)
+            #expect(controller.browser.groupDirection == .descending)
+            pane.browser.iconGrouping = .none
+            pane.browser.groupDirection = .descending
+            values.saveGrouping(from: pane.browser, folder: other)
+            #expect(values.grouping(for: other) == .none)
+            #expect(values.groupDirection(for: other) == .descending)
+            defaults.set(false, forKey: "rememberFolderLayout")
+            #expect(values.groupDirection(for: fixture.root) == .ascending)
+            #expect(values.groupDirection(for: fixture.root, fallback: .descending) == .descending)
+        }
+    }
+
+    @Test func sessionRestoreDefaultsOldDirectionsAndKeepsPanesIndependent() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        for (primaryDirection, companionDirection) in [("ascending", "descending"), ("descending", "ascending"), ("unknown", "unknown")] {
+            var options = BrowseOptions()
+            options.ascending = false
+            let saved = SavedTab(path: nil, options: options, icons: true, companionPath: fixture.root.path, iconGrouping: "name", companionOptions: BrowseOptions(), companionIconGrouping: "size", groupDirection: primaryDirection, companionGroupDirection: companionDirection)
+            let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(saved))
+            try withDirectionWindow(saved: decoded) { controller, _ in
+                let pane = try #require(controller.companion)
+                #expect(controller.browser.groupDirection.rawValue == (primaryDirection == "unknown" ? "ascending" : primaryDirection))
+                #expect(pane.browser.groupDirection.rawValue == (companionDirection == "unknown" ? "ascending" : companionDirection))
+                #expect(controller.options == options)
+                #expect(pane.options == BrowseOptions())
+                #expect(controller.saved.companionGroupDirection == pane.browser.groupDirection.rawValue)
+                #expect(controller.saved.groupDirection == controller.browser.groupDirection.rawValue)
+            }
+        }
+        let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, iconGrouping: "kind")
+        let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(legacy))
+        try withDirectionWindow(saved: decoded, configure: { defaults in
+            defaults.set([fixture.root.path: ["groupDirection": "descending"]], forKey: "folderLayouts")
+        }) { controller, _ in
+            #expect(controller.browser.groupDirection == .ascending)
+            #expect(controller.companion?.browser.groupDirection == .ascending)
+        }
+    }
+}

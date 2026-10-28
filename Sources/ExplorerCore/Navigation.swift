@@ -107,9 +107,11 @@ public struct SavedTab: Codable, Sendable {
     public var companionOptions: BrowseOptions?
     public var companionIconSize: Double?
     public var companionIconGrouping: String?
+    public var groupDirection: String?
+    public var companionGroupDirection: String?
     public var paneVertical: Bool?
     public var windowFrame: String?
-    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil) {
+    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil) {
         self.path = path
         self.options = options
         self.icons = icons
@@ -122,6 +124,8 @@ public struct SavedTab: Codable, Sendable {
         self.companionOptions = companionOptions
         self.companionIconSize = companionIconSize
         self.companionIconGrouping = companionIconGrouping
+        self.groupDirection = groupDirection
+        self.companionGroupDirection = companionGroupDirection
         self.paneVertical = paneVertical
         self.windowFrame = windowFrame
     }

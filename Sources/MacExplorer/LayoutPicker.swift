@@ -1,10 +1,12 @@
 import AppKit
+import ExplorerCore
 
 @MainActor
 final class LayoutPicker: NSViewController {
     struct Choice { let id: String; let title: String; let symbol: String }
     var choose: ((String) -> Void)?
     var group: ((FileBrowser.IconGrouping) -> Void)?
+    var groupDirectionChanged: ((FileGroupDirection) -> Void)?
     var resize: ((Double) -> Void)?
     var toggleHidden: (() -> Void)?
     var toggleExtensions: (() -> Void)?
@@ -18,12 +20,15 @@ final class LayoutPicker: NSViewController {
     private let hidden: Bool
     private let extensions: Bool
     private let adaptive: Bool
-    private let grouping: FileBrowser.IconGrouping
+    private var grouping: FileBrowser.IconGrouping
+    private let groupDirection: FileGroupDirection
+    private var directionChoice: NSPopUpButton!
 
-    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false, grouping: FileBrowser.IconGrouping = .none) {
+    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false, grouping: FileBrowser.IconGrouping = .none, groupDirection: FileGroupDirection = .ascending) {
         self.choices = choices; self.selected = selected; self.size = size; self.hidden = hidden; self.extensions = extensions
         self.adaptive = adaptive
         self.grouping = grouping
+        self.groupDirection = groupDirection
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic picker") }
@@ -87,6 +92,16 @@ final class LayoutPicker: NSViewController {
         let groupingRow = NSStackView(views: [groupingLabel, groupingChoice])
         groupingRow.spacing = 12
         stack.addArrangedSubview(groupingRow)
+        directionChoice = NSPopUpButton()
+        directionChoice.addItems(withTitles: ["Ascending", "Descending"])
+        directionChoice.selectItem(at: groupDirection == .ascending ? 0 : 1)
+        directionChoice.target = self
+        directionChoice.action = #selector(directionChanged(_:))
+        directionChoice.isEnabled = grouping != .none
+        directionChoice.setAccessibilityLabel("Group order")
+        let directionRow = NSStackView(views: [NSTextField(labelWithString: "Group order"), directionChoice])
+        directionRow.spacing = 12
+        stack.addArrangedSubview(directionRow)
         let divider = NSBox(); divider.boxType = .separator
         divider.widthAnchor.constraint(equalToConstant: 292).isActive = true
         stack.addArrangedSubview(divider)
@@ -111,7 +126,7 @@ final class LayoutPicker: NSViewController {
         stack.addArrangedSubview(options)
         stack.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 16), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16)])
-        preferredContentSize = NSSize(width: 350, height: 292 + CGFloat((choices.count + 2) / 3) * 68)
+        preferredContentSize = NSSize(width: 350, height: 328 + CGFloat((choices.count + 2) / 3) * 68)
     }
     @objc private func selectLayout(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
@@ -125,7 +140,13 @@ final class LayoutPicker: NSViewController {
     @objc private func groupingChanged(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let value = FileBrowser.IconGrouping(rawValue: raw) else { return }
+        grouping = value
+        directionChoice.isEnabled = value != .none
         group?(value)
+    }
+    @objc private func directionChanged(_ sender: NSPopUpButton) {
+        guard grouping != .none else { return }
+        groupDirectionChanged?(sender.indexOfSelectedItem == 0 ? .ascending : .descending)
     }
     private static let presetSizes: [Double] = [24, 32, 48, 80, 128]
     private func updateSizePreset(_ value: Double) {

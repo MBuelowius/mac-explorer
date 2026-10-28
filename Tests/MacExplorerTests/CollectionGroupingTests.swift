@@ -167,8 +167,9 @@ struct CollectionGroupingTests {
             secondary.browser.iconGrouping = .dateModified
             controller.companion = secondary
             let menu = controller.groupingMenu()
-            #expect(menu.items.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size"])
-            #expect(menu.items.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size"])
+            let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
+            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size"])
+            #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size"])
             let name = try #require(menu.items.first { $0.representedObject as? String == "name" })
             menu.performActionForItem(at: menu.index(of: name))
             #expect(controller.browser.iconGrouping == .name)
@@ -183,14 +184,14 @@ struct CollectionGroupingTests {
             let picker = controller.makeLayoutPicker()
             picker.loadViewIfNeeded()
             let popup = try #require(groupingPopup(in: picker.view, label: "Group by"))
-            #expect(popup.itemTitles == menu.items.map(\.title))
+            #expect(popup.itemTitles == fields.map(\.title))
             #expect(popup.selectedItem?.representedObject as? String == "dateModified")
             popup.selectItem(at: 4)
             NSApp.sendAction(try #require(popup.action), to: popup.target, from: popup)
             #expect(secondary.browser.iconGrouping == .size)
             #expect(secondary.browser.viewMode == .list)
             #expect(controller.browser.iconGrouping == .name)
-            let size = try #require(menu.items.last)
+            let size = try #require(fields.last)
             _ = controller.validateMenuItem(size)
             #expect(size.state == .on)
             _ = controller.validateMenuItem(name)
@@ -220,7 +221,7 @@ struct CollectionGroupingTests {
             let tabs = try #require(content.subviews.compactMap { $0 as? NSTabView }.first)
             let layout = try #require(tabs.tabViewItems.first { $0.identifier as? String == "Layout" }?.view)
             let popup = try #require(groupingPopup(in: layout, label: "Group by:"))
-            #expect(popup.itemTitles == controller.groupingMenu().items.map(\.title))
+            #expect(popup.itemTitles == controller.groupingMenu().items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }.map(\.title))
             let values = ExplorerSettingsValues(defaults: defaults)
             #expect(values.grouping(for: fixture.root) == .none)
             for (index, raw) in ["none", "kind", "dateModified", "name", "size"].enumerated() {
