@@ -1,0 +1,360 @@
+import Foundation
+import Synchronization
+
+/// A single-use, scoped Spotlight candidate query followed by exact Finder tag-name checks.
+///
+/// Call `results` from the window owner's task; cancelling that task or calling `cancel()`
+/// stops the query and rejects pending/late results. No file contents or downloads are used.
+/// Roots must be explicit local directories with readable public locality metadata; recognized
+/// ubiquitous roots and symbolic-link roots are rejected. Other file providers are not all detectable.
+///
+/// Coverage always depends on Spotlight indexing, exclusions, permissions and supported volumes.
+/// Empty results mean no matches among inspected indexed candidates, not no matching files.
+/// This is a scoped macOS adaptation of the upstream named-tag index concept, not global parity.
+/// Upstream: files-community/Files at 37506839c60b405b5d6c4966052666842121bca9,
+/// src/Files.App/Views/MainPage.xaml, ViewModels/UserControls/SidebarViewModel.cs,
+/// Utils/Storage/Search/FolderSearch.cs and Services/App/FileTagsService.cs.
+@MainActor public final class TagMetadataQuery {
+    public enum Failure: Error, Equatable, Sendable {
+        case emptyRoots
+        case invalidCandidateLimit
+        case emptyTagName
+        case invalidRoot(URL)
+        case nonlocalRoot(URL)
+        case ubiquitousRoot(URL)
+        case unavailableRootMetadata(URL)
+        case alreadyUsed
+        case startFailed
+    }
+
+    public enum Completion: Sendable, Equatable {
+        case finishedGathering
+        case candidateLimitReached
+    }
+
+    public enum Coverage: Sendable, Equatable {
+        case indexedCandidates
+        case partialIndexedCandidates
+    }
+
+    public enum Exclusion: Sendable, Hashable {
+        case missingResultURL
+        case invalidResultURL
+        case outsideRoots
+        case ubiquitousItem
+        case nonlocalVolume
+        case symbolicLink
+        case unavailableMetadata
+        case metadataReadFailed
+    }
+
+    public struct Result: Sendable, Equatable {
+        /// Standardized, unresolved file URLs in ascending absolute-URL order, without duplicates.
+        public let urls: [URL]
+        /// Gathering termination, not a claim of complete filesystem coverage.
+        public let completion: Completion
+        public let snapshotResultCount: Int
+        public let duplicateURLCount: Int
+        /// Counts candidates admitted to the locality/tag metadata policy, including skips/errors.
+        /// One slot can perform a locality read and, only when accepted, a tag-name read.
+        public let candidateMetadataReadCount: Int
+        /// Known candidates left uninspected in this snapshot. More may exist outside the snapshot.
+        public let unreadSnapshotCandidateCount: Int
+        public let exclusions: [Exclusion: Int]
+
+        public var coverage: Coverage {
+            completion == .candidateLimitReached || !exclusions.isEmpty
+                ? .partialIndexedCandidates : .indexedCandidates
+        }
+    }
+
+    private enum Phase: Equatable { case idle, validating, gathering, reading, finished }
+    private var phase = Phase.idle
+    private let source: any TagMetadataCandidateSource
+    private let policy: TagMetadataReadPolicy
+    private let cancellation = TagMetadataCancellation()
+    private var sourceNeedsStop = false
+    private var takingSnapshot = false
+    private var finishedDuringSnapshot = false
+    private var worker: Task<Void, Never>?
+    private var continuation: CheckedContinuation<Result, any Error>?
+    private var roots: [URL] = []
+    private var tagName = ""
+    private var limit = 0
+
+    public init() {
+        source = SpotlightTagCandidates()
+        policy = .native
+    }
+
+    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
+        self.source = source
+        self.policy = policy
+    }
+
+    /// The positive cap is required. A caller may choose 10,000 as its initial policy.
+    /// It bounds candidate resource inspections, not Spotlight's internal gathering or snapshot size:
+    /// Spotlight can gather more candidates between notifications. Progress below the cap waits for
+    /// initial gathering to finish; a snapshot at/above the cap ends gathering early and is partial.
+    /// Tag names are compared without trimming, case folding or wildcard interpretation.
+    public func results(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) async throws -> Result {
+        try Task.checkCancellation()
+        if cancellation.isCancelled { throw CancellationError() }
+        guard phase == .idle else { throw Failure.alreadyUsed }
+        guard !directoryRoots.isEmpty else { throw Failure.emptyRoots }
+        guard maximumCandidateReads > 0 else { throw Failure.invalidCandidateLimit }
+        guard !namedTag.isEmpty else { throw Failure.emptyTagName }
+        var normalizedRoots = Set<URL>()
+        for root in directoryRoots {
+            guard let url = Self.localFileURL(root, isDirectory: true) else { throw Failure.invalidRoot(root) }
+            normalizedRoots.insert(url)
+        }
+        roots = normalizedRoots.sorted { $0.absoluteString < $1.absoluteString }
+        tagName = namedTag
+        limit = maximumCandidateReads
+        phase = .validating
+        let cancellation = cancellation
+        let result = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                let roots = roots, policy = policy
+                worker = Task { [weak self] in
+                    do {
+                        for root in roots {
+                            try cancellation.check()
+                            try await policy.validateRoot(root)
+                        }
+                        try cancellation.check()
+                        self?.startGathering()
+                    } catch {
+                        self?.finish(.failure(error))
+                    }
+                }
+            }
+        } onCancel: { [weak self] in
+            // Set this synchronously so a queued main-actor callback cannot win cancellation.
+            cancellation.cancel()
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    public func cancel() {
+        cancellation.cancel()
+        finish(.failure(CancellationError()))
+    }
+
+    private func startGathering() {
+        guard phase == .validating else { return }
+        guard !cancellation.isCancelled else { cancel(); return }
+        phase = .gathering
+        sourceNeedsStop = true
+        if !source.start(in: roots, receive: { [weak self] event in self?.receive(event) }) {
+            finish(.failure(Failure.startFailed))
+        }
+    }
+
+    private func receive(_ event: TagMetadataQueryEvent) {
+        guard phase == .gathering else { return }
+        guard !cancellation.isCancelled else { cancel(); return }
+        // Reenabling native updates can deliver a notification before snapshot() returns.
+        if takingSnapshot {
+            if event == .finishedGathering { finishedDuringSnapshot = true }
+            return
+        }
+        let cancellation = cancellation
+        takingSnapshot = true
+        var snapshot = source.snapshot(isCancelled: { cancellation.isCancelled })
+        takingSnapshot = false
+        let finishedGathering = event == .finishedGathering || finishedDuringSnapshot
+        if finishedDuringSnapshot && event != .finishedGathering && !cancellation.isCancelled {
+            // The final batch may have arrived after the first snapshot's URL collection.
+            takingSnapshot = true
+            snapshot = source.snapshot(isCancelled: { cancellation.isCancelled })
+            takingSnapshot = false
+        }
+        finishedDuringSnapshot = false
+        guard !cancellation.isCancelled else { cancel(); return }
+        var exclusions: [Exclusion: Int] = [:]
+        var candidates = Set<URL>()
+        var duplicates = 0
+        for value in snapshot {
+            guard !cancellation.isCancelled else { cancel(); return }
+            guard let value else { exclusions[.missingResultURL, default: 0] += 1; continue }
+            guard let url = Self.localFileURL(value) else {
+                exclusions[.invalidResultURL, default: 0] += 1; continue
+            }
+            guard roots.contains(where: { root in
+                let path = root.path
+                let rootPath = path != "/" && path.hasSuffix("/") ? String(path.dropLast()) : path
+                return url.path == rootPath || url.path.hasPrefix(rootPath == "/" ? "/" : rootPath + "/")
+            }) else { exclusions[.outsideRoots, default: 0] += 1; continue }
+            if !candidates.insert(url).inserted { duplicates += 1 }
+        }
+        guard finishedGathering || candidates.count >= limit else { return }
+        phase = .reading
+        stopSource()
+        let ordered: [URL]
+        do {
+            ordered = try candidates.sorted {
+                try cancellation.check()
+                return $0.absoluteString < $1.absoluteString
+            }
+        } catch { cancel(); return }
+        let selected = Array(ordered.prefix(limit))
+        let completion: Completion = finishedGathering && ordered.count <= limit
+            ? .finishedGathering : .candidateLimitReached
+        let policy = policy, tagName = tagName
+        let initialExclusions = exclusions
+        worker = Task { [weak self] in
+            do {
+                var urls: [URL] = [], reads = 0
+                var exclusions = initialExclusions
+                for url in selected {
+                    try cancellation.check()
+                    // Reserve a cap slot before any resource read for the next candidate.
+                    reads += 1
+                    do {
+                        let candidate = try await policy.candidate(url, isCancelled: { cancellation.isCancelled })
+                        try cancellation.check()
+                        switch candidate {
+                        case .tags(let names):
+                            if names.contains(tagName) { urls.append(url) }
+                        case .excluded(let reason):
+                            exclusions[reason, default: 0] += 1
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try cancellation.check()
+                        exclusions[.metadataReadFailed, default: 0] += 1
+                    }
+                }
+                try cancellation.check()
+                self?.finish(.success(Result(
+                    urls: urls, completion: completion, snapshotResultCount: snapshot.count,
+                    duplicateURLCount: duplicates, candidateMetadataReadCount: reads,
+                    unreadSnapshotCandidateCount: ordered.count - reads, exclusions: exclusions
+                )))
+            } catch {
+                self?.finish(.failure(error))
+            }
+        }
+    }
+
+    private func finish(_ outcome: Swift.Result<Result, any Error>) {
+        guard phase != .finished else { return }
+        phase = .finished
+        stopSource()
+        worker?.cancel()
+        worker = nil
+        let pending = continuation
+        continuation = nil
+        if cancellation.isCancelled { pending?.resume(throwing: CancellationError()) }
+        else { pending?.resume(with: outcome) }
+    }
+
+    private func stopSource() {
+        guard sourceNeedsStop else { return }
+        sourceNeedsStop = false
+        source.stop()
+    }
+
+    private static func localFileURL(_ url: URL, isDirectory: Bool = false) -> URL? {
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil, url.path.hasPrefix("/") else { return nil }
+        // An explicit directory hint avoids the initializer's implicit filesystem I/O.
+        // URL.standardized removes dot segments without resolving filesystem symlinks.
+        return URL(fileURLWithPath: url.path, isDirectory: isDirectory).standardized
+    }
+
+    isolated deinit {
+        cancellation.cancel()
+        worker?.cancel()
+        if sourceNeedsStop { source.stop() }
+        continuation?.resume(throwing: CancellationError())
+    }
+}
+
+enum TagMetadataQueryEvent: Sendable, Equatable { case gatheringProgress, finishedGathering }
+
+@MainActor protocol TagMetadataCandidateSource: AnyObject {
+    func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool
+    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?]
+    /// Stops the query and removes all its observers, including after a failed start.
+    func stop()
+}
+
+private final class TagMetadataCancellation: Sendable {
+    private let state = Mutex(false)
+    var isCancelled: Bool { state.withLock { $0 } }
+    func cancel() { state.withLock { $0 = true } }
+    func check() throws {
+        try Task.checkCancellation()
+        if isCancelled { throw CancellationError() }
+    }
+}
+
+// Public Foundation route, verified in NSMetadata.h / NSMetadataAttributes.h in MacOSX27.sdk:
+// https://developer.apple.com/documentation/foundation/nsmetadataquery/searchscopes
+// https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/iCloud/iCloud.html
+@MainActor final class SpotlightTagCandidates: TagMetadataCandidateSource {
+    private let query: NSMetadataQuery
+    private let notifications: NotificationCenter
+    private var observers: [any NSObjectProtocol] = []
+    private var receive: (@MainActor (TagMetadataQueryEvent) -> Void)?
+    private var active = false
+
+    init(query: NSMetadataQuery = NSMetadataQuery(), notifications: NotificationCenter = .default) {
+        self.query = query
+        self.notifications = notifications
+    }
+
+    func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool {
+        precondition(!roots.isEmpty && !active)
+        self.receive = receive
+        active = true
+        query.searchScopes = roots
+        query.predicate = NSPredicate(format: "%K == '*'", NSMetadataItemFSNameKey)
+        query.operationQueue = .main
+        let events: [(Notification.Name, TagMetadataQueryEvent)] = [
+            (NSMetadataQuery.gatheringProgressNotification, .gatheringProgress),
+            (NSMetadataQuery.didUpdateNotification, .gatheringProgress),
+            (NSMetadataQuery.didFinishGatheringNotification, .finishedGathering)
+        ]
+        for (name, event) in events {
+            observers.append(notifications.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.receive?(event) }
+            })
+        }
+        return query.start()
+    }
+
+    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] {
+        query.disableUpdates()
+        defer { query.enableUpdates() }
+        var urls: [URL?] = []
+        for index in 0..<query.resultCount {
+            if isCancelled() { break }
+            let item = query.result(at: index) as? NSMetadataItem
+            urls.append(item?.value(forAttribute: NSMetadataItemURLKey) as? URL)
+        }
+        return urls
+    }
+
+    func stop() {
+        guard active else { return }
+        active = false
+        receive = nil
+        for observer in observers { notifications.removeObserver(observer) }
+        observers.removeAll()
+        query.stop()
+    }
+
+    isolated deinit {
+        for observer in observers { notifications.removeObserver(observer) }
+        if active { query.stop() }
+    }
+}
