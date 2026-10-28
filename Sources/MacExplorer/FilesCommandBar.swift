@@ -6,21 +6,48 @@ import AppKit
 final class FilesCommandBar: NSView {
     var chooseLayout: ((NSView) -> Void)?
 
-    private struct Command {
-        let title: String
-        let button: NSButton
-        let menu: NSMenu?
-        let context: Bool
-        let width: CGFloat
-        var visible = true
+    enum CommandID: String, CaseIterable {
+        case new, cut, copy, paste, rename, share, trash
+        case selection, sort, filter, layout, preview
+        case dualPane = "dual-pane"
+        case more
+
+        var title: String {
+            switch self {
+            case .dualPane: "Dual Pane"
+            default: rawValue.capitalized
+            }
+        }
+
+        var context: Bool {
+            switch self {
+            case .new, .cut, .copy, .paste, .rename, .share, .trash: true
+            default: false
+            }
+        }
     }
 
+    private struct Command {
+        let id: CommandID
+        let button: NSButton
+        let menu: NSMenu?
+        let width: CGFloat
+        var visible = true
+
+        var title: String { id.title }
+        var context: Bool { id.context }
+    }
+
+    private static let orderKey = "fileCommandOrder"
+    private static let hiddenKey = "hiddenFileCommandIDs"
+    private static let legacyHiddenKey = "hiddenFileCommands"
+    private let defaults: UserDefaults
     private var commands: [Command] = []
-    private var hiddenCommands = Set(UserDefaults.standard.stringArray(forKey: "hiddenFileCommands") ?? [])
+    private var hiddenCommands = Set<CommandID>()
     private var lastState = (location: false, selection: 0, paste: false, busy: false)
     private let contextBackdrop = ChromeGlassBackdrop(cornerRadius: 12)
     private let baseBackdrop = ChromeGlassBackdrop(cornerRadius: 12)
-    private let overflowMenu = NSMenu(title: "More Commands")
+    let overflowMenu = NSMenu(title: "More Commands")
     private let overflowButton = NSButton()
     private weak var actionTarget: AnyObject?
     private var overflowIndices: [Int] = []
@@ -30,35 +57,38 @@ final class FilesCommandBar: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 40) }
 
     init(target: AnyObject, newMenu: NSMenu, sortMenu: NSMenu, filterMenu: NSMenu,
-         viewMenu: NSMenu, moreMenu: NSMenu) {
+         viewMenu: NSMenu, moreMenu: NSMenu, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         actionTarget = target
         super.init(frame: .zero)
         addSubview(contextBackdrop)
         addSubview(baseBackdrop)
         // Toolbar.xaml: ContextCommandBar; Toolbar.xaml.cs: PopulateToolbarItems,
         // GetActiveToolbarContexts and CreateToolbarElement bind visibility and executability.
-        add("New", symbol: "plus", menu: newMenu, context: true)
-        add("Cut", symbol: "scissors", action: "cut:", context: true)
-        add("Copy", symbol: "doc.on.doc", action: "copy:", context: true)
-        add("Paste", symbol: "doc.on.clipboard", action: "paste:", context: true)
-        add("Rename", symbol: "pencil", action: "renameItem:", context: true)
-        add("Share", symbol: "square.and.arrow.up", action: "shareItems:", context: true)
-        add("Trash", symbol: "trash", action: "trashItems:", context: true)
+        add(.new, symbol: "plus", menu: newMenu)
+        add(.cut, symbol: "scissors", action: "cut:")
+        add(.copy, symbol: "doc.on.doc", action: "copy:")
+        add(.paste, symbol: "doc.on.clipboard", action: "paste:")
+        add(.rename, symbol: "pencil", action: "renameItem:")
+        add(.share, symbol: "square.and.arrow.up", action: "shareItems:")
+        add(.trash, symbol: "trash", action: "trashItems:")
         // Toolbar.xaml: BaseCommandBar / ArrangementOptions, FilterHeader,
         // LayoutOptionsButton and PreviewPane. Dual Pane and More use host menus/actions.
         let selectionMenu = NSMenu(title: "Selection")
         for (title, action) in [("Select All", "selectAllItems:"), ("Invert Selection", "invertSelection:"), ("Clear Selection", "clearSelection:")] {
             selectionMenu.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: "").target = target
         }
-        add("Selection", symbol: "checklist", menu: selectionMenu)
-        add("Sort", symbol: "arrow.up.arrow.down", menu: sortMenu)
-        add("Filter", symbol: "line.3.horizontal.decrease", menu: filterMenu)
-        add("Layout", symbol: "square.grid.2x2", menu: viewMenu)
-        add("Preview", symbol: "sidebar.right", action: "togglePreviewPane:")
-        add("Dual Pane", symbol: "rectangle.split.2x1", action: "toggleDualPane:")
-        add("More", symbol: "ellipsis", menu: moreMenu)
+        add(.selection, symbol: "checklist", menu: selectionMenu)
+        add(.sort, symbol: "arrow.up.arrow.down", menu: sortMenu)
+        add(.filter, symbol: "line.3.horizontal.decrease", menu: filterMenu)
+        add(.layout, symbol: "square.grid.2x2", menu: viewMenu)
+        add(.preview, symbol: "sidebar.right", action: "togglePreviewPane:")
+        add(.dualPane, symbol: "rectangle.split.2x1", action: "toggleDualPane:")
+        add(.more, symbol: "ellipsis", menu: moreMenu)
+        loadCustomization()
 
         configure(overflowButton, title: "More Commands", symbol: "chevron.down")
+        overflowButton.identifier = NSUserInterfaceItemIdentifier("command-overflow")
         overflowButton.target = self
         overflowButton.action = #selector(showOverflow(_:))
         baseBackdrop.contentView.addSubview(overflowButton)
@@ -90,14 +120,12 @@ final class FilesCommandBar: NSView {
         button.setButtonType(.momentaryPushIn)
         button.toolTip = title
         button.setAccessibilityLabel(title)
-        button.identifier = NSUserInterfaceItemIdentifier(title)
     }
 
-    private func add(_ title: String, symbol: String, action: String? = nil,
-                     menu: NSMenu? = nil, context: Bool = false) {
+    private func add(_ id: CommandID, symbol: String, action: String? = nil, menu: NSMenu? = nil) {
         let button = NSButton()
-        configure(button, title: title, symbol: symbol)
-        button.tag = commands.count
+        configure(button, title: id.title, symbol: symbol)
+        button.identifier = NSUserInterfaceItemIdentifier(id.rawValue)
         if menu != nil {
             button.target = self
             button.action = #selector(showMenu(_:))
@@ -105,29 +133,28 @@ final class FilesCommandBar: NSView {
             button.target = actionTarget
             button.action = action.map(NSSelectorFromString)
         }
-        commands.append(Command(title: title, button: button, menu: menu, context: context,
-                                width: title == "New" ? 72 : buttonWidth))
-        (context ? contextBackdrop : baseBackdrop).contentView.addSubview(button)
+        commands.append(Command(id: id, button: button, menu: menu, width: id == .new ? 72 : buttonWidth))
+        (id.context ? contextBackdrop : baseBackdrop).contentView.addSubview(button)
     }
 
     func update(hasLocation: Bool, selectionCount: Int, canPaste: Bool, isOperating: Bool) {
         lastState = (hasLocation, selectionCount, canPaste, isOperating)
         for index in commands.indices {
-            let title = commands[index].title
+            let id = commands[index].id
             let selected = selectionCount > 0
-            switch title {
-            case "Cut", "Copy", "Share", "Trash": commands[index].visible = hasLocation && selected
-            case "Rename": commands[index].visible = hasLocation && selectionCount == 1
+            switch id {
+            case .cut, .copy, .share, .trash: commands[index].visible = hasLocation && selected
+            case .rename: commands[index].visible = hasLocation && selectionCount == 1
             default: commands[index].visible = !commands[index].context || hasLocation
             }
-            if hiddenCommands.contains(title) { commands[index].visible = false }
-            switch title {
-            case "New": commands[index].button.isEnabled = hasLocation && !isOperating
-            case "Paste": commands[index].button.isEnabled = hasLocation && canPaste && !isOperating
-            case "Cut", "Trash": commands[index].button.isEnabled = hasLocation && selected && !isOperating
-            case "Rename": commands[index].button.isEnabled = hasLocation && selectionCount == 1 && !isOperating
-            case "Copy", "Share": commands[index].button.isEnabled = hasLocation && selected
-            case "Selection", "Sort", "Filter", "Layout": commands[index].button.isEnabled = hasLocation
+            if hiddenCommands.contains(id) { commands[index].visible = false }
+            switch id {
+            case .new: commands[index].button.isEnabled = hasLocation && !isOperating
+            case .paste: commands[index].button.isEnabled = hasLocation && canPaste && !isOperating
+            case .cut, .trash: commands[index].button.isEnabled = hasLocation && selected && !isOperating
+            case .rename: commands[index].button.isEnabled = hasLocation && selectionCount == 1 && !isOperating
+            case .copy, .share: commands[index].button.isEnabled = hasLocation && selected
+            case .selection, .sort, .filter, .layout: commands[index].button.isEnabled = hasLocation
             default: commands[index].button.isEnabled = true
             }
         }
@@ -136,29 +163,115 @@ final class FilesCommandBar: NSView {
     }
 
     func showCustomizationMenu(relativeTo anchor: NSView) {
+        makeCustomizationMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY), in: anchor)
+    }
+
+    func makeCustomizationMenu() -> NSMenu {
         let menu = NSMenu(title: "Visible Commands")
         menu.autoenablesItems = false
-        for command in commands where command.title != "More" {
+        var previousContext: Bool?
+        for command in commands where command.id != .more {
+            if let previousContext, previousContext != command.context { menu.addItem(.separator()) }
+            previousContext = command.context
             let item = menu.addItem(withTitle: command.title, action: #selector(toggleCommand(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = command.title
-            item.state = hiddenCommands.contains(command.title) ? .off : .on
+            item.representedObject = command.id.rawValue
+            item.state = hiddenCommands.contains(command.id) ? .off : .on
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Restore Default Commands", action: #selector(resetCommands(_:)), keyEquivalent: "").target = self
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY), in: anchor)
+        return menu
     }
     @objc private func customize(_ sender: Any?) { showCustomizationMenu(relativeTo: self) }
     @objc private func toggleCommand(_ sender: NSMenuItem) {
-        let title = sender.representedObject as! String
-        if hiddenCommands.contains(title) { hiddenCommands.remove(title) } else { hiddenCommands.insert(title) }
-        UserDefaults.standard.set(Array(hiddenCommands).sorted(), forKey: "hiddenFileCommands")
-        update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
+        guard let raw = sender.representedObject as? String, let id = CommandID(rawValue: raw), id != .more else { return }
+        if hiddenCommands.contains(id) { hiddenCommands.remove(id) } else { hiddenCommands.insert(id) }
+        customizationChanged()
     }
     @objc private func resetCommands(_ sender: Any?) {
         hiddenCommands = []
-        UserDefaults.standard.removeObject(forKey: "hiddenFileCommands")
+        applyOrder(CommandID.allCases)
+        customizationChanged()
+    }
+
+    private func loadCustomization() {
+        let order = (defaults.array(forKey: Self.orderKey) ?? []).compactMap { value in
+            (value as? String).flatMap(CommandID.init(rawValue:))
+        }
+        applyOrder(order)
+        if let hidden = defaults.array(forKey: Self.hiddenKey) {
+            hiddenCommands = Set(hidden.compactMap { value in
+                (value as? String).flatMap(CommandID.init(rawValue:))
+            })
+        } else {
+            let titles = Set((defaults.array(forKey: Self.legacyHiddenKey) ?? []).compactMap { $0 as? String })
+            hiddenCommands = Set(CommandID.allCases.filter { titles.contains($0.title) })
+        }
+        hiddenCommands.remove(.more)
+        saveCustomization()
+    }
+
+    private func applyOrder(_ order: [CommandID]) {
+        var seen = Set<CommandID>()
+        let complete = (order + CommandID.allCases).filter { seen.insert($0).inserted }
+        // Keep the port's two native groups; these are not the Windows context taxonomy.
+        let grouped = complete.filter(\.context) + complete.filter { !$0.context }
+        commands = grouped.compactMap { id in commands.first { $0.id == id } }
+        for index in commands.indices {
+            commands[index].button.tag = index
+            commands[index].button.menu = makeCommandContextMenu(at: index)
+        }
+    }
+
+    private func saveCustomization() {
+        defaults.set(commands.map { $0.id.rawValue }, forKey: Self.orderKey)
+        defaults.set(hiddenCommands.map(\.rawValue).sorted(), forKey: Self.hiddenKey)
+        defaults.removeObject(forKey: Self.legacyHiddenKey)
+    }
+
+    private func customizationChanged() {
+        saveCustomization()
         update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
+        window?.recalculateKeyViewLoop()
+    }
+
+    private func makeCommandContextMenu(at index: Int) -> NSMenu {
+        let command = commands[index]
+        let menu = NSMenu(title: command.title)
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: "Customize Toolbar…", action: #selector(customize(_:)), keyEquivalent: "").target = self
+        let remove = menu.addItem(withTitle: "Remove", action: #selector(removeCommand(_:)), keyEquivalent: "")
+        remove.target = self
+        remove.representedObject = command.id.rawValue
+        remove.isEnabled = command.id != .more
+        menu.addItem(.separator())
+        for (title, offset) in [("Move Earlier", -1), ("Move Later", 1)] {
+            let item = menu.addItem(withTitle: title, action: #selector(moveCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = command.id.rawValue
+            item.tag = offset
+            let neighbor = index + offset
+            item.isEnabled = commands.indices.contains(neighbor) && commands[neighbor].context == command.context
+        }
+        return menu
+    }
+
+    @objc private func removeCommand(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = CommandID(rawValue: raw), id != .more else { return }
+        hiddenCommands.insert(id)
+        customizationChanged()
+    }
+
+    @objc private func moveCommand(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let index = commands.firstIndex(where: { $0.id.rawValue == raw }),
+              sender.tag == -1 || sender.tag == 1 else { return }
+        let neighbor = index + sender.tag
+        guard commands.indices.contains(neighbor), commands[index].context == commands[neighbor].context else { return }
+        var order = commands.map(\.id)
+        order.swapAt(index, neighbor)
+        applyOrder(order)
+        customizationChanged()
     }
 
     override func layout() {
@@ -167,9 +280,11 @@ final class FilesCommandBar: NSView {
         let visible = commands.indices.filter { commands[$0].visible }
         let fullWidth = visible.reduce(CGFloat.zero) { $0 + commands[$1].width } + CGFloat(max(0, visible.count - 1)) * gap + 12
         let needsOverflow = fullWidth > available
-        // Match ContextCommandBar.IsDynamicOverflowEnabled: retain base commands
-        // first, then move context commands into a native menu rather than clipping.
-        let priority = visible.filter { !commands[$0].context } + visible.filter { commands[$0].context }
+        // Keep More reachable first, then retain base commands before context commands.
+        // Retention priority never changes the configured order within either group.
+        let priority = visible.filter { commands[$0].id == .more }
+            + visible.filter { !commands[$0].context && commands[$0].id != .more }
+            + visible.filter { commands[$0].context }
         var retained = Set<Int>()
         var used: CGFloat = 0
         let budget = needsOverflow ? max(0, available - buttonWidth - gap - 12) : available
@@ -245,10 +360,11 @@ final class FilesCommandBar: NSView {
             let item = NSMenuItem(title: command.title, action: command.button.action, keyEquivalent: "")
             item.target = command.button.target
             item.tag = index
+            item.representedObject = command.id.rawValue
             item.image = command.button.image
             item.isEnabled = command.button.isEnabled
             if let menu = command.menu {
-                if command.title == "Layout", chooseLayout != nil {
+                if command.id == .layout, chooseLayout != nil {
                     item.target = self
                     item.action = #selector(showOverflowLayout(_:))
                 } else {
@@ -256,19 +372,24 @@ final class FilesCommandBar: NSView {
                     item.submenu = menu.copy() as? NSMenu
                     item.action = nil
                 }
+            } else if let validator = item.target as? NSMenuItemValidation {
+                item.isEnabled = item.isEnabled && validator.validateMenuItem(item)
             }
             overflowMenu.addItem(item)
         }
+        if !overflowMenu.items.isEmpty { overflowMenu.addItem(.separator()) }
+        overflowMenu.addItem(withTitle: "Customize Toolbar…", action: #selector(customize(_:)), keyEquivalent: "").target = self
     }
 
     @objc private func showMenu(_ sender: NSButton) {
         let command = commands[sender.tag]
         guard sender.isEnabled else { return }
-        if command.title == "Layout", let chooseLayout { chooseLayout(sender); return }
+        if command.id == .layout, let chooseLayout { chooseLayout(sender); return }
         command.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
     }
 
     @objc private func showOverflowLayout(_ sender: NSMenuItem) {
+        guard sender.isEnabled else { return }
         chooseLayout?(overflowButton)
     }
 
