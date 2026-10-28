@@ -232,7 +232,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             else { self.refreshCommandPane() }
         }
         browser.open = { [weak self] in self?.open($0) }
-        browser.home.navigate = { [weak self] in self?.navigate($0) }
+        browser.home.navigate = { [weak self] url in self?.secondaryIsActive = false; self?.navigate(url) }
+        browser.home.openDestination = { [weak self] url, destination in self?.openHomeLocation(url, destination: destination) }
         browser.selectionChanged = { [weak self] selected in
             guard let self else { return }
             if self.secondaryIsActive, let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
@@ -389,6 +390,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         menu.addItem(withTitle: "Descending", action: #selector(toggleDescending(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Folders First", action: #selector(toggleFoldersFirst(_:)), keyEquivalent: "").target = self
         return menu
+    }
+
+    func openHomeLocation(_ url: URL, destination: HomeLocationDestination) {
+        switch destination {
+        case .newTab, .newWindow:
+            guard let window else { return }
+            application.selectWindow(window)
+            application.openLocation(url, tab: destination == .newTab)
+        case .otherPane:
+            leaveCompactOverlay()
+            if let companion { companion.navigate(url) }
+            else { openCompanion(url) }
+        }
     }
 
     func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {

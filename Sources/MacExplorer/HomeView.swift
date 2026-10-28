@@ -23,6 +23,18 @@ final class LocationButton: NSButton {
     var url: URL!
 }
 
+enum HomeLocationDestination: CaseIterable, Equatable {
+    case newTab, newWindow, otherPane
+
+    var title: String {
+        switch self {
+        case .newTab: "Open in New Tab"
+        case .newWindow: "Open in New Window"
+        case .otherPane: "Open in Other Pane"
+        }
+    }
+}
+
 @MainActor
 final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     private let stack = NSStackView()
@@ -36,6 +48,7 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
     private var updatingRecent = false
     private weak var firstControl: NSView?
     var navigate: ((URL) -> Void)?
+    var openDestination: ((URL, HomeLocationDestination) -> Void)?
     var open: ((FileEntry) -> Void)?
     var selectionChanged: (([FileEntry]) -> Void)?
     var selected: [FileEntry] { recentTable.selectedRowIndexes.compactMap { recent.indices.contains($0) ? recent[$0] : nil } }
@@ -303,6 +316,14 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
         button.toolTip = url.path
         button.setAccessibilityLabel("Open \(title)")
         let menu = NSMenu()
+        if openDestination != nil {
+            for destination in HomeLocationDestination.allCases {
+                menu.addItem(LocationMenuItem(destination.title) { [weak self] in
+                    self?.openDestination?(url, destination)
+                })
+            }
+            menu.addItem(.separator())
+        }
         menu.addItem(LocationMenuItem(application?.favorites.contains(url) == true ? "Unpin from Quick Access" : "Pin to Quick Access") { [weak self] in
             guard let self, let app = self.application else { return }
             if app.favorites.contains(url) { app.unpin(url) } else { app.pin(url) }
