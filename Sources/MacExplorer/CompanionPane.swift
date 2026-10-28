@@ -17,6 +17,7 @@ final class PaneSearchField: NSSearchField {
 final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldDelegate {
     let browser = FileBrowser()
     var options = BrowseOptions()
+    var tagSelectionActive = false
     let address = AddressBar()
     private let search = PaneSearchField()
     private let layouts = NSPopUpButton()
@@ -110,8 +111,15 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
         loadViewIfNeeded(); task?.cancel(); generation = UUID()
         let token = generation
-        if !refresh { options.query = ""; search.stringValue = ""; options.recursive = false }
-        let requested = options
+        var requestedOptions = options
+        if !refresh {
+            requestedOptions.query = ""
+            requestedOptions.recursive = false
+            requestedOptions.kind = .all
+            requestedOptions.modifiedWithinDays = nil
+            requestedOptions.tag = nil
+        }
+        let requested = requestedOptions
         browser.status.stringValue = "Loading…"
         task = Task { [weak self, reader] in
             do {
@@ -123,6 +131,9 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                             self.hasLocation = true
                         } else if let proposedHistory { self.history = proposedHistory }
                         else { self.history.visit(url) }
+                        self.options = requested
+                        self.search.stringValue = requested.query
+                        if !refresh { self.tagSelectionActive = false }
                         self.address.current = url
                         self.address.finish()
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }

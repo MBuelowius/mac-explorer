@@ -25,7 +25,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var compactPresentation: (collapsed: [Bool], companionCollapsed: Bool?, companionCanCollapse: Bool?, secondaryActive: Bool)?
     var isCompactOverlay: Bool { (window as? FilesWindow)?.isCompactOverlay == true }
     var companion: CompanionPane?
-    var secondaryIsActive = false
+    var secondaryIsActive = false {
+        didSet { if oldValue != secondaryIsActive { synchronizeSidebarSelection() } }
+    }
+    private var primaryTagSelectionActive = false
     var commandBrowser: FileBrowser { secondaryIsActive ? companion?.browser ?? browser : browser }
     var commandLocation: URL? { secondaryIsActive ? companion?.location : history.current }
     var commandOptions: BrowseOptions {
@@ -212,6 +215,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let self else { return }
             if let url {
                 if self.companion == nil { self.secondaryIsActive = false }
+                self.synchronizeSidebarSelection()
                 self.navigateInActivePane(url)
             } else {
                 // The folder-only companion keeps its location when Home activates the primary dashboard.
@@ -220,10 +224,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         sidebar.filterTag = { [weak self] tag in
             guard let self else { return }
-            if self.commandLocation == nil { self.navigate(FileManager.default.homeDirectoryForCurrentUser) }
             self.commandOptions.tag = tag
-            self.sidebar.selectTag(tag)
-            self.refreshCommandPane()
+            if self.secondaryIsActive, let companion = self.companion { companion.tagSelectionActive = true }
+            else { self.primaryTagSelectionActive = true }
+            self.synchronizeSidebarSelection()
+            if self.commandLocation == nil { self.navigate(FileManager.default.homeDirectoryForCurrentUser, refresh: true) }
+            else { self.refreshCommandPane() }
         }
         browser.open = { [weak self] in self?.open($0) }
         browser.home.navigate = { [weak self] in self?.navigate($0) }
@@ -231,7 +237,6 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let self else { return }
             if self.secondaryIsActive, let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
                 self.secondaryIsActive = false
-                self.sidebar.select(self.history.current)
             }
             if !self.secondaryIsActive {
                 self.inspector.update(selected, git: self.gitSnapshot)
@@ -416,6 +421,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             if let proposedHistory { self.history = proposedHistory }
                             else { self.history.visit(url) }
                             self.options = requested
+                            if !refresh { self.primaryTagSelectionActive = false }
                             self.gitTask?.cancel()
                             self.gitSnapshot = nil
                             self.address.updateGit(nil)
@@ -424,7 +430,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             self.application.recordLocation(url)
                             self.search.searchField.stringValue = requested.query
                             self.address.current = url
-                            if !self.secondaryIsActive { self.sidebar.select(url) }
+                            if !self.secondaryIsActive { self.synchronizeSidebarSelection() }
                             self.address.finish()
                             self.window?.title = self.application.locationTitle(for: url)
                             self.application.refreshTabHeaders()
@@ -486,6 +492,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         address.updateNavigation(history)
         search.searchField.stringValue = ""
         search.searchField.isEnabled = false
+        primaryTagSelectionActive = false
         sidebar.select(nil)
         browser.displayHome(application: application)
         browser.status.stringValue = "Home · \(application.cloudDrives.count) cloud locations · \(application.volumes.count) mounted drives"
@@ -499,11 +506,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         sidebar.volumes = application.volumes
         sidebar.ejecting = application.ejecting
         sidebar.reload()
-        sidebar.select(commandLocation)
+        synchronizeSidebarSelection()
         if history.current == nil {
             browser.displayHome(application: application)
             browser.status.stringValue = "Home · \(application.cloudDrives.count) cloud locations · \(application.volumes.count) mounted drives"
         }
+    }
+
+    private func synchronizeSidebarSelection() {
+        if secondaryIsActive, let companion {
+            if companion.tagSelectionActive { sidebar.selectTag(companion.options.tag) }
+            else { sidebar.select(companion.location) }
+        } else if primaryTagSelectionActive { sidebar.selectTag(options.tag) }
+        else { sidebar.select(history.current) }
     }
 
     func releaseVolume(_ url: URL) {
@@ -698,7 +713,6 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
         pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
         var groupingFolder = location.standardizedFileURL
-        var sidebarLocation: URL?
         pane.primarySelection = { [weak self] in self?.browser.selected.map(\.url) ?? [] }
         pane.primaryLocation = { [weak self] in self?.history.current }
         pane.transfer = { [weak self] urls, destination, mode in self?.transfer(urls, to: destination, mode: mode) }
@@ -706,21 +720,20 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.changed = { [weak self] in
             guard let self else { return }
             if self.secondaryIsActive {
-                if sidebarLocation != self.companion?.location { self.sidebar.select(self.companion?.location) }
+                self.synchronizeSidebarSelection()
                 self.validateCommands()
             }
-            sidebarLocation = self.companion?.location
             self.application.saveSession()
         }
         pane.activate = { [weak self] in
             guard let self else { return }
-            if !self.secondaryIsActive { self.sidebar.select(self.companion?.location) }
             self.secondaryIsActive = true
             self.validateCommands()
         }
         pane.browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
         pane.selectionChanged = { [weak self] entries in
             guard let self, self.secondaryIsActive else { return }
+            self.synchronizeSidebarSelection()
             self.inspector.update(entries); self.validateCommands()
             if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(entries) }
         }
@@ -877,7 +890,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         commandOptions.modifiedWithinDays = nil
         commandOptions.tag = nil
         commandOptions.recursive = false
-        sidebar.selectTag(nil)
+        if secondaryIsActive, let companion { companion.tagSelectionActive = true }
+        else { primaryTagSelectionActive = true }
+        synchronizeSidebarSelection()
         refreshCommandPane()
     }
     @objc func toggleHidden(_ sender: Any?) { commandOptions.showHidden.toggle(); UserDefaults.standard.set(commandOptions.showHidden, forKey: "showHiddenFiles"); refreshCommandPane() }

@@ -6,14 +6,22 @@ import Testing
 private struct SidebarPaneState: Equatable {
     let location: URL?
     let options: BrowseOptions
+    let searchText: String
+    let viewMode: String
+    let grouping: String
+    let iconSize: CGFloat
     let selection: [URL]
     let entries: [URL]
     let back: [String?]
     let forward: [String?]
 
-    @MainActor init(location: URL?, options: BrowseOptions, browser: FileBrowser, address: AddressBar) {
+    @MainActor init(location: URL?, options: BrowseOptions, searchText: String, browser: FileBrowser, address: AddressBar) {
         self.location = location
         self.options = options
+        self.searchText = searchText
+        viewMode = browser.viewMode.rawValue
+        grouping = browser.iconGrouping.rawValue
+        iconSize = browser.iconSize
         selection = browser.selected.map(\.url)
         entries = browser.entries.map(\.url)
         back = address.historyMenu(in: .back).items.map(\.toolTip)
@@ -29,6 +37,7 @@ private final class SidebarNavigationFixture {
     let favorite: URL
     let folder: URL
     let volume: URL
+    let missing: URL
     let controller: ExplorerWindow
     let window: NSWindow
     private let application: NSApplication
@@ -36,10 +45,11 @@ private final class SidebarNavigationFixture {
     private let delegate: ExplorerApp
     private let suite: String
     private let defaults: UserDefaults
-    private static let standardKeys = ["recentFolders", "tagNames", "tagColors", "sidebar.sections.hidden",
-                                      "fileCommandOrder", "hiddenFileCommandIDs", "hiddenFileCommands"]
+    private static let standardKeys = ["favorites", "recent", "recentFolders", "tagNames", "tagColors",
+                                      "sidebar.sections.hidden", "sidebar.sections.order", "adaptiveLayout", "adaptiveFolderLayouts",
+                                      "showPreviewPane", "compactRows", "fileCommandOrder", "hiddenFileCommandIDs", "hiddenFileCommands"]
     private let previousStandardValues: [String: Any]
-    private var completion: CheckedContinuation<Void, Never>?
+    private var completion: CheckedContinuation<Void, any Error>?
 
     init() throws {
         let suite = "SidebarNavigation-\(UUID().uuidString)"
@@ -52,14 +62,23 @@ private final class SidebarNavigationFixture {
         let favorite = root.appendingPathComponent("favorite", isDirectory: true)
         let folder = root.appendingPathComponent("folder", isDirectory: true)
         let volume = root.appendingPathComponent("volume", isDirectory: true)
+        let missing = root.appendingPathComponent("missing", isDirectory: true)
         for directory in [primary, secondary, favorite, folder, volume] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data("fixture".utf8).write(to: directory.appendingPathComponent("keep.txt"))
         }
+        for (directory, tag) in [(primary, "Red"), (secondary, "Blue")] {
+            let file = directory.appendingPathComponent("keep.txt")
+            try FileTags.write([FileTag(tag)], to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 4_000_000_000)], ofItemAtPath: file.path)
+        }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                              ofItemAtPath: favorite.appendingPathComponent("keep.txt").path)
         previousStandardValues = Dictionary(uniqueKeysWithValues: Self.standardKeys.compactMap { key in
             UserDefaults.standard.object(forKey: key).map { (key, $0) }
         })
-        UserDefaults.standard.set([String](), forKey: "sidebar.sections.hidden")
+        for key in Self.standardKeys { UserDefaults.standard.removeObject(forKey: key) }
+        UserDefaults.standard.set([primary, secondary, favorite, folder, missing].map(\.path), forKey: "favorites")
         let application = NSApplication.shared
         let previousDelegate = application.delegate
         let delegate = ExplorerApp()
@@ -74,24 +93,25 @@ private final class SidebarNavigationFixture {
         self.favorite = favorite
         self.folder = folder
         self.volume = volume
+        self.missing = missing
         self.application = application
         self.previousDelegate = previousDelegate
         self.delegate = delegate
         self.controller = controller
         self.window = window
         window.isReleasedWhenClosed = false
-        controller.sidebar.favorites = [primary, secondary, favorite, folder]
         controller.sidebar.volumes = [MountedVolume(url: volume)]
         controller.sidebar.reload()
         let selectionChanged = controller.browser.selectionChanged
         controller.browser.selectionChanged = { [weak self] entries in
             selectionChanged?(entries)
-            // Each fixture directory has one entry, so its display is the final reader snapshot.
+            // Primary fixtures stay below the reader's partial-listing threshold.
             self?.finishNavigation()
         }
     }
 
     func cleanup() {
+        finishNavigation(throwing: CancellationError())
         controller.showHome()
         controller.companion?.stop()
         controller.companion?.address.current = nil
@@ -109,24 +129,74 @@ private final class SidebarNavigationFixture {
         catch { Issue.record(error) }
     }
 
-    func completedNavigation(_ action: () -> Void) async throws {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
+    func completedNavigation(_ action: () throws -> Void) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
                 precondition(completion == nil)
                 completion = continuation
-                if Task.isCancelled { finishNavigation() }
-                else { action() }
+                if Task.isCancelled { finishNavigation(throwing: CancellationError()) }
+                else {
+                    do { try action() }
+                    catch { finishNavigation(throwing: error) }
+                }
             }
         } onCancel: {
-            Task { @MainActor [weak self] in self?.finishNavigation() }
+            Task { @MainActor [weak self] in self?.finishNavigation(throwing: CancellationError()) }
         }
         try Task.checkCancellation()
     }
 
-    private func finishNavigation() {
+    private func finishNavigation(throwing error: (any Error)? = nil) {
         let pending = completion
         completion = nil
-        pending?.resume()
+        if let error { pending?.resume(throwing: error) }
+        else { pending?.resume() }
+    }
+
+    func failedCompanionNavigation(_ pane: CompanionPane, _ action: () throws -> Void) async throws -> any Error {
+        let previous = pane.reportError
+        var failure: (any Error)?
+        pane.reportError = { [weak self] error in
+            failure = error
+            self?.finishNavigation()
+        }
+        defer { pane.reportError = previous }
+        try await completedNavigation(action)
+        return try #require(failure)
+    }
+
+    func cancelAfterFirstCompanionListing(_ pane: CompanionPane, _ action: () throws -> Void) async throws {
+        let previous = pane.selectionChanged
+        pane.selectionChanged = { [weak self, weak pane] entries in
+            previous?(entries)
+            pane?.stop()
+            self?.finishNavigation()
+        }
+        defer { pane.selectionChanged = previous }
+        try await completedNavigation(action)
+    }
+
+    func selectDestination(_ url: URL?) throws {
+        let outline = controller.sidebar.outline
+        let row = try #require((0..<outline.numberOfRows).first {
+            guard let node = outline.item(atRow: $0) as? FolderNode else { return false }
+            return !node.section && node.tag == nil && !node.allTags && node.url == url
+        })
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+
+    func selectTag(_ tag: String?) throws {
+        let outline = controller.sidebar.outline
+        let row = try #require((0..<outline.numberOfRows).first {
+            guard let node = outline.item(atRow: $0) as? FolderNode else { return false }
+            return tag.map { node.tag?.name == $0 } ?? node.allTags
+        })
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+
+    func companionSearch(_ pane: CompanionPane) throws -> PaneSearchField {
+        try #require(pane.view.subviews.compactMap { $0 as? NSStackView }
+            .flatMap(\.arrangedSubviews).compactMap { $0 as? PaneSearchField }.first)
     }
 
     func preparePrimary() async throws {
@@ -158,6 +228,7 @@ private final class SidebarNavigationFixture {
         pane.options.sort = .modified
         pane.options.ascending = false
         pane.options.showHidden = true
+        pane.options.foldersFirst = false
         pane.options.recursive = true
         let search = try #require(pane.address.search)
         try await completedNavigation { search("keep") }
@@ -166,12 +237,13 @@ private final class SidebarNavigationFixture {
     }
 
     var primaryState: SidebarPaneState {
-        SidebarPaneState(location: controller.history.current, options: controller.options,
+        SidebarPaneState(location: controller.history.current, options: controller.options, searchText: controller.search.searchField.stringValue,
                          browser: controller.browser, address: controller.address)
     }
 
-    func companionState(_ pane: CompanionPane) -> SidebarPaneState {
-        SidebarPaneState(location: pane.location, options: pane.options, browser: pane.browser, address: pane.address)
+    func companionState(_ pane: CompanionPane) throws -> SidebarPaneState {
+        SidebarPaneState(location: pane.location, options: pane.options, searchText: try companionSearch(pane).stringValue,
+                         browser: pane.browser, address: pane.address)
     }
 
     var selectedRow: FolderNode? {
@@ -216,7 +288,7 @@ struct SidebarNavigationTests {
         try await fixture.preparePrimary()
         let pane = try await fixture.openCompanion()
         try await fixture.prepareCompanion(pane)
-        let companion = fixture.companionState(pane)
+        let companion = try fixture.companionState(pane)
         let controller = fixture.controller
         controller.secondaryIsActive = false
         let open = try #require(controller.sidebar.navigate)
@@ -230,7 +302,7 @@ struct SidebarNavigationTests {
         #expect(controller.commandBrowser === controller.browser)
         #expect(controller.commandLocation == fixture.favorite)
         #expect(fixture.selectedRow?.url == fixture.favorite)
-        #expect(fixture.companionState(pane) == companion)
+        #expect(try fixture.companionState(pane) == companion)
     }
 
     @Test func homeActivatesPrimaryDashboardAndKeepsCompanionIntact() async throws {
@@ -239,7 +311,8 @@ struct SidebarNavigationTests {
         try await fixture.preparePrimary()
         let pane = try await fixture.openCompanion()
         try await fixture.prepareCompanion(pane)
-        let companion = fixture.companionState(pane)
+        try await fixture.completedNavigation { try fixture.selectTag("Blue") }
+        let companion = try fixture.companionState(pane)
         let controller = fixture.controller
         var expectedHistory = controller.history
         expectedHistory.visitHome()
@@ -256,9 +329,12 @@ struct SidebarNavigationTests {
         #expect(controller.search.searchField.stringValue.isEmpty)
         #expect(!controller.search.searchField.isEnabled)
         #expect(fixture.selectedRow?.title == "Home")
-        #expect(fixture.companionState(pane) == companion)
+        #expect(try fixture.companionState(pane) == companion)
         #expect(controller.validateMenuItem(NSMenuItem(title: "Back", action: #selector(ExplorerWindow.goBack(_:)), keyEquivalent: "")))
         #expect(!controller.validateMenuItem(NSMenuItem(title: "New Folder", action: #selector(ExplorerWindow.newFolder(_:)), keyEquivalent: "")))
+        pane.focusSearch()
+        #expect(fixture.selectedRow?.tag?.name == "Blue")
+        #expect(try fixture.companionState(pane) == companion)
     }
 
     @Test func missingCompanionFallsBackToPrimaryAndRepairsActiveState() async throws {
@@ -302,7 +378,7 @@ struct SidebarNavigationTests {
         #expect(fixture.selectedRow?.url == fixture.favorite)
         #expect(fixture.primaryState == primary)
         #expect(controller.history == primaryHistory)
-        let companion = fixture.companionState(pane)
+        let companion = try fixture.companionState(pane)
 
         controller.secondaryIsActive = false
         try await fixture.completedNavigation { open(fixture.folder) }
@@ -312,7 +388,7 @@ struct SidebarNavigationTests {
         try await fixture.completedNavigation { controller.goForward(nil) }
         #expect(controller.history.current == fixture.folder)
         #expect(fixture.selectedRow?.url == fixture.folder)
-        #expect(fixture.companionState(pane) == companion)
+        #expect(try fixture.companionState(pane) == companion)
 
         let secondaryBack = pane.address.historyMenu(in: .back)
         try #require(secondaryBack.items.first?.action != nil)
@@ -332,5 +408,234 @@ struct SidebarNavigationTests {
         #expect(fixture.selectedRow?.url == fixture.primary)
         #expect(pane.location == fixture.secondary)
         #expect(pane.address.historyMenu(in: .forward).items.map(\.toolTip) == [fixture.favorite.path])
+    }
+
+    @Test(arguments: [KindFilter.documents, .images, .folders], [false, true])
+    func companionDestinationResetsFiltersAtAcceptedListing(_ kind: KindFilter, _ revisit: Bool) async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        pane.options.kind = kind
+        pane.options.modifiedWithinDays = 1
+        let tag: String? = revisit ? nil : "Blue"
+        let destination = revisit ? fixture.secondary : fixture.favorite
+        try await fixture.completedNavigation { try fixture.selectTag(tag) }
+        pane.browser.viewMode = .list
+        pane.browser.iconGrouping = .size
+        pane.browser.iconSize = 60
+        let before = try fixture.companionState(pane)
+        let primary = fixture.primaryState
+        let search = try fixture.companionSearch(pane)
+        #expect(search.stringValue == "keep")
+
+        try await fixture.completedNavigation {
+            try fixture.selectDestination(destination)
+            // The reader cannot accept a listing until this main-actor action returns.
+            #expect(try fixture.companionState(pane) == before)
+            #expect(fixture.selectedRow?.tag?.name == tag)
+            #expect(fixture.selectedRow?.allTags == revisit)
+        }
+
+        #expect(pane.location == destination)
+        #expect(pane.browser.entries.map(\.url) == [destination.appendingPathComponent("keep.txt")])
+        #expect(pane.options.query.isEmpty)
+        #expect(!pane.options.recursive)
+        #expect(pane.options.kind == .all)
+        #expect(pane.options.modifiedWithinDays == nil)
+        #expect(pane.options.tag == nil)
+        #expect(search.stringValue.isEmpty)
+        #expect(pane.options.sort == before.options.sort)
+        #expect(pane.options.ascending == before.options.ascending)
+        #expect(pane.options.showHidden == before.options.showHidden)
+        #expect(pane.options.foldersFirst == before.options.foldersFirst)
+        #expect(pane.browser.viewMode.rawValue == before.viewMode)
+        #expect(pane.browser.iconGrouping.rawValue == before.grouping)
+        #expect(pane.browser.iconSize == before.iconSize)
+        #expect(fixture.selectedRow?.url == destination)
+        #expect(fixture.primaryState == primary)
+    }
+
+    @Test func companionRefreshRetainsQueryFiltersHistoryAndTagRow() async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        pane.options.kind = .documents
+        pane.options.modifiedWithinDays = 1
+        try await fixture.completedNavigation { try fixture.selectTag("Blue") }
+        let before = try fixture.companionState(pane)
+        let primary = fixture.primaryState
+        #expect(before.entries == [fixture.secondary.appendingPathComponent("keep.txt")])
+
+        try await fixture.completedNavigation { fixture.controller.refreshActivePane(nil) }
+
+        #expect(try fixture.companionState(pane) == before)
+        #expect(fixture.primaryState == primary)
+        #expect(fixture.selectedRow?.tag?.name == "Blue")
+    }
+
+    @Test(arguments: ["Blue", nil] as [String?])
+    func tagRowsSurvivePaneActivationAndLocationRefresh(_ companionTag: String?) async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let primaryTag: String? = companionTag == nil ? "Red" : nil
+        try await fixture.completedNavigation { try fixture.selectTag(primaryTag) }
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        try await fixture.completedNavigation { try fixture.selectTag(companionTag) }
+        let companion = try fixture.companionState(pane)
+        let controller = fixture.controller
+
+        #expect(fixture.window.makeFirstResponder(controller.browser.table))
+        controller.browser.select(urls: [fixture.primary.appendingPathComponent("keep.txt")])
+        #expect(!controller.secondaryIsActive)
+        #expect(fixture.selectedRow?.tag?.name == primaryTag)
+        #expect(fixture.selectedRow?.allTags == (primaryTag == nil))
+        let primary = fixture.primaryState
+        controller.locationsChanged()
+        #expect(fixture.selectedRow?.tag?.name == primaryTag)
+        #expect(fixture.selectedRow?.allTags == (primaryTag == nil))
+        try await fixture.completedNavigation { pane.refresh() }
+        #expect(fixture.selectedRow?.tag?.name == primaryTag)
+        #expect(fixture.selectedRow?.allTags == (primaryTag == nil))
+        #expect(fixture.primaryState == primary)
+
+        pane.focusSearch()
+        #expect(controller.secondaryIsActive)
+        #expect(fixture.selectedRow?.tag?.name == companionTag)
+        #expect(fixture.selectedRow?.allTags == (companionTag == nil))
+        controller.locationsChanged()
+        #expect(fixture.selectedRow?.tag?.name == companionTag)
+        #expect(fixture.selectedRow?.allTags == (companionTag == nil))
+        try await fixture.completedNavigation { controller.refresh(nil) }
+        #expect(controller.secondaryIsActive)
+        #expect(fixture.selectedRow?.allTags == (companionTag == nil))
+        #expect(fixture.selectedRow?.tag?.name == companionTag)
+        #expect(fixture.primaryState == primary)
+        #expect(try fixture.companionState(pane) == companion)
+    }
+
+    @Test(arguments: ["Blue", nil] as [String?])
+    func missingCompanionFavoritePreservesSearchedStateAndSidebar(_ tag: String?) async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.completedNavigation { pane.navigate(fixture.folder) }
+        try await fixture.completedNavigation { pane.goBack() }
+        try await fixture.prepareCompanion(pane)
+        pane.options.kind = .documents
+        pane.options.modifiedWithinDays = 1
+        try await fixture.completedNavigation { try fixture.selectTag(tag) }
+        let before = try fixture.companionState(pane)
+        let primary = fixture.primaryState
+        #expect(before.searchText == "keep")
+        #expect(before.entries == [fixture.secondary.appendingPathComponent("keep.txt")])
+        #expect(before.forward == [fixture.folder.path])
+
+        let error = try await fixture.failedCompanionNavigation(pane) {
+            try fixture.selectDestination(fixture.missing)
+        }
+
+        #expect((error as NSError).domain == NSCocoaErrorDomain)
+        #expect((error as NSError).code == CocoaError.fileReadNoSuchFile.rawValue)
+        #expect(pane.browser.status.stringValue == error.localizedDescription)
+        #expect(try fixture.companionState(pane) == before)
+        #expect(fixture.primaryState == primary)
+        #expect(fixture.selectedRow?.tag?.name == tag)
+        #expect(fixture.selectedRow?.allTags == (tag == nil))
+        fixture.controller.locationsChanged()
+        #expect(fixture.selectedRow?.tag?.name == tag)
+        #expect(fixture.selectedRow?.allTags == (tag == nil))
+    }
+
+    @Test(arguments: ["Blue", nil] as [String?])
+    func cancelledCompanionDestinationCannotCommitOptionsOrSelection(_ tag: String?) async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.completedNavigation { pane.navigate(fixture.folder) }
+        try await fixture.completedNavigation { pane.goBack() }
+        try await fixture.prepareCompanion(pane)
+        pane.options.kind = .documents
+        pane.options.modifiedWithinDays = 1
+        try await fixture.completedNavigation { try fixture.selectTag(tag) }
+        let before = try fixture.companionState(pane)
+        let primary = fixture.primaryState
+        var errors: [any Error] = []
+        pane.reportError = { errors.append($0) }
+
+        for destination in [fixture.favorite, fixture.missing] {
+            try fixture.selectDestination(destination)
+            pane.stop()
+            #expect(try fixture.companionState(pane) == before)
+            #expect(fixture.selectedRow?.tag?.name == tag)
+            #expect(fixture.selectedRow?.allTags == (tag == nil))
+            // A real refresh supplies the next accepted reader event after the cancelled request.
+            try await fixture.completedNavigation { pane.refresh() }
+            #expect(try fixture.companionState(pane) == before)
+            #expect(fixture.selectedRow?.tag?.name == tag)
+            #expect(fixture.selectedRow?.allTags == (tag == nil))
+            #expect(errors.isEmpty)
+            #expect(fixture.primaryState == primary)
+        }
+    }
+
+    @Test func firstPartialListingCommitsDestinationBeforeCancellation() async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        for index in 0..<250 {
+            try Data().write(to: fixture.favorite.appendingPathComponent("entry-\(index).txt"))
+        }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        try await fixture.completedNavigation { try fixture.selectTag("Blue") }
+        let primary = fixture.primaryState
+
+        try await fixture.cancelAfterFirstCompanionListing(pane) {
+            try fixture.selectDestination(fixture.favorite)
+        }
+
+        #expect(pane.location == fixture.favorite)
+        #expect(pane.browser.entries.count == 250)
+        #expect(pane.browser.entries.allSatisfy { $0.url.deletingLastPathComponent() == fixture.favorite })
+        #expect(pane.options.query.isEmpty)
+        #expect(pane.options.tag == nil)
+        #expect(try fixture.companionSearch(pane).stringValue.isEmpty)
+        #expect(pane.address.historyMenu(in: .back).items.map(\.toolTip) == [fixture.secondary.path])
+        #expect(fixture.selectedRow?.url == fixture.favorite)
+        #expect(fixture.primaryState == primary)
+    }
+
+    @Test func inactivePrimaryDestinationCompletionKeepsCompanionTagRow() async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        try await fixture.completedNavigation { try fixture.selectTag("Red") }
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        try await fixture.completedNavigation { try fixture.selectTag("Blue") }
+        let companion = try fixture.companionState(pane)
+        let controller = fixture.controller
+
+        try await fixture.completedNavigation {
+            controller.secondaryIsActive = false
+            controller.navigate(fixture.favorite)
+            pane.focusSearch()
+        }
+
+        #expect(controller.history.current == fixture.favorite)
+        #expect(controller.secondaryIsActive)
+        #expect(fixture.selectedRow?.tag?.name == "Blue")
+        #expect(try fixture.companionState(pane) == companion)
+        #expect(fixture.window.makeFirstResponder(controller.browser.table))
+        controller.browser.select(urls: [])
+        #expect(fixture.selectedRow?.url == fixture.favorite)
     }
 }
