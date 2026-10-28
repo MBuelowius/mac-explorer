@@ -238,7 +238,7 @@ struct CreationGroupingTests {
             #expect(browser.collectionView(browser.collection, numberOfItemsInSection: oldSection) == 2)
             #expect(browser.collectionView(browser.collection, numberOfItemsInSection: recentSection) == 1)
             let header = try #require(browser.collectionView(browser.collection, viewForSupplementaryElementOfKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: oldSection)) as? FileGroupHeader)
-            #expect(header.accessibilityLabel() == "Older, 2 items")
+            #expect(header.accessibilityLabel() == "Year \(Calendar(identifier: .gregorian).component(.year, from: old)), 2 items")
             #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 1, section: oldSection), IndexPath(item: 0, section: recentSection)])
             #expect(Set(browser.selected.map(\.id)) == Set([entries[0].id, entries[2].id]))
             for (item, entry) in entries.dropFirst().enumerated() {

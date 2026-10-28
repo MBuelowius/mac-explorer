@@ -78,10 +78,11 @@ func groupingRetainsTheChosenSortWithinEachSection(_ ascending: Bool) throws {
     #expect(FileGrouping.none.sections(in: arranged).first?.indexes == Array(arranged.indices))
 }
 
-@Test func existingKindAndModifiedDateSectionsKeepTheirRulesAndOrder() throws {
+@Test func kindKeepsItsOrderWhileDefaultYearAdoptsPinnedCalendarLabels() throws {
     let fixture = try Fixture(); defer { fixture.cleanup() }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    calendar.firstWeekday = 2
     let today = Date(timeIntervalSince1970: 1_760_486_400)
     let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
     let week = calendar.date(byAdding: .day, value: -7, to: today)!
@@ -93,8 +94,8 @@ func groupingRetainsTheChosenSortWithinEachSection(_ ascending: Bool) throws {
         return try FileEntry(url: url)
     }
     let groups = FileGrouping.dateModified.sections(in: entries, direction: .descending, now: today, calendar: calendar)
-    #expect(groups.map(\.title) == ["Today", "Yesterday", "Previous 7 Days", "Previous Month", "Older"])
-    #expect(groups.map(\.indexes) == [[4], [3], [2], [1], [0]])
+    #expect(groups.map(\.title) == ["Today", "Yesterday", "Last week", "Last month"])
+    #expect(groups.map(\.indexes) == [[4], [3], [2], [0, 1]])
     #expect(FileGrouping.kind.sections(in: entries).map(\.indexes) == [Array(entries.indices)])
     #expect(FileGrouping.kind.sections(in: entries).map(\.title) == [entries[0].kind])
     #expect([FileGrouping.none, .kind, .dateModified].map(\.rawValue) == ["none", "kind", "dateModified"])

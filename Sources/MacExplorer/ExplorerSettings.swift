@@ -32,6 +32,16 @@ extension FileGrouping {
     }
 }
 
+extension FileGroupDateUnit {
+    var title: String {
+        switch self {
+        case .year: "Year"
+        case .month: "Month"
+        case .day: "Day"
+        }
+    }
+}
+
 struct ExplorerSettingsValues {
     let defaults: UserDefaults
     var theme: String { defaults.string(forKey: "explorerTheme") ?? "system" }
@@ -54,6 +64,13 @@ struct ExplorerSettingsValues {
         guard rememberFolderLayout,
               let saved = defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] else { return fallback ?? grouping(for: folder).legacyDirection }
         return FileGroupDirection(rawValue: saved["groupDirection"] as? String ?? "") ?? grouping(for: folder).legacyDirection
+    }
+    func groupDateUnit(for folder: URL?) -> FileGroupDateUnit {
+        if rememberFolderLayout,
+           let saved = defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] {
+            return .restoring(saved["groupDateUnit"] as? String)
+        }
+        return .restoring(defaults.string(forKey: "defaultGroupDateUnit"))
     }
     var appearance: NSAppearance? {
         switch theme {
@@ -78,6 +95,10 @@ struct ExplorerSettingsValues {
             controller.browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? "details") ?? .details
             controller.browser.iconGrouping = grouping(for: controller.history.current)
             controller.browser.groupDirection = groupDirection(for: controller.history.current)
+            controller.browser.groupDateUnit = groupDateUnit(for: controller.history.current)
+            if let companion = controller.companion {
+                companion.browser.groupDateUnit = groupDateUnit(for: companion.location)
+            }
             controller.options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? "name") ?? .name
             controller.options.ascending = saved?["ascending"] as? Bool ?? (defaults.object(forKey: "defaultSortAscending") as? Bool ?? true)
             controller.options.foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
@@ -100,7 +121,7 @@ struct ExplorerSettingsValues {
     @MainActor func saveLayout(from controller: ExplorerWindow) {
         guard rememberFolderLayout, let path = controller.history.current?.standardizedFileURL.path else { return }
         var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
-        folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue, "groupDirection": controller.browser.groupDirection.rawValue,
+        folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue, "groupDirection": controller.browser.groupDirection.rawValue, "groupDateUnit": controller.browser.groupDateUnit.rawValue,
                          "sort": controller.options.sort.rawValue, "ascending": controller.options.ascending]
         defaults.set(folders, forKey: "folderLayouts")
     }
@@ -111,6 +132,7 @@ struct ExplorerSettingsValues {
         var saved = folders[path] as? [String: Any] ?? [:]
         saved["group"] = browser.iconGrouping.rawValue
         saved["groupDirection"] = browser.groupDirection.rawValue
+        saved["groupDateUnit"] = browser.groupDateUnit.rawValue
         saved["view"] = browser.viewMode.rawValue
         folders[path] = saved
         defaults.set(folders, forKey: "folderLayouts")
@@ -140,6 +162,7 @@ final class ExplorerSettings: NSWindowController {
     private let startupPath = NSTextField(wrappingLabelWithString: "")
     private var startupPicker: NSPopUpButton!
     private var terminalPicker: NSPopUpButton!
+    private var dateUnitPicker: NSPopUpButton!
     private var appearanceFolder: URL?
     private let folderLabel = NSTextField(wrappingLabelWithString: "")
     private let backgroundStatus = NSTextField(wrappingLabelWithString: "")
@@ -191,6 +214,9 @@ final class ExplorerSettings: NSWindowController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func changed(_ key: String) {
+        if key == "defaultIconGrouping" {
+            dateUnitPicker.isEnabled = values.grouping(for: nil).isDate
+        }
         values.applyAppearance()
         didChange(values, key)
     }
@@ -474,9 +500,12 @@ final class ExplorerSettings: NSWindowController {
             toggle("Remember layout and sorting for each folder", key: "rememberFolderLayout"),
             toggle("Choose layout based on folder contents", key: "adaptiveLayout")
         ])
+        dateUnitPicker = choiceControl(key: "defaultGroupDateUnit", options: FileGroupDateUnit.allCases.map { ($0.title, $0.rawValue) }, fallback: "year")
+        dateUnitPicker.isEnabled = values.grouping(for: nil).isDate
         let sorting = group("Sorting and grouping", [
             grid([("Sort by:", choiceControl(key: "defaultSortField", options: SortField.allCases.map { ($0.title, $0.rawValue) }, fallback: "name")),
-                  ("Group by:", choiceControl(key: "defaultIconGrouping", options: FileGrouping.allCases.map { ($0.title, $0.rawValue) }, fallback: "none"))]),
+                  ("Group by:", choiceControl(key: "defaultIconGrouping", options: FileGrouping.allCases.map { ($0.title, $0.rawValue) }, fallback: "none")),
+                  ("Date unit:", dateUnitPicker)]),
             toggle("Sort in ascending order", key: "defaultSortAscending", fallback: true),
             toggle("Show folders before files", key: "foldersFirst", fallback: true),
             note("Grouping applies to icons, list, and cards.")

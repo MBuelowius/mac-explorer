@@ -7,6 +7,7 @@ final class LayoutPicker: NSViewController {
     var choose: ((String) -> Void)?
     var group: ((FileBrowser.IconGrouping) -> Void)?
     var groupDirectionChanged: ((FileGroupDirection) -> Void)?
+    var groupDateUnitChanged: ((FileGroupDateUnit) -> Void)?
     var resize: ((Double) -> Void)?
     var toggleHidden: (() -> Void)?
     var toggleExtensions: (() -> Void)?
@@ -23,12 +24,15 @@ final class LayoutPicker: NSViewController {
     private var grouping: FileBrowser.IconGrouping
     private let groupDirection: FileGroupDirection
     private var directionChoice: NSPopUpButton!
+    private let dateUnit: FileGroupDateUnit
+    private var dateUnitChoice: NSPopUpButton!
 
-    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false, grouping: FileBrowser.IconGrouping = .none, groupDirection: FileGroupDirection = .ascending) {
+    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false, grouping: FileBrowser.IconGrouping = .none, groupDirection: FileGroupDirection = .ascending, dateUnit: FileGroupDateUnit = .year) {
         self.choices = choices; self.selected = selected; self.size = size; self.hidden = hidden; self.extensions = extensions
         self.adaptive = adaptive
         self.grouping = grouping
         self.groupDirection = groupDirection
+        self.dateUnit = dateUnit
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic picker") }
@@ -92,6 +96,19 @@ final class LayoutPicker: NSViewController {
         let groupingRow = NSStackView(views: [groupingLabel, groupingChoice])
         groupingRow.spacing = 12
         stack.addArrangedSubview(groupingRow)
+        dateUnitChoice = NSPopUpButton()
+        for unit in FileGroupDateUnit.allCases {
+            dateUnitChoice.addItem(withTitle: unit.title)
+            dateUnitChoice.lastItem?.representedObject = unit.rawValue
+        }
+        dateUnitChoice.selectItem(at: FileGroupDateUnit.allCases.firstIndex(of: dateUnit)!)
+        dateUnitChoice.target = self
+        dateUnitChoice.action = #selector(dateUnitChanged(_:))
+        dateUnitChoice.isEnabled = grouping.isDate
+        dateUnitChoice.setAccessibilityLabel("Date unit")
+        let dateUnitRow = NSStackView(views: [NSTextField(labelWithString: "Date unit"), dateUnitChoice])
+        dateUnitRow.spacing = 12
+        stack.addArrangedSubview(dateUnitRow)
         directionChoice = NSPopUpButton()
         directionChoice.addItems(withTitles: ["Ascending", "Descending"])
         directionChoice.selectItem(at: groupDirection == .ascending ? 0 : 1)
@@ -126,7 +143,7 @@ final class LayoutPicker: NSViewController {
         stack.addArrangedSubview(options)
         stack.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 16), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16)])
-        preferredContentSize = NSSize(width: 350, height: 328 + CGFloat((choices.count + 2) / 3) * 68)
+        preferredContentSize = NSSize(width: 350, height: 366 + CGFloat((choices.count + 2) / 3) * 68)
     }
     @objc private func selectLayout(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
@@ -142,7 +159,13 @@ final class LayoutPicker: NSViewController {
               let value = FileBrowser.IconGrouping(rawValue: raw) else { return }
         grouping = value
         directionChoice.isEnabled = value != .none
+        dateUnitChoice.isEnabled = value.isDate
         group?(value)
+    }
+    @objc private func dateUnitChanged(_ sender: NSPopUpButton) {
+        guard grouping.isDate, let raw = sender.selectedItem?.representedObject as? String,
+              let unit = FileGroupDateUnit(rawValue: raw) else { return }
+        groupDateUnitChanged?(unit)
     }
     @objc private func directionChanged(_ sender: NSPopUpButton) {
         guard grouping != .none else { return }

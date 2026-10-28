@@ -109,6 +109,8 @@ public struct SavedTab: Codable, Sendable {
     public var companionIconGrouping: String?
     public var groupDirection: String?
     public var companionGroupDirection: String?
+    public var groupDateUnit: String?
+    public var companionGroupDateUnit: String?
     public var paneVertical: Bool?
     public var windowFrame: String?
     public var isSelected: Bool?
@@ -118,6 +120,7 @@ public struct SavedTab: Codable, Sendable {
         case path, options, icons, group, companionPath, viewMode, iconGrouping, iconSize
         case companionViewMode, companionOptions, companionIconSize, companionIconGrouping
         case groupDirection, companionGroupDirection, paneVertical, windowFrame
+        case groupDateUnit, companionGroupDateUnit
         case isSelected, isActive, isMiniaturized
     }
 
@@ -137,6 +140,9 @@ public struct SavedTab: Codable, Sendable {
         companionIconGrouping = try values.decodeIfPresent(String.self, forKey: .companionIconGrouping)
         groupDirection = try values.decodeIfPresent(String.self, forKey: .groupDirection)
         companionGroupDirection = try values.decodeIfPresent(String.self, forKey: .companionGroupDirection)
+        // New optional unit metadata must not discard an otherwise valid session.
+        groupDateUnit = try? values.decodeIfPresent(String.self, forKey: .groupDateUnit)
+        companionGroupDateUnit = try? values.decodeIfPresent(String.self, forKey: .companionGroupDateUnit)
         paneVertical = try values.decodeIfPresent(Bool.self, forKey: .paneVertical)
         windowFrame = try values.decodeIfPresent(String.self, forKey: .windowFrame)
         // Selection metadata must not discard otherwise valid saved tabs.
@@ -145,7 +151,7 @@ public struct SavedTab: Codable, Sendable {
         isMiniaturized = try? values.decodeIfPresent(Bool.self, forKey: .isMiniaturized)
     }
 
-    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil, isSelected: Bool? = nil, isActive: Bool? = nil, isMiniaturized: Bool? = nil) {
+    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil, isSelected: Bool? = nil, isActive: Bool? = nil, isMiniaturized: Bool? = nil, groupDateUnit: String? = nil, companionGroupDateUnit: String? = nil) {
         self.path = path
         self.options = options
         self.icons = icons
@@ -160,6 +166,8 @@ public struct SavedTab: Codable, Sendable {
         self.companionIconGrouping = companionIconGrouping
         self.groupDirection = groupDirection
         self.companionGroupDirection = companionGroupDirection
+        self.groupDateUnit = groupDateUnit
+        self.companionGroupDateUnit = companionGroupDateUnit
         self.paneVertical = paneVertical
         self.windowFrame = windowFrame
         self.isSelected = isSelected

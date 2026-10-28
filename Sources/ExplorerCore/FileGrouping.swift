@@ -12,14 +12,14 @@ public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
 public enum FileGrouping: String, CaseIterable, Codable, Sendable {
     case none, kind, dateModified, name, size, dateCreated
 
-    public func sections(in entries: [FileEntry], direction: FileGroupDirection = .ascending, now: Date = Date(), calendar: Calendar = .current) -> [FileGroup] {
+    public var isDate: Bool { self == .dateModified || self == .dateCreated }
+
+    public func sections(in entries: [FileEntry], direction: FileGroupDirection = .ascending, dateUnit: FileGroupDateUnit = .year, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> [FileGroup] {
         guard !entries.isEmpty else { return [] }
         guard self != .none else { return [FileGroup(title: "", indexes: Array(entries.indices))] }
-        let today = calendar.startOfDay(for: now)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
-        let week = calendar.date(byAdding: .day, value: -7, to: today)!
-        let month = calendar.date(byAdding: .month, value: -1, to: today)!
-        let dateTitles = ["Today", "Yesterday", "Previous 7 Days", "Previous Month", "Older"]
+        // Missing units adopt faithful Year grouping; the former five rolling buckets are retired.
+        let dateGrouping = isDate ? CalendarDateGrouping(now: now, calendar: calendar, locale: locale) : nil
+        var dateRanks: [String: Int] = [:]
         var groups: [String: [Int]] = [:]
         for (index, entry) in entries.enumerated() {
             let title: String
@@ -34,19 +34,19 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
                 title = entry.isDirectory ? "Not calculated" : Self.sizeTitle(bytes: entry.size)
             case .dateModified, .dateCreated:
                 let date = self == .dateCreated ? entry.created : entry.modified
-                if date >= today { title = dateTitles[0] }
-                else if date >= yesterday { title = dateTitles[1] }
-                else if date >= week { title = dateTitles[2] }
-                else if date >= month { title = dateTitles[3] }
-                else { title = dateTitles[4] }
+                let label = dateGrouping!.label(for: date, unit: dateUnit)
+                title = label.title
+                dateRanks[title] = label.rank
             }
             groups[title, default: []].append(index)
         }
         let titles: [String]
         switch self {
         case .dateModified, .dateCreated:
-            // Upstream date ranks grow toward Today; ascending starts with the oldest bucket.
-            titles = dateTitles.reversed().filter { groups[$0] != nil }
+            titles = groups.keys.sorted {
+                let left = dateRanks[$0]!, right = dateRanks[$1]!
+                return left == right ? $0 < $1 : left < right
+            }
         case .size:
             // ShellViewModel.OrderGroups keeps folders before file ranges in either direction.
             let ranges = direction == .ascending ? Self.sizeTitles : Array(Self.sizeTitles.reversed())

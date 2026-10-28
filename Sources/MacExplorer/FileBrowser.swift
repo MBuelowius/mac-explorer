@@ -204,6 +204,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             reloadGrouping()
         }
     }
+    var groupDateUnit: FileGroupDateUnit = .year {
+        didSet {
+            guard groupDateUnit != oldValue else { return }
+            reloadGrouping()
+        }
+    }
     private var iconSections: [FileGroup] = []
 
     private var usesCollection: Bool { [.icons, .list, .tiles].contains(viewMode) }
@@ -739,7 +745,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     private func rebuildIconSections() {
-        iconSections = iconGrouping.sections(in: entries, direction: groupDirection)
+        iconSections = iconGrouping.sections(in: entries, direction: groupDirection, dateUnit: groupDateUnit)
         (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: 32)
     }
 

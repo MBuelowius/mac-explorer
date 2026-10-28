@@ -16,6 +16,7 @@ func creationGroupingUsesTheModifiedCalendarBoundariesAndChronologicalDirection(
     let fixture = try Fixture(); defer { fixture.cleanup() }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    calendar.firstWeekday = 2
     let today = try #require(calendar.date(from: DateComponents(year: 2024, month: 3, day: 11)))
     let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
     let week = try #require(calendar.date(byAdding: .day, value: -7, to: today))
@@ -29,8 +30,8 @@ func creationGroupingUsesTheModifiedCalendarBoundariesAndChronologicalDirection(
         try creationGroupingEntry(fixture.file("date\(index).txt"), created: date, modified: modified)
     }
     let groups = FileGrouping.dateCreated.sections(in: entries, direction: direction, now: today.addingTimeInterval(43200), calendar: calendar)
-    let titles = ["Older", "Previous Month", "Previous 7 Days", "Yesterday", "Today"]
-    let indexes = [[8], [6, 7], [4, 5], [2, 3], [0, 1, 9]]
+    let titles = ["Last month", "Earlier this month", "Last week", "Yesterday", "Today", "Future"]
+    let indexes = [[7, 8], [6], [4, 5], [2, 3], [0, 1], [9]]
     #expect(groups.map(\.title) == (direction == .ascending ? titles : Array(titles.reversed())))
     #expect(groups.map(\.indexes) == (direction == .ascending ? indexes : Array(indexes.reversed())))
     #expect(groups.flatMap(\.indexes).sorted() == Array(entries.indices))
@@ -62,8 +63,8 @@ func creationGroupDirectionKeepsIndependentItemSortingAndFolderOrder(_ sort: Sor
     let oldFiles = (sort == .name) == itemAscending ? ["beta2.txt", "beta10.txt"] : ["beta10.txt", "beta2.txt"]
     for direction in FileGroupDirection.allCases {
         let groups = FileGrouping.dateCreated.sections(in: arranged, direction: direction, now: today, calendar: calendar)
-        #expect(groups.map(\.title) == (direction == .ascending ? ["Older", "Today"] : ["Today", "Older"]))
-        let older = try #require(groups.first { $0.title == "Older" })
+        #expect(groups.map(\.title) == (direction == .ascending ? ["Last year", "Today"] : ["Today", "Last year"]))
+        let older = try #require(groups.first { $0.title == "Last year" })
         #expect(older.indexes.map { arranged[$0].name } == ["Folder"] + oldFiles)
         #expect(older.indexes == older.indexes.sorted())
         #expect(groups.first { $0.title == "Today" }?.indexes.map { arranged[$0].name } == ["today.txt"])

@@ -78,6 +78,7 @@ func groupDirectionReordersNameAndKindSectionsIndependentlyOfItemSort(_ itemAsce
     let fixture = try Fixture(); defer { fixture.cleanup() }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    calendar.firstWeekday = 2
     let today = calendar.date(from: DateComponents(year: 2026, month: 10, day: 28))!
     let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
     let week = calendar.date(byAdding: .day, value: -7, to: today)!
@@ -89,11 +90,11 @@ func groupDirectionReordersNameAndKindSectionsIndependentlyOfItemSort(_ itemAsce
         return try FileEntry(url: url)
     }
     let descending = FileGrouping.dateModified.sections(in: entries, direction: .descending, now: today, calendar: calendar)
-    #expect(descending.map(\.title) == ["Today", "Yesterday", "Previous 7 Days", "Previous Month", "Older"])
-    #expect(descending.map(\.indexes) == [[0, 5], [3], [2], [4], [1]])
+    #expect(descending.map(\.title) == ["Today", "Yesterday", "Last week", "Last month"])
+    #expect(descending.map(\.indexes) == [[0, 5], [3], [2], [1, 4]])
     let ascending = FileGrouping.dateModified.sections(in: entries, direction: .ascending, now: today, calendar: calendar)
-    #expect(ascending.map(\.title) == ["Older", "Previous Month", "Previous 7 Days", "Yesterday", "Today"])
-    #expect(ascending.map(\.indexes) == [[1], [4], [2], [3], [0, 5]])
+    #expect(ascending.map(\.title) == ["Last month", "Last week", "Yesterday", "Today"])
+    #expect(ascending.map(\.indexes) == [[1, 4], [2], [3], [0, 5]])
     #expect(FileGrouping.dateModified.sections(in: entries, now: today, calendar: calendar) == ascending)
 }
 
