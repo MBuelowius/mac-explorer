@@ -224,7 +224,7 @@ struct CollectionGroupingTests {
         let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: false, companionPath: fixture.root.path, iconGrouping: "kind")
         try withGroupingWindow(saved: legacy) { controller, _ in
             #expect(controller.browser.iconGrouping == .kind)
-            #expect(controller.companion?.browser.iconGrouping == .none)
+            #expect(controller.companion?.browser.iconGrouping == FileGrouping.none)
         }
     }
 }

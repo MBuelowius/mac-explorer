@@ -191,6 +191,25 @@
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/Display/GroupAction.cs",
+        "src/Files.App/Utils/Storage/Collection/GroupingHelper.cs",
+        "src/Files.App/Data/Items/ListedItem.cs"
+      ],
+      "vendored": false,
+      "destinations": [
+        "Sources/ExplorerCore/FileGrouping.swift",
+        "Sources/ExplorerCore/Navigation.swift",
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/FileGroupHeader.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/LayoutPicker.swift",
+        "Sources/MacExplorer/ExplorerSettings.swift"
+      ],
+      "adaptation": "Name and size grouping are hand-ported into native collection sections for icons, list and cards. Initials preserve complete Unicode graphemes rather than the upstream UTF-16 code unit. Size groups retain the pinned strict byte thresholds and range labels. Directories and macOS packages have uncalculated content sizes. Group order is ascending; existing entry sorting is retained within each section. Native headers expose counts, selection maps back to entry identities, and optional saved companion grouping remains compatible with older sessions. Grouping in details, columns and gallery, additional metadata groups and independent group direction are outside this slice."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": ["src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"],
       "vendored": false,
       "destinations": ["Sources/MacExplorer/AddressBar.swift"],
