@@ -146,6 +146,7 @@ final class ChecksumSheet: NSObject {
     private let progress = NSProgressIndicator()
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
     private let operation: ChecksumOperation
+    private var parentCloseObserver: NSObjectProtocol?
 
     init(url: URL, operation: ChecksumOperation = ChecksumOperation()) {
         self.url = url
@@ -164,23 +165,52 @@ final class ChecksumSheet: NSObject {
         progress.isIndeterminate = true; progress.isDisplayedWhenStopped = false
         retry.target = self; retry.action = #selector(calculate)
         retry.isHidden = true
-        let accessory = NSStackView(views: [field, progress, retry])
-        accessory.orientation = .vertical; accessory.alignment = .leading; accessory.spacing = 8
-        accessory.setFrameSize(NSSize(width: 420, height: 100))
-        accessory.widthAnchor.constraint(equalToConstant: 420).isActive = true
-        field.widthAnchor.constraint(equalTo: accessory.widthAnchor).isActive = true
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 100))
+        for control in [field, progress, retry] {
+            control.translatesAutoresizingMaskIntoConstraints = false
+            accessory.addSubview(control)
+        }
+        NSLayoutConstraint.activate([
+            accessory.widthAnchor.constraint(equalToConstant: 420),
+            accessory.heightAnchor.constraint(equalToConstant: 100),
+            field.leadingAnchor.constraint(equalTo: accessory.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: accessory.trailingAnchor),
+            field.topAnchor.constraint(equalTo: accessory.topAnchor),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            progress.leadingAnchor.constraint(equalTo: accessory.leadingAnchor),
+            progress.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 8),
+            progress.widthAnchor.constraint(equalToConstant: 16),
+            progress.heightAnchor.constraint(equalToConstant: 16),
+            retry.leadingAnchor.constraint(equalTo: accessory.leadingAnchor),
+            retry.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 8),
+            retry.bottomAnchor.constraint(lessThanOrEqualTo: accessory.bottomAnchor)
+        ])
         alert.accessoryView = accessory
     }
 
     func present(on window: NSWindow) {
+        parentCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window else { return }
+                self.operation.cancel()
+                if window.sheets.contains(self.alert.window) { window.endSheet(self.alert.window, returnCode: .cancel) }
+                self.alert.window.orderOut(nil)
+            }
+        }
         alert.beginSheetModal(for: window) { [self] response in
             operation.cancel()
+            if let parentCloseObserver { NotificationCenter.default.removeObserver(parentCloseObserver) }
+            parentCloseObserver = nil
             if response == .alertSecondButtonReturn {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(field.stringValue, forType: .string)
             }
         }
         calculate()
+    }
+
+    isolated deinit {
+        if let parentCloseObserver { NotificationCenter.default.removeObserver(parentCloseObserver) }
     }
 
     @objc func calculate() {

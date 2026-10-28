@@ -51,6 +51,19 @@ private final class NativeChecksumEvent {
 }
 
 @MainActor
+private final class NativeChecksumApplication: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+@MainActor
+private final class NativeChecksumSheetPosition: NSObject, NSWindowDelegate {
+    func window(_ window: NSWindow, willPositionSheet sheet: NSWindow, using rect: NSRect) -> NSRect {
+        sheet.animationBehavior = .none
+        return rect
+    }
+}
+
+@MainActor
 private final class NativeChecksumWindows {
     private struct Key: Hashable {
         let name: Notification.Name
@@ -58,23 +71,30 @@ private final class NativeChecksumWindows {
     }
 
     let parent: NSWindow
+    private let applicationDelegate = NativeChecksumApplication()
+    private let sheetPosition = NativeChecksumSheetPosition()
+    private let previousDelegate: (any NSApplicationDelegate)?
     private var windows: [NSWindow] = []
     private var events: [Key: NativeChecksumEvent] = [:]
     private var observers: [NSObjectProtocol] = []
     private var deliveries: [DispatchWorkItem] = []
 
     init() {
-        _ = NSApplication.shared
+        let application = NSApplication.shared
+        previousDelegate = application.delegate
+        application.delegate = applicationDelegate
         parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        parent.animationBehavior = .none
+        parent.delegate = sheetPosition
         remember(parent)
         // AppKit provides willBeginSheet, not a didBeginSheet notification.
         for name in [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification,
                      NSWindow.willCloseNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let window = notification.object as? NSWindow else { return }
                 MainActor.assumeIsolated {
-                    guard let self, let window = notification.object as? NSWindow,
-                          self.owns(window) else { return }
+                    guard let self, self.owns(window) else { return }
                     self.remember(window)
                     if name == NSWindow.willBeginSheetNotification {
                         // The notification precedes attachment. Inspect once beginSheet returns.
@@ -144,6 +164,7 @@ private final class NativeChecksumWindows {
             window.close()
         }
         windows.removeAll()
+        NSApplication.shared.delegate = previousDelegate
     }
 }
 
@@ -221,6 +242,7 @@ private final class NativeChecksumFixture {
     private let checksum: ChecksumSheet
 
     init(failFirstRead: Bool = false, returnLateResult: Bool = false) throws {
+        windows = NativeChecksumWindows()
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("NativeChecksumSheetTests-\(UUID().uuidString)", isDirectory: true)
         url = directory.appendingPathComponent("fixture.txt")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -233,7 +255,6 @@ private final class NativeChecksumFixture {
         calculation = NativeChecksumCalculation(failFirstRead: failFirstRead, returnLateResult: returnLateResult)
         operation = ChecksumOperation(calculate: calculation.calculate)
         checksum = ChecksumSheet(url: url, operation: operation)
-        windows = NativeChecksumWindows()
     }
 
     func present() async throws -> NSWindow {
@@ -290,7 +311,8 @@ private func expectNativeChecksumReadable(_ view: NSView, in window: NSWindow) t
     #expect(view.window === window)
     #expect(!view.isHiddenOrHasHiddenAncestor)
     #expect(view.bounds.width > 0 && view.bounds.height > 0)
-    let rect = view.bounds.insetBy(dx: 1, dy: 1)
+    // AppKit lays out alignment rectangles; text-field focus insets can extend beyond them.
+    let rect = view.alignmentRect(forFrame: view.bounds).insetBy(dx: 1, dy: 1)
     #expect(container.bounds.contains(view.convert(rect, to: container)))
     #expect(content.bounds.contains(view.convert(rect, to: content)))
     #expect(view.visibleRect.contains(rect))
@@ -320,7 +342,7 @@ private func waitForNativeChecksumTask(_ task: Task<Void, Never>) async throws {
     try await finished.wait()
 }
 
-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
+@Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1", "Run scripts/test-appkit.sh for real sheet lifecycle checks")) @MainActor
 struct NativeChecksumSheetTests {
     @Test func cancelDownloadLeavesStandaloneRetryUsableAndApprovalEnablesCopy() async throws {
         let fixture = try NativeChecksumFixture()
@@ -359,7 +381,6 @@ struct NativeChecksumSheetTests {
         let field = try nativeChecksumField(in: sheet)
         #expect(field.stringValue == NativeChecksumCalculation.digest)
         #expect(field.lineBreakMode == .byCharWrapping)
-        try #require(field.superview is NSStackView)
         try expectNativeChecksumReadable(field, in: sheet)
         try expectNativeChecksumReadable(try #require(field.superview), in: sheet)
         let copy = try nativeChecksumButton("Copy Checksum", in: sheet)
