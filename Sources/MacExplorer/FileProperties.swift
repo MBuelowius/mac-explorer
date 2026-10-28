@@ -17,6 +17,8 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
     private let pages = NSTabView()
     private let expected = NSTextField(string: "")
     private var hashRows: [PropertiesHashRow] = []
+    private var comparisonSelection: UUID?
+    private var comparisonPanel: NSOpenPanel?
     private var originalTags: [FileTag] = []
     private var originalMode: Int = 0
     private var sizeWork: Task<Int64, Error>?
@@ -114,7 +116,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
                 button("Compare File…", #selector(chooseComparisonFile))
                 comparisonFile.isSelectable = true
                 add(comparisonFile)
-                value("Algorithms", entry.isPlaceholder ? "Compute explicitly downloads this cloud file. Selecting a comparison file does not read either file." : "Select a comparison file, then choose Compare File in each algorithm row. Compute compares against the entered checksum. These actions may download cloud files and can be cancelled.")
+                value("Algorithms", "Compute compares against the entered checksum. Select a comparison file, then choose Compare File in an algorithm row. Selecting a file does not calculate checksums. These actions ask before downloading recognized iCloud placeholders.")
                 for algorithm in FilesUI.algorithms {
                     let row = PropertiesHashRow(url: url, algorithm: algorithm)
                     hashRows.append(row); add(row)
@@ -204,15 +206,31 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         permissions.stringValue = String(format: "%03o", mode)
     }
     @objc private func chooseComparisonFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        panel.prompt = "Choose Comparison File"
+        hashRows.forEach { $0.cancel() }
+        cancelComparisonSelection()
         guard let window = view.window else { return }
+        let panel = Self.checksumComparisonPanel()
+        let selection = UUID()
+        comparisonSelection = selection; comparisonPanel = panel
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let selected = panel.url, let self else { return }
+            guard let self, self.comparisonSelection == selection else { return }
+            self.comparisonSelection = nil; self.comparisonPanel = nil
+            guard response == .OK, let selected = panel.url else { return }
             self.comparisonFile.stringValue = selected.path
             self.hashRows.forEach { $0.setComparisonFile(selected) }
         }
+    }
+    static func checksumComparisonPanel() -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        // NSOpenPanel otherwise downloads a selected non-local iCloud file itself.
+        panel.canDownloadUbiquitousContents = false
+        panel.prompt = "Choose Comparison File"
+        return panel
+    }
+    private func cancelComparisonSelection() {
+        comparisonSelection = nil
+        comparisonPanel?.cancel(nil); comparisonPanel = nil
     }
     @discardableResult private func button(_ title: String, _ action: Selector) -> NSButton {
         let button = NSButton(title: title, target: self, action: action)
@@ -292,7 +310,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         size.stringValue = "Size calculation stopped."
     }
     deinit { sizeWork?.cancel(); sizePresentation?.cancel() }
-    func cancelOperations() { cancelSize(); hashRows.forEach { $0.cancel() } }
+    func cancelOperations() { cancelSize(); cancelComparisonSelection(); hashRows.forEach { $0.cancel() } }
     override func viewDidDisappear() { super.viewDidDisappear(); cancelOperations() }
 }
 

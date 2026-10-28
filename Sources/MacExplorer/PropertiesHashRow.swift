@@ -2,11 +2,6 @@ import AppKit
 import ExplorerCore
 
 // Interaction and algorithm rows ported from Files Community HashesPage.xaml (MIT).
-private struct PropertiesHashResult: Sendable {
-    let source: String
-    let comparison: String?
-}
-
 @MainActor
 final class PropertiesHashRow: NSStackView {
     let algorithm: FilesUI.HashAlgorithm
@@ -21,13 +16,14 @@ final class PropertiesHashRow: NSStackView {
     private var comparisonURL: URL?
     private var comparingFile = false
     private var digest: String?
-    private var work: Task<PropertiesHashResult, Error>?
-    private var presentation: Task<Void, Never>?
+    private let operation: ChecksumOperation
+    private var running = false
     private var expected = ""
 
-    init(url: URL, algorithm: FilesUI.HashAlgorithm) {
+    init(url: URL, algorithm: FilesUI.HashAlgorithm, operation: ChecksumOperation = ChecksumOperation()) {
         self.url = url
         self.algorithm = algorithm
+        self.operation = operation
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 6
         let name = NSTextField(labelWithString: algorithm.title)
@@ -43,6 +39,7 @@ final class PropertiesHashRow: NSStackView {
         copyButton.setAccessibilityLabel("Copy \(algorithm.title) checksum")
         cancelButton.isEnabled = false; copyButton.isEnabled = false
         progress.style = .spinning; progress.controlSize = .small
+        progress.isIndeterminate = true
         progress.isDisplayedWhenStopped = false
         let actions = NSStackView(views: [name, progress, compute, cancelButton, copyButton])
         actions.spacing = 8
@@ -60,6 +57,7 @@ final class PropertiesHashRow: NSStackView {
     func setComparisonFile(_ url: URL) {
         cancel()
         comparisonURL = url
+        comparingFile = false
         message.stringValue = ""
         compareFileButton.isEnabled = true
     }
@@ -71,43 +69,36 @@ final class PropertiesHashRow: NSStackView {
     private func run(comparison: URL?) {
         cancel()
         comparingFile = comparison != nil
+        running = true
         digest = nil; copyButton.isEnabled = false
-        result.stringValue = "Calculating…"; message.stringValue = ""
+        result.stringValue = "Checking local availability…"; message.stringValue = ""
         compute.isEnabled = false; compareFileButton.isEnabled = false; cancelButton.isEnabled = true; progress.startAnimation(nil)
-        let url = url, algorithm = algorithm.id
-        let task = Task.detached(priority: .utility) {
-            let source = try FilesNativeCore.checksum(url, algorithm: algorithm)
-            if let comparison {
-                let other = try FilesNativeCore.checksum(comparison, algorithm: algorithm)
-                return PropertiesHashResult(source: source, comparison: other)
-            }
-            return PropertiesHashResult(source: source, comparison: nil)
-        }
-        work = task
-        presentation = Task { [weak self] in
-            do {
-                let value = try await task.value
-                guard !Task.isCancelled, let self else { return }
-                self.digest = value.source; self.result.stringValue = value.source
+        operation.start(urls: [url] + (comparison.map { [$0] } ?? []), algorithm: algorithm.id, window: window, update: { [weak self] phase in
+            self?.result.stringValue = phase.statusText
+        }, completion: { [weak self] outcome in
+            guard let self else { return }
+            self.finish()
+            switch outcome {
+            case .success(let values):
+                let source = values[0]
+                self.digest = source; self.result.stringValue = source
                 self.copyButton.isEnabled = true
-                self.finish()
-                if let other = value.comparison {
-                    self.message.stringValue = value.source == other ? "Files match for \(self.algorithm.title)." : "Files do not match for \(self.algorithm.title)."
+                if values.count == 2 {
+                    self.message.stringValue = source == values[1] ? "Files match for \(self.algorithm.title)." : "Files do not match for \(self.algorithm.title)."
                 } else { self.compare(self.expected) }
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                self.result.stringValue = error.localizedDescription; self.finish()
+            case .failure(let error):
+                self.result.stringValue = error.localizedDescription
             }
-        }
+        })
     }
     private func finish() {
-        work = nil; presentation = nil
+        running = false
         compute.isEnabled = true; compareFileButton.isEnabled = comparisonURL != nil; cancelButton.isEnabled = false; progress.stopAnimation(nil)
     }
     @objc func cancel() {
-        let running = work != nil
-        presentation?.cancel(); work?.cancel(); finish()
-        if running { result.stringValue = "Cancelled" }
+        let wasRunning = running
+        operation.cancel(); finish()
+        if wasRunning { result.stringValue = "Cancelled" }
     }
     func compare(_ input: String) {
         if comparingFile {
@@ -126,5 +117,8 @@ final class PropertiesHashRow: NSStackView {
         guard let digest else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(digest, forType: .string)
     }
-    deinit { work?.cancel(); presentation?.cancel() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { cancel() }
+    }
 }
