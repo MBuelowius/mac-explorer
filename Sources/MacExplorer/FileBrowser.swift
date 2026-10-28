@@ -110,6 +110,56 @@ final class FileIcon: NSCollectionViewItem {
 }
 
 @MainActor
+final class FileListItem: NSCollectionViewItem {
+    private var iconWidth: NSLayoutConstraint!
+    private var iconHeight: NSLayoutConstraint!
+
+    override func loadView() {
+        view = NSView()
+        let icon = FileThumbnail()
+        let label = NSTextField(labelWithString: "")
+        label.lineBreakMode = .byTruncatingMiddle
+        for child in [icon, label] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+        }
+        imageView = icon
+        textField = label
+        iconWidth = icon.widthAnchor.constraint(equalToConstant: 24)
+        iconHeight = icon.heightAnchor.constraint(equalToConstant: 24)
+        NSLayoutConstraint.activate([
+            iconWidth, iconHeight,
+            icon.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            icon.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+        ])
+    }
+
+    func configure(_ entry: FileEntry, size: CGFloat) {
+        iconWidth.constant = size
+        iconHeight.constant = size
+        textField?.font = .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize)
+        textField?.stringValue = entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions"))
+        (imageView as? FileThumbnail)?.display(entry, size: size)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        (imageView as? FileThumbnail)?.cancel()
+    }
+
+    override var isSelected: Bool {
+        didSet {
+            textField?.drawsBackground = isSelected
+            textField?.backgroundColor = isSelected ? .selectedContentBackgroundColor : .clear
+            textField?.textColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
+        }
+    }
+}
+
+@MainActor
 final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDelegate,
     NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout, NSMenuDelegate {
     let table = FileList()
@@ -138,9 +188,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    enum IconGrouping: String, CaseIterable {
-        case none, kind, dateModified
-    }
+    typealias IconGrouping = FileGrouping
 
     var iconGrouping: IconGrouping = .none {
         didSet {
@@ -152,9 +200,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             updatingSelection = false
         }
     }
-    private var iconSections: [(title: String, indexes: [Int])] = []
+    private var iconSections: [FileGroup] = []
 
-    private var usesCollection: Bool { viewMode == .icons || viewMode == .tiles }
+    private var usesCollection: Bool { [.icons, .list, .tiles].contains(viewMode) }
     var preferredFirstResponder: NSView { showingHome ? home.preferredFirstResponder : (usesCollection ? collection : table) }
     let sizeSlider = NSSlider(value: 48, minValue: 24, maxValue: 128, target: nil, action: nil)
     var iconSize: CGFloat = 48 {
@@ -182,9 +230,18 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.rowHeight = [.list, .columns].contains(viewMode) ? max(24, iconSize * 0.4 + 4) : max(30, iconSize * 0.5 + 8)
         for item in columnHistory { item.browser.iconSize = iconSize }
         if let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout {
-            layout.itemSize = NSSize(width: viewMode == .tiles ? max(240, iconSize + 180) : max(100, iconSize + 48), height: viewMode == .tiles ? max(80, iconSize + 24) : iconSize + 64)
+            if viewMode == .list {
+                layout.itemSize = NSSize(width: 280, height: table.rowHeight)
+                layout.sectionInset = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+                layout.minimumLineSpacing = 0
+            } else {
+                layout.itemSize = NSSize(width: viewMode == .tiles ? max(240, iconSize + 180) : max(100, iconSize + 48), height: viewMode == .tiles ? max(80, iconSize + 24) : iconSize + 64)
+                layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+                layout.minimumLineSpacing = 12
+            }
             layout.invalidateLayout()
         }
+        collection.setAccessibilityLabel(viewMode == .list ? "File list" : viewMode == .tiles ? "File cards" : "File icons")
         table.reloadData()
         collection.reloadData()
         synchronizeSelection()
@@ -283,6 +340,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         collection.backgroundColors = [.textBackgroundColor]
         collection.register(FileIcon.self, forItemWithIdentifier: .init("FileIcon"))
         collection.register(FileTile.self, forItemWithIdentifier: .init("FileTile"))
+        collection.register(FileListItem.self, forItemWithIdentifier: .init("FileListItem"))
         collection.register(FileGroupHeader.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader, withIdentifier: .init("FileGroupHeader"))
         collection.registerForDraggedTypes([.fileURL])
         collection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
@@ -668,32 +726,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     private func rebuildIconSections() {
-        guard iconGrouping != .none else {
-            iconSections = [("", Array(entries.indices))]
-            (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = .zero
-            return
-        }
-        var groups: [String: [Int]] = [:]
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
-        let week = calendar.date(byAdding: .day, value: -7, to: today)!
-        let month = calendar.date(byAdding: .month, value: -1, to: today)!
-        let dateTitles = ["Today", "Yesterday", "Previous 7 Days", "Previous Month", "Older"]
-        for index in entries.indices {
-            let entry = entries[index]
-            let title: String
-            if iconGrouping == .kind { title = entry.kind }
-            else if entry.modified >= today { title = dateTitles[0] }
-            else if entry.modified >= yesterday { title = dateTitles[1] }
-            else if entry.modified >= week { title = dateTitles[2] }
-            else if entry.modified >= month { title = dateTitles[3] }
-            else { title = dateTitles[4] }
-            groups[title, default: []].append(index)
-        }
-        let titles = iconGrouping == .kind ? groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } : dateTitles.filter { groups[$0] != nil }
-        iconSections = titles.map { ($0, groups[$0]!) }
-        (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = NSSize(width: 1, height: 32)
+        iconSections = iconGrouping.sections(in: entries)
+        (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: 32)
     }
 
     private func entryIndex(at indexPath: IndexPath) -> Int? {
@@ -705,22 +739,24 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
         let layout = collectionViewLayout as! NSCollectionViewFlowLayout
         let available = max(1, collectionView.bounds.width - layout.sectionInset.left - layout.sectionInset.right)
-        return NSSize(width: min(layout.itemSize.width, available), height: layout.itemSize.height)
+        return NSSize(width: viewMode == .list ? available : min(layout.itemSize.width, available), height: layout.itemSize.height)
     }
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int { iconSections.count }
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { iconSections[section].indexes.count }
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> NSView {
         let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: .init("FileGroupHeader"), for: indexPath) as! FileGroupHeader
-        header.label.stringValue = iconSections[indexPath.section].title
+        let section = iconSections[indexPath.section]
+        header.configure(title: section.title, count: section.indexes.count)
         return header
     }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        let item = collectionView.makeItem(withIdentifier: .init(viewMode == .tiles ? "FileTile" : "FileIcon"), for: indexPath)
+        let item = collectionView.makeItem(withIdentifier: .init(viewMode == .list ? "FileListItem" : viewMode == .tiles ? "FileTile" : "FileIcon"), for: indexPath)
         let entry = entries[iconSections[indexPath.section].indexes[indexPath.item]]
         item.textField?.stringValue = entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions"))
         (item as? FileIcon)?.configure(entry, size: iconSize)
         (item as? FileTile)?.configure(entry, size: iconSize)
+        (item as? FileListItem)?.configure(entry, size: min(iconSize * 0.5, table.rowHeight - 4))
         item.view.setAccessibilityLabel(entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions")))
         item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [git?.status(for: entry.url) ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
         return item

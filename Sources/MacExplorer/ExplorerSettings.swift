@@ -16,6 +16,18 @@ extension SortField {
     }
 }
 
+extension FileGrouping {
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .kind: "Kind"
+        case .dateModified: "Date Modified"
+        case .name: "Name"
+        case .size: "Size"
+        }
+    }
+}
+
 struct ExplorerSettingsValues {
     let defaults: UserDefaults
     var theme: String { defaults.string(forKey: "explorerTheme") ?? "system" }
@@ -30,6 +42,10 @@ struct ExplorerSettingsValues {
     var confirmClosingMultipleTabs: Bool { defaults.object(forKey: "confirmClosingMultipleTabs") as? Bool ?? true }
     var showTabActions: Bool { defaults.object(forKey: "showTabActions") as? Bool ?? true }
     var rememberFolderLayout: Bool { defaults.bool(forKey: "rememberFolderLayout") }
+    func grouping(for folder: URL?, fallback: FileGrouping = .none) -> FileGrouping {
+        let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] : nil
+        return FileGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? fallback.rawValue) ?? .none
+    }
     var appearance: NSAppearance? {
         switch theme {
         case "light": NSAppearance(named: .aqua)
@@ -51,7 +67,7 @@ struct ExplorerSettingsValues {
             let folder = controller.history.current?.standardizedFileURL.path
             let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder ?? ""] as? [String: Any] : nil
             controller.browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? "details") ?? .details
-            controller.browser.iconGrouping = FileBrowser.IconGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? "none") ?? .none
+            controller.browser.iconGrouping = grouping(for: controller.history.current)
             controller.options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? "name") ?? .name
             controller.options.ascending = saved?["ascending"] as? Bool ?? (defaults.object(forKey: "defaultSortAscending") as? Bool ?? true)
             controller.options.foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
@@ -76,6 +92,16 @@ struct ExplorerSettingsValues {
         var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
         folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue,
                          "sort": controller.options.sort.rawValue, "ascending": controller.options.ascending]
+        defaults.set(folders, forKey: "folderLayouts")
+    }
+
+    @MainActor func saveGrouping(from browser: FileBrowser, folder: URL?) {
+        guard rememberFolderLayout, let path = folder?.standardizedFileURL.path else { return }
+        var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
+        var saved = folders[path] as? [String: Any] ?? [:]
+        saved["group"] = browser.iconGrouping.rawValue
+        saved["view"] = browser.viewMode.rawValue
+        folders[path] = saved
         defaults.set(folders, forKey: "folderLayouts")
     }
 }
@@ -439,10 +465,10 @@ final class ExplorerSettings: NSWindowController {
         ])
         let sorting = group("Sorting and grouping", [
             grid([("Sort by:", choiceControl(key: "defaultSortField", options: SortField.allCases.map { ($0.title, $0.rawValue) }, fallback: "name")),
-                  ("Group icons by:", choiceControl(key: "defaultIconGrouping", options: [("None", "none"), ("Kind", "kind"), ("Date Modified", "dateModified")], fallback: "none"))]),
+                  ("Group by:", choiceControl(key: "defaultIconGrouping", options: FileGrouping.allCases.map { ($0.title, $0.rawValue) }, fallback: "none"))]),
             toggle("Sort in ascending order", key: "defaultSortAscending", fallback: true),
             toggle("Show folders before files", key: "foldersFirst", fallback: true),
-            note("Grouping applies to icon views.")
+            note("Grouping applies to icons, list, and cards.")
         ])
         let columnGrid = NSGridView(views: [
             [toggle("Kind", key: "column.kind", fallback: true), toggle("Size", key: "column.size", fallback: true)],

@@ -4,6 +4,7 @@ import AppKit
 final class LayoutPicker: NSViewController {
     struct Choice { let id: String; let title: String; let symbol: String }
     var choose: ((String) -> Void)?
+    var group: ((FileBrowser.IconGrouping) -> Void)?
     var resize: ((Double) -> Void)?
     var toggleHidden: (() -> Void)?
     var toggleExtensions: (() -> Void)?
@@ -17,10 +18,12 @@ final class LayoutPicker: NSViewController {
     private let hidden: Bool
     private let extensions: Bool
     private let adaptive: Bool
+    private let grouping: FileBrowser.IconGrouping
 
-    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false) {
+    init(choices: [Choice], selected: String, size: Double, hidden: Bool, extensions: Bool, adaptive: Bool = false, grouping: FileBrowser.IconGrouping = .none) {
         self.choices = choices; self.selected = selected; self.size = size; self.hidden = hidden; self.extensions = extensions
         self.adaptive = adaptive
+        self.grouping = grouping
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic picker") }
@@ -71,6 +74,19 @@ final class LayoutPicker: NSViewController {
         sizePresets.setAccessibilityLabel("Item size presets")
         updateSizePreset(size)
         stack.addArrangedSubview(sizePresets)
+        let groupingLabel = NSTextField(labelWithString: "Group by")
+        let groupingChoice = NSPopUpButton()
+        for value in FileBrowser.IconGrouping.allCases {
+            groupingChoice.addItem(withTitle: value.title)
+            groupingChoice.lastItem?.representedObject = value.rawValue
+        }
+        groupingChoice.selectItem(at: FileBrowser.IconGrouping.allCases.firstIndex(of: grouping)!)
+        groupingChoice.target = self
+        groupingChoice.action = #selector(groupingChanged(_:))
+        groupingChoice.setAccessibilityLabel("Group by")
+        let groupingRow = NSStackView(views: [groupingLabel, groupingChoice])
+        groupingRow.spacing = 12
+        stack.addArrangedSubview(groupingRow)
         let divider = NSBox(); divider.boxType = .separator
         divider.widthAnchor.constraint(equalToConstant: 292).isActive = true
         stack.addArrangedSubview(divider)
@@ -95,13 +111,18 @@ final class LayoutPicker: NSViewController {
         stack.addArrangedSubview(options)
         stack.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 16), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16)])
-        preferredContentSize = NSSize(width: 350, height: 252 + CGFloat((choices.count + 2) / 3) * 68)
+        preferredContentSize = NSSize(width: 350, height: 292 + CGFloat((choices.count + 2) / 3) * 68)
     }
     @objc private func selectLayout(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         selected = id
         for button in layoutButtons { button.state = button === sender ? .on : .off }
         choose?(id)
+    }
+    @objc private func groupingChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let value = FileBrowser.IconGrouping(rawValue: raw) else { return }
+        group?(value)
     }
     private static let presetSizes: [Double] = [24, 32, 48, 80, 128]
     private func updateSizePreset(_ value: Double) {
