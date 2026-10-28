@@ -217,6 +217,7 @@
         "Sources/ExplorerCore/Navigation.swift",
         "Sources/MacExplorer/FileBrowser.swift",
         "Sources/MacExplorer/FileGroupHeader.swift",
+        "Sources/MacExplorer/ExplorerApp.swift",
         "Sources/MacExplorer/ExplorerWindow.swift",
         "Sources/MacExplorer/LayoutPicker.swift",
         "Sources/MacExplorer/ExplorerSettings.swift"
@@ -229,6 +230,24 @@
       "vendored": false,
       "destinations": ["Sources/MacExplorer/AddressBar.swift"],
       "adaptation": "Breadcrumb folder tab gestures route through the native app's existing tab placement and focus policy."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/HomePage.xaml",
+        "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml",
+        "src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs"
+      ],
+      "vendored": false,
+      "destinations": ["Sources/MacExplorer/HomeView.swift", "Sources/MacExplorer/ExplorerWindow.swift"],
+      "adaptation": "Native Home location menus open captured URLs in a new tab or window through existing placement and focus preferences. Open in Other Pane creates or reuses the single companion pane, preserving Home in primary. Pin and recent-folder actions remain native application preferences; Windows shell destination storage and shell verbs are not reproduced."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": ["src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"],
+      "vendored": false,
+      "destinations": ["Sources/MacExplorer/ExplorerWindow.swift", "Sources/MacExplorer/CompanionPane.swift", "Sources/MacExplorer/FileActions.swift"],
+      "adaptation": "Sidebar folder destinations route to the active native pane. Home activates the primary dashboard while retaining its folder-only companion. Tag-row selection follows each pane's folder-local filter rather than the upstream indexed virtual search. Requested companion options and history commit with an accepted listing; failed or cancelled requests retain prior state. Session restoration seeds saved companion options before its first read."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",

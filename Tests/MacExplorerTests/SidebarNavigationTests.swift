@@ -56,7 +56,7 @@ private final class SidebarNavigationFixture {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.set(false, forKey: "rememberFolderLayout")
         defaults.set(false, forKey: "adaptiveLayout")
-        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite, isDirectory: true)
+        let root = try NavigationWindowTests.temporaryRoot(suite)
         let primary = root.appendingPathComponent("primary", isDirectory: true)
         let secondary = root.appendingPathComponent("secondary", isDirectory: true)
         let favorite = root.appendingPathComponent("favorite", isDirectory: true)
@@ -181,7 +181,7 @@ private final class SidebarNavigationFixture {
         let outline = controller.sidebar.outline
         let row = try #require((0..<outline.numberOfRows).first {
             guard let node = outline.item(atRow: $0) as? FolderNode else { return false }
-            return !node.section && node.tag == nil && !node.allTags && node.url == url
+            return !node.section && node.tag == nil && !node.allTags && node.url?.standardizedFileURL.path == url?.standardizedFileURL.path
         })
         outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     }
@@ -256,8 +256,38 @@ private final class SidebarNavigationFixture {
     }
 }
 
-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
+extension NavigationWindowTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor
 struct SidebarNavigationTests {
+    @Test(arguments: [false, true])
+    func menuTagsAndSearchFocusKeepSidebarWithTheActivePane(_ secondary: Bool) async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        let pane = try await fixture.openCompanion()
+        try await fixture.prepareCompanion(pane)
+        let controller = fixture.controller
+        let primaryBefore = fixture.primaryState
+        let companionBefore = try fixture.companionState(pane)
+        let search = secondary ? try fixture.companionSearch(pane) : controller.search.searchField
+        #expect(fixture.window.makeFirstResponder(search))
+        #expect(controller.secondaryIsActive == secondary)
+        let tag = secondary ? "Blue" : "Red"
+        let item = NSMenuItem(title: tag, action: #selector(ExplorerWindow.filterTag(_:)), keyEquivalent: "")
+        item.representedObject = tag
+        try await fixture.completedNavigation { controller.filterTag(item) }
+        #expect(fixture.selectedRow?.tag?.name == tag)
+        controller.locationsChanged()
+        #expect(fixture.selectedRow?.tag?.name == tag)
+        if secondary { #expect(fixture.primaryState == primaryBefore) }
+        else { #expect(try fixture.companionState(pane) == companionBefore) }
+        let otherSearch = secondary ? controller.search.searchField : try fixture.companionSearch(pane)
+        #expect(fixture.window.makeFirstResponder(otherSearch))
+        #expect(fixture.selectedRow?.url == (secondary ? fixture.primary : fixture.secondary))
+        #expect(fixture.window.makeFirstResponder(search))
+        #expect(fixture.selectedRow?.tag?.name == tag)
+    }
+
     @Test(arguments: [false, true])
     func restoredCompanionFirstListingRetainsSavedOptionsAndLayout(_ paneVertical: Bool) async throws {
         var options = BrowseOptions()
@@ -327,6 +357,8 @@ struct SidebarNavigationTests {
         #expect(saved.companionIconGrouping == "size")
         #expect(saved.companionIconSize == 60)
         #expect(saved.paneVertical == paneVertical)
+        #expect(fixture.window.makeFirstResponder(try fixture.companionSearch(pane)))
+        #expect(fixture.selectedRow?.tag?.name == "Blue")
     }
 
     @Test func restoredCompanionWithoutSavedOptionsUsesDefaults() async throws {
@@ -752,4 +784,5 @@ struct SidebarNavigationTests {
         controller.browser.select(urls: [])
         #expect(fixture.selectedRow?.url == fixture.favorite)
     }
+}
 }

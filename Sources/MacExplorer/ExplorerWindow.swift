@@ -266,6 +266,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         if let saved {
             options = saved.options
+            primaryTagSelectionActive = saved.options.tag != nil
             browser.viewMode = saved.viewMode.flatMap(FileBrowser.ViewMode.init(rawValue:)) ?? (saved.icons ? .icons : .details)
             browser.iconGrouping = saved.iconGrouping.flatMap(FileBrowser.IconGrouping.init(rawValue:)) ?? .none
             browser.groupDirection = saved.groupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? browser.iconGrouping.legacyDirection
@@ -722,7 +723,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func openCompanion(_ location: URL, restoring savedOptions: BrowseOptions? = nil) {
         leaveCompactOverlay()
         let pane = CompanionPane()
-        if let savedOptions { pane.options = savedOptions }
+        if let savedOptions {
+            pane.options = savedOptions
+            pane.tagSelectionActive = savedOptions.tag != nil
+        }
         pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
         pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
         var groupingFolder = location.standardizedFileURL

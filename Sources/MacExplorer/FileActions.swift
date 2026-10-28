@@ -203,5 +203,5 @@ extension ExplorerWindow {
             if !failures.isEmpty { throw NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: failures.joined(separator: "\n")]) }
         }
     }
-    @objc func filterTag(_ sender: NSMenuItem) { commandOptions.tag = sender.representedObject as? String; refreshCommandPane() }
+    @objc func filterTag(_ sender: NSMenuItem) { sidebar.filterTag?(sender.representedObject as? String) }
 }
