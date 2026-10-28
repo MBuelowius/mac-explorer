@@ -5,6 +5,8 @@ import Darwin
 @MainActor
 final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     var controllers: [ExplorerWindow] = []
+    private(set) var selectedTabs: [UUID: UUID] = [:]
+    private(set) var activeTabID: UUID?
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
     var cutPasteboardChange: Int?
@@ -49,7 +51,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if !apps.contains(terminalURL), FileManager.default.fileExists(atPath: terminalURL.path) { apps.append(terminalURL) }
         return apps
     }
-    var active: ExplorerWindow? { controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window === NSApp.mainWindow } ?? controllers.first { $0.window?.isVisible == true } ?? controllers.last }
+    var active: ExplorerWindow? { controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window === NSApp.mainWindow } ?? controllers.first { $0.id == activeTabID } ?? controllers.first { $0.window?.isVisible == true } ?? controllers.last }
 
     func locationTitle(for url: URL) -> String {
         if let drive = cloudDrives.first(where: { $0.url.path == url.path }) { return drive.title }
@@ -82,12 +84,11 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else if !UserDefaults.standard.bool(forKey: "disableRestore"),
                   let data = UserDefaults.standard.data(forKey: "tabs"),
                   let tabs = try? JSONDecoder().decode([SavedTab].self, from: data), !tabs.isEmpty {
-            for (index, tab) in tabs.prefix(20).enumerated() { addWindow(saved: tab, tab: index != 0, restoring: true) }
+            restoreSession(tabs)
         } else {
             let startup = UserDefaults.standard.string(forKey: "startupFolder")
             addWindow(saved: startup.map { SavedTab(path: $0, options: BrowseOptions(), icons: false) }, tab: false)
         }
-        NSApp.activate(ignoringOtherApps: true)
         launching = false
         Task {
             do { records = try await operations.previousRecords(); updateActivity() }
@@ -275,6 +276,34 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else { selectWindow(controller.window!) }
         saveSession()
     }
+    func restoreSession(_ tabs: [SavedTab]) {
+        var restored: [(tab: SavedTab, controller: ExplorerWindow)] = []
+        for tab in tabs.prefix(20) {
+            let controller = ExplorerWindow(saved: tab)
+            controller.group = tab.group ?? restored.last?.controller.group ?? controller.group
+            controllers.append(controller)
+            restored.append((tab, controller))
+        }
+        var selections: [UUID: ExplorerWindow] = [:]
+        for item in restored {
+            let group = item.controller.group
+            if selections[group] == nil, item.tab.isSelected == true { selections[group] = item.controller }
+        }
+        // Older sessions have no selection flags; retain their last-tab fallback per group.
+        for item in restored.reversed() where selections[item.controller.group] == nil {
+            selections[item.controller.group] = item.controller
+        }
+        let selected = restored.filter { selections[$0.controller.group] === $0.controller }
+        let active = selected.first { $0.tab.isActive == true }
+            ?? selected.first { $0.controller.group == restored.last?.controller.group }
+        for item in selected {
+            selectWindow(item.controller.window!, activating: false)
+            if item.tab.isMiniaturized == true { item.controller.window!.miniaturize(nil) }
+        }
+        activeTabID = active?.controller.id
+        if let active, active.tab.isMiniaturized != true { selectWindow(active.controller.window!) }
+        refreshTabHeaders()
+    }
     @objc func newTab(_ sender: Any?) { addWindow(saved: nil, tab: true) }
     @objc func newWindow(_ sender: Any?) { addWindow(saved: nil, tab: false) }
     func openLocation(_ url: URL?, tab: Bool) {
@@ -301,6 +330,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         closedTabs.append(controller.saved)
         if closedTabs.count > 20 { closedTabs.removeFirst() }
         controllers.removeAll { $0 === controller }
+        if selectedTabs[controller.group] == controller.id { selectedTabs.removeValue(forKey: controller.group) }
         if controller.window!.isVisible, let next = controllers.last(where: { $0.group == controller.group }) {
             next.window!.setFrame(controller.window!.frame, display: false)
             selectWindow(next.window!)
@@ -312,24 +342,30 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for controller in controllers {
             let window = controller.window!
             let group = controllers.filter { $0.group == controller.group }
-            let selected = group.first(where: { $0.window!.isVisible })?.window ?? window
+            let selected = group.first(where: { $0.id == selectedTabs[controller.group] })?.window
+                ?? group.first(where: { $0.window!.isVisible || $0.window!.isMiniaturized })?.window ?? window
             controller.headerTabs.update(windows: group.map { $0.window! }, selected: selected)
         }
     }
     func hideOtherTabs(in group: UUID, except selected: NSWindow) {
+        selectedTabs[group] = controllers.first { $0.window === selected }?.id
+        if selected.isKeyWindow || selected.isMainWindow { activeTabID = selectedTabs[group] }
         for controller in controllers where controller.group == group && controller.window !== selected {
             controller.window!.orderOut(nil)
         }
     }
-    func selectWindow(_ window: NSWindow) {
-        NSApp.activate()
+    func selectWindow(_ window: NSWindow, activating: Bool = true) {
         let controller = controllers.first { $0.window === window }!
-        if let previous = controllers.first(where: { $0.group == controller.group && $0.window!.isVisible && $0.window !== window }) {
+        if let previous = controllers.first(where: { $0.group == controller.group && ($0.window!.isVisible || $0.window!.isMiniaturized) && $0.window !== window }) {
             controller.setCompactOverlay(previous.isCompactOverlay)
             window.setFrame(previous.window!.frame, display: false)
         }
         hideOtherTabs(in: controller.group, except: window)
-        window.makeKeyAndOrderFront(nil)
+        if activating {
+            activeTabID = controller.id
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        } else { window.orderBack(nil) }
         refreshTabHeaders()
     }
     @objc private func nextTab(_ sender: Any?) {
@@ -417,17 +453,35 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for controller in controllers where controller.group != destination.group { _ = moveTab(controller.id, into: destination.group) }
         selectWindow(destination.window!)
     }
-    func saveSession() {
-        guard !controllers.isEmpty, !launching else { return }
-        var placements: [UUID: String] = [:]
-        for controller in controllers where controller.window?.isVisible == true {
-            placements[controller.group] = controller.saved.windowFrame
+    func sessionTabs(keyWindow: NSWindow?, mainWindow: NSWindow?) -> [SavedTab] {
+        let active = controllers.first { $0.window === keyWindow }
+            ?? controllers.first { $0.window === mainWindow }
+            ?? controllers.first { $0.id == activeTabID }
+        var selections: [UUID: ExplorerWindow] = [:]
+        for controller in controllers where controller.id == selectedTabs[controller.group]
+            || controller.window!.isVisible || controller.window!.isMiniaturized {
+            if selections[controller.group] == nil || controller.id == selectedTabs[controller.group] {
+                selections[controller.group] = controller
+            }
         }
-        let tabs = controllers.map { controller in
+        if let active { selections[active.group] = active }
+        for controller in controllers.reversed() where selections[controller.group] == nil {
+            selections[controller.group] = controller
+        }
+        let activeID = active?.id ?? controllers.last.flatMap { selections[$0.group]?.id }
+        return controllers.map { controller in
             var tab = controller.saved
-            if let frame = placements[controller.group] { tab.windowFrame = frame }
+            let selected = selections[controller.group]!
+            tab.windowFrame = selected.saved.windowFrame
+            tab.isSelected = selected === controller
+            tab.isActive = controller.id == activeID
+            tab.isMiniaturized = selected === controller ? controller.window!.isMiniaturized : nil
             return tab
         }
+    }
+    func saveSession() {
+        guard !controllers.isEmpty, !launching else { return }
+        let tabs = sessionTabs(keyWindow: NSApp.keyWindow, mainWindow: NSApp.mainWindow)
         do { UserDefaults.standard.set(try JSONEncoder().encode(tabs), forKey: "tabs") }
         catch { active?.showError(error) }
     }
