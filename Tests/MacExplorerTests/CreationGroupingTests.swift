@@ -3,11 +3,11 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
+@MainActor
 private struct CreationGroupingFixture {
     let root: URL
     init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("CreationGrouping-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        root = try AppKitWindowTests.temporaryRoot("CreationGrouping-\(UUID().uuidString)")
     }
     func entry(_ name: String, created: Date) throws -> FileEntry {
         let url = root.appendingPathComponent(name)
@@ -21,7 +21,7 @@ private struct CreationGroupingFixture {
 }
 
 @MainActor
-private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
+private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow, UserDefaults) throws -> Void) async throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
     let suite = "CreationGrouping-\(UUID().uuidString)"
@@ -29,8 +29,8 @@ private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (Explore
     defaults.set(true, forKey: "rememberFolderLayout")
     let delegate = ExplorerApp()
     application.delegate = delegate
+    let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
-    controller.companion?.stop()
     defer {
         controller.showHome()
         controller.companion?.stop()
@@ -38,7 +38,24 @@ private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (Explore
         controller.window?.delegate = nil
         controller.close()
         application.delegate = previousDelegate
+        UserDefaults.standard.set(previousTabs, forKey: "tabs")
         defaults.removePersistentDomain(forName: suite)
+    }
+    if let pane = controller.companion {
+        let (listings, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
+        let changed = pane.changed
+        let failed = pane.reportError
+        defer { pane.changed = changed; pane.reportError = failed }
+        pane.changed = {
+            changed?()
+            continuation.yield(())
+            continuation.finish()
+        }
+        pane.reportError = { continuation.finish(throwing: $0) }
+        for try await _ in listings { break }
+        try Task.checkCancellation()
+        _ = try #require(pane.location)
+        pane.stop()
     }
     try body(controller, defaults)
 }
@@ -52,12 +69,13 @@ private func creationGroupingPopup(in view: NSView, label: String) -> NSPopUpBut
     return nil
 }
 
-@Suite(.serialized) @MainActor
+extension AppKitWindowTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor
 struct CreationGroupingTests {
-    @Test func creationMenuAndPickerShareChoicesAndRouteOnlyToTheActivePane() throws {
+    @Test func creationMenuAndPickerShareChoicesAndRouteOnlyToTheActivePane() async throws {
         let fixture = try CreationGroupingFixture(); defer { try? fixture.cleanup() }
         let saved = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, iconGrouping: "kind", companionIconGrouping: "kind", groupDirection: "ascending", companionGroupDirection: "descending")
-        try withCreationGroupingWindow(saved: saved) { controller, defaults in
+        try await withCreationGroupingWindow(saved: saved) { controller, defaults in
             let primary = fixture.root.appendingPathComponent("Primary")
             try FileManager.default.createDirectory(at: primary, withIntermediateDirectories: false)
             controller.history.visit(primary)
@@ -119,9 +137,9 @@ struct CreationGroupingTests {
         }
     }
 
-    @Test func creationSettingsPersistTheRawValueAndDefaultAscendingWithoutChangingModifiedMigration() throws {
+    @Test func creationSettingsPersistTheRawValueAndDefaultAscendingWithoutChangingModifiedMigration() async throws {
         let fixture = try CreationGroupingFixture(); defer { try? fixture.cleanup() }
-        try withCreationGroupingWindow { controller, defaults in
+        try await withCreationGroupingWindow { controller, defaults in
             let previousAppearance = NSApp.appearance
             defer { NSApp.appearance = previousAppearance }
             defaults.set("dateCreated", forKey: "defaultIconGrouping")
@@ -167,7 +185,7 @@ struct CreationGroupingTests {
         }
     }
 
-    @Test func creationSessionsRestoreIndependentRawValuesDirectionsAndUnknownFallbacks() throws {
+    @Test func creationSessionsRestoreIndependentRawValuesDirectionsAndUnknownFallbacks() async throws {
         let fixture = try CreationGroupingFixture(); defer { try? fixture.cleanup() }
         let cases: [(String, String, String?, String?)] = [
             ("dateCreated", "dateModified", nil, nil),
@@ -180,7 +198,7 @@ struct CreationGroupingTests {
             let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(saved))
             #expect(decoded.iconGrouping == primary)
             #expect(decoded.companionIconGrouping == companion)
-            try withCreationGroupingWindow(saved: decoded) { controller, _ in
+            try await withCreationGroupingWindow(saved: decoded) { controller, _ in
                 let pane = try #require(controller.companion)
                 #expect(controller.browser.iconGrouping.rawValue == (primary == "unknown" ? "none" : primary))
                 #expect(pane.browser.iconGrouping.rawValue == (companion == "unknown" ? "none" : companion))
@@ -234,4 +252,5 @@ struct CreationGroupingTests {
         #expect(browser.collection.selectionIndexPaths == [IndexPath(item: 0, section: 0), IndexPath(item: 2, section: 0)])
         #expect(selectionChanges == 0)
     }
+}
 }
