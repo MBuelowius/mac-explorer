@@ -2,6 +2,20 @@ import AppKit
 import ExplorerCore
 import UniformTypeIdentifiers
 
+extension SortField {
+    var title: String {
+        switch self {
+        case .name: "Name"
+        case .modified: "Date Modified"
+        case .created: "Date Created"
+        case .size: "Size"
+        case .kind: "Kind"
+        case .tags: "Tags"
+        case .path: "Full Path"
+        }
+    }
+}
+
 struct ExplorerSettingsValues {
     let defaults: UserDefaults
     var theme: String { defaults.string(forKey: "explorerTheme") ?? "system" }
@@ -424,7 +438,7 @@ final class ExplorerSettings: NSWindowController {
             toggle("Choose layout based on folder contents", key: "adaptiveLayout")
         ])
         let sorting = group("Sorting and grouping", [
-            grid([("Sort by:", choiceControl(key: "defaultSortField", options: [("Name", "name"), ("Date Modified", "modified"), ("Kind", "kind"), ("Size", "size")], fallback: "name")),
+            grid([("Sort by:", choiceControl(key: "defaultSortField", options: SortField.allCases.map { ($0.title, $0.rawValue) }, fallback: "name")),
                   ("Group icons by:", choiceControl(key: "defaultIconGrouping", options: [("None", "none"), ("Kind", "kind"), ("Date Modified", "dateModified")], fallback: "none"))]),
             toggle("Sort in ascending order", key: "defaultSortAscending", fallback: true),
             toggle("Show folders before files", key: "foldersFirst", fallback: true),

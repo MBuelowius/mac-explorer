@@ -240,6 +240,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.width = width
             column.minWidth = 70
             column.isHidden = id == "git"
+            if id == "tags" { column.sortDescriptorPrototype = NSSortDescriptor(key: SortField.tags.rawValue, ascending: true) }
             table.addTableColumn(column)
         }
         table.dataSource = self

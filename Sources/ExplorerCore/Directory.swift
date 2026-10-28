@@ -16,6 +16,12 @@ public struct FileEntry: Identifiable, Sendable, Equatable {
     public let typeIdentifier: String
     public let tags: [FileTag]
     public var canBrowse: Bool { isDirectory && !isPackage }
+    fileprivate var sortTagName: String? {
+        // Finder tag order and color do not define priority. Use the naturally first nonempty name.
+        tags.lazy.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .min { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
     public func displayName(hidingExtension: Bool) -> String {
         hidingExtension && !isDirectory && !name.hasPrefix(".") ? url.deletingPathExtension().lastPathComponent : name
     }
@@ -50,7 +56,7 @@ public struct FileEntry: Identifiable, Sendable, Equatable {
 }
 
 public enum SortField: String, Codable, Sendable, CaseIterable {
-    case name, modified, kind, size
+    case name, modified, created, size, kind, tags, path
 }
 
 public enum KindFilter: String, Codable, Sendable, CaseIterable {
@@ -86,14 +92,27 @@ public struct BrowseOptions: Codable, Sendable, Equatable {
                 && (tag == nil || $0.tags.contains { $0.name == tag })
         }.sorted { a, b in
             if foldersFirst && a.canBrowse != b.canBrowse { return a.canBrowse }
-            let comparison: ComparisonResult
+            var comparison: ComparisonResult
             switch sort {
             case .name: comparison = a.name.localizedStandardCompare(b.name)
             case .kind: comparison = a.kind.localizedStandardCompare(b.kind)
             case .modified: comparison = a.modified == b.modified ? .orderedSame : (a.modified < b.modified ? .orderedAscending : .orderedDescending)
+            case .created: comparison = a.created == b.created ? .orderedSame : (a.created < b.created ? .orderedAscending : .orderedDescending)
             case .size: comparison = a.size == b.size ? .orderedSame : (a.size < b.size ? .orderedAscending : .orderedDescending)
+            case .tags:
+                let aTag = a.sortTagName, bTag = b.sortTagName
+                // Keep untagged items last within each folder/file partition in either direction.
+                if (aTag == nil) != (bTag == nil) { return aTag != nil }
+                comparison = (aTag ?? "").localizedStandardCompare(bTag ?? "")
+            case .path: comparison = a.url.standardizedFileURL.path.localizedStandardCompare(b.url.standardizedFileURL.path)
             }
-            if comparison == .orderedSame { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            if comparison == .orderedSame { comparison = a.name.localizedStandardCompare(b.name) }
+            if comparison == .orderedSame {
+                let aPath = a.url.standardizedFileURL.path, bPath = b.url.standardizedFileURL.path
+                comparison = aPath.localizedStandardCompare(bPath)
+                // Recursive results can share names; literal paths also distinguish natural-sort equivalents.
+                if comparison == .orderedSame { comparison = aPath.compare(bPath, options: .literal) }
+            }
             return ascending ? comparison == .orderedAscending : comparison == .orderedDescending
         }
     }

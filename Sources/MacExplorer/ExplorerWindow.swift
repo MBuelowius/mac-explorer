@@ -329,14 +329,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             menu.addItem(withTitle: "Include Subfolders", action: #selector(toggleRecursive(_:)), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Clear Filters", action: #selector(clearFilters(_:)), keyEquivalent: "").target = self
         } else if identifier == "sort" {
-            for (index, name) in ["Name", "Date Modified", "Kind", "Size"].enumerated() {
-                let item = menu.addItem(withTitle: name, action: #selector(changeSort(_:)), keyEquivalent: "")
-                item.tag = index
-                item.target = self
-            }
-            menu.addItem(.separator())
-            menu.addItem(withTitle: "Descending", action: #selector(toggleDescending(_:)), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Folders First", action: #selector(toggleFoldersFirst(_:)), keyEquivalent: "").target = self
+            return sortMenu()
         } else {
             let terminal = NSMenuItem(title: "Open in Terminal", action: nil, keyEquivalent: "")
             terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
@@ -361,6 +354,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
             }
         }
+        return menu
+    }
+
+    func sortMenu() -> NSMenu {
+        let menu = NSMenu(title: "Sort By")
+        for field in SortField.allCases {
+            let item = menu.addItem(withTitle: field.title, action: #selector(changeSort(_:)), keyEquivalent: "")
+            item.representedObject = field.rawValue
+            item.target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Descending", action: #selector(toggleDescending(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Folders First", action: #selector(toggleFoldersFirst(_:)), keyEquivalent: "").target = self
         return menu
     }
 
@@ -796,7 +802,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "hideExtensions"), forKey: "hideExtensions")
         for controller in application.controllers { controller.browser.refreshLabels(application: application); controller.companion?.browser.refreshLabels(application: application) }
     }
-    @objc func changeSort(_ sender: NSMenuItem) { commandOptions.sort = SortField.allCases[sender.tag]; rememberFolderLayout(); refreshCommandPane() }
+    @objc func changeSort(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let field = SortField(rawValue: raw) else { return }
+        commandOptions.sort = field
+        rememberFolderLayout()
+        refreshCommandPane()
+    }
     @objc func toggleRecursive(_ sender: Any?) { commandOptions.recursive.toggle(); refreshCommandPane() }
     @objc func changeKind(_ sender: NSMenuItem) { commandOptions.kind = KindFilter.allCases[sender.tag]; refreshCommandPane() }
     @objc func changeDateFilter(_ sender: NSMenuItem) { commandOptions.modifiedWithinDays = sender.tag == 0 ? nil : sender.tag; refreshCommandPane() }
@@ -1096,7 +1107,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         case #selector(toggleCompactOverlay(_:)):
             item.title = isCompactOverlay ? "Exit Compact Overlay" : "Enter Compact Overlay"
             item.state = isCompactOverlay ? .on : .off
-        case #selector(changeSort(_:)): item.state = SortField.allCases[item.tag] == commandOptions.sort ? .on : .off
+        case #selector(changeSort(_:)):
+            guard let raw = item.representedObject as? String, let field = SortField(rawValue: raw) else { item.state = .off; return false }
+            item.state = field == commandOptions.sort ? .on : .off
         case #selector(toggleInspector(_:)): item.state = inspectorItem.isCollapsed ? .off : .on
         case #selector(togglePreviewPane(_:)): item.state = previewPaneItem.isCollapsed ? .off : .on
         case #selector(toggleSidebar(_:)): item.state = splits.splitViewItems[0].isCollapsed ? .off : .on
