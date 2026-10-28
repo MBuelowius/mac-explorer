@@ -342,7 +342,8 @@ private func waitForNativeChecksumTask(_ task: Task<Void, Never>) async throws {
     try await finished.wait()
 }
 
-@Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1", "Run scripts/test-appkit.sh for real sheet lifecycle checks")) @MainActor
+extension AppKitWindowTests {
+@Suite(.timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1", "Run scripts/test-appkit.sh for real sheet lifecycle checks")) @MainActor
 struct NativeChecksumSheetTests {
     @Test func cancelDownloadLeavesStandaloneRetryUsableAndApprovalEnablesCopy() async throws {
         let fixture = try NativeChecksumFixture()
@@ -462,4 +463,5 @@ struct NativeChecksumSheetTests {
         #expect(fixture.windows.parent.sheets.isEmpty)
         #expect(sheet.sheetParent == nil && !sheet.isVisible)
     }
+}
 }

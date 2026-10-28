@@ -59,7 +59,7 @@ private final class HomeMenuFixture {
     init() throws {
         let nativeApplication = NSApplication.shared
         previousDelegate = nativeApplication.delegate
-        root = try NavigationWindowTests.temporaryRoot("HomeLocationMenu-\(UUID().uuidString)")
+        root = try AppKitWindowTests.temporaryRoot("HomeLocationMenu-\(UUID().uuidString)")
         for (key, value) in preferences {
             previousPreferences[key] = UserDefaults.standard.object(forKey: key)
             UserDefaults.standard.set(value, forKey: key)
@@ -153,7 +153,7 @@ private func homeHistory(_ controller: ExplorerWindow, previous: URL, next: URL)
     return history
 }
 
-extension NavigationWindowTests {
+extension AppKitWindowTests {
 @Suite @MainActor
 struct HomeLocationMenuTests {
     @Test func menusCaptureTheirLocationAcrossRebuildsAndRetainExistingActions() throws {

@@ -56,7 +56,7 @@ private final class SidebarNavigationFixture {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.set(false, forKey: "rememberFolderLayout")
         defaults.set(false, forKey: "adaptiveLayout")
-        let root = try NavigationWindowTests.temporaryRoot(suite)
+        let root = try AppKitWindowTests.temporaryRoot(suite)
         let primary = root.appendingPathComponent("primary", isDirectory: true)
         let secondary = root.appendingPathComponent("secondary", isDirectory: true)
         let favorite = root.appendingPathComponent("favorite", isDirectory: true)
@@ -256,7 +256,7 @@ private final class SidebarNavigationFixture {
     }
 }
 
-extension NavigationWindowTests {
+extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct SidebarNavigationTests {
     @Test(arguments: [false, true])
