@@ -168,6 +168,17 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             view.addItem(withTitle: title, action: #selector(ExplorerWindow.chooseLayout(_:)), keyEquivalent: key).representedObject = raw
         }
         view.addItem(withTitle: "Choose Layout…", action: #selector(ExplorerWindow.showLayoutPicker(_:)), keyEquivalent: "")
+        let grouping = NSMenu(title: "Group By")
+        for field in FileGrouping.allCases {
+            grouping.addItem(withTitle: field.title, action: #selector(ExplorerWindow.changeIconGrouping(_:)), keyEquivalent: "").representedObject = field.rawValue
+        }
+        grouping.addItem(.separator())
+        for (title, direction) in [("Group Ascending", FileGroupDirection.ascending), ("Group Descending", .descending)] {
+            grouping.addItem(withTitle: title, action: #selector(ExplorerWindow.changeGroupDirection(_:)), keyEquivalent: "").representedObject = direction.rawValue
+        }
+        let groupingItem = NSMenuItem(title: "Group By", action: nil, keyEquivalent: "")
+        groupingItem.submenu = grouping
+        view.addItem(groupingItem)
         view.addItem(withTitle: "Dual Pane", action: #selector(ExplorerWindow.toggleDualPane(_:)), keyEquivalent: "\\").keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Show Hidden Files", action: #selector(ExplorerWindow.toggleHidden(_:)), keyEquivalent: ".").keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Toggle Details Pane", action: #selector(ExplorerWindow.toggleInspector(_:)), keyEquivalent: "")
