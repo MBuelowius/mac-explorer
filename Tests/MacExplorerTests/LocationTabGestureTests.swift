@@ -43,6 +43,15 @@ private final class LocationGestureRows: NSObject, NSOutlineViewDataSource {
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         ((item as? FolderNode)?.children ?? [home, group])[index]
     }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        let node = item as! FolderNode
+        return node.section || !node.children.isEmpty
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, objectValueFor tableColumn: NSTableColumn?, byItem item: Any?) -> Any? {
+        (item as? FolderNode)?.title
+    }
 }
 
 @MainActor

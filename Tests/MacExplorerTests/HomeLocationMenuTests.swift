@@ -375,3 +375,162 @@ struct HomeLocationMenuTests {
     }
 }
 }
+
+private enum NavigationTabInput: CaseIterable, Sendable {
+    case command, middle
+
+    @MainActor func click(_ view: NSView, at point: NSPoint) throws {
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
+                modifierFlags: self == .command ? .command : [], timestamp: 0,
+                windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+            if self == .middle {
+                let pointer = try #require(event.cgEvent)
+                pointer.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                return try #require(NSEvent(cgEvent: pointer))
+            }
+            return event
+        }
+        if self == .command {
+            view.mouseDown(with: try event(.leftMouseDown))
+            view.mouseUp(with: try event(.leftMouseUp))
+        } else {
+            view.otherMouseDown(with: try event(.otherMouseDown))
+            view.otherMouseUp(with: try event(.otherMouseUp))
+        }
+    }
+}
+
+private struct NavigationTabCase: Sendable {
+    let placement: String
+    let switchToTab: Bool
+    let input: NavigationTabInput
+    static let all = ["afterCurrent", "end"].flatMap { placement in
+        [false, true].flatMap { switchToTab in
+            NavigationTabInput.allCases.map { Self(placement: placement, switchToTab: switchToTab, input: $0) }
+        }
+    }
+}
+
+private struct NavigationSourceState: Equatable {
+    let saved: Data
+    let history: NavigationHistory
+    let companionActive: Bool
+    let primaryEntries: [URL]
+    let primarySelection: [URL]
+    let companionEntries: [URL]
+    let companionSelection: [URL]
+    let companionBack: [String?]
+    let companionForward: [String?]
+    let sidebarSelection: IndexSet
+    let sidebarTag: String?
+
+    @MainActor init(_ source: ExplorerWindow) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        saved = try encoder.encode(source.saved)
+        history = source.history
+        companionActive = source.secondaryIsActive
+        primaryEntries = source.browser.entries.map(\.url)
+        primarySelection = source.browser.selected.map(\.url)
+        companionEntries = source.companion?.browser.entries.map(\.url) ?? []
+        companionSelection = source.companion?.browser.selected.map(\.url) ?? []
+        companionBack = source.companion?.address.historyMenu(in: .back).items.map(\.toolTip) ?? []
+        companionForward = source.companion?.address.historyMenu(in: .forward).items.map(\.toolTip) ?? []
+        sidebarSelection = source.sidebar.outline.selectedRowIndexes
+        sidebarTag = source.sidebar.selectedTag
+    }
+}
+
+extension AppKitWindowTests {
+@Suite @MainActor
+struct NavigationWindowTests {
+    @Test(arguments: NavigationTabCase.all)
+    fileprivate func homeTabGestureHonorsPolicyWhileCompanionIsActive(_ policy: NavigationTabCase) async throws {
+        let fixture = try HomeMenuFixture(); defer { try? fixture.cleanup() }
+        let destination = try fixture.folder("Destination"), other = try fixture.folder("Companion")
+        UserDefaults.standard.set([destination.path], forKey: "favorites")
+        UserDefaults.standard.set(policy.placement, forKey: "newTabPlacement")
+        UserDefaults.standard.set(policy.switchToTab, forKey: "switchToNewTab")
+        let source = fixture.window()
+        _ = homeHistory(source, previous: other, next: destination)
+        source.openCompanion(other)
+        let pane = try #require(source.companion)
+        try await companionHomeCompletion(pane, at: other).wait()
+        pane.browser.select(urls: [other.appendingPathComponent("marker.txt")])
+        source.secondaryIsActive = true
+        let tail = fixture.window(); tail.group = source.group
+        let unrelated = fixture.window()
+        fixture.application.selectWindow(try #require(source.window))
+        source.window?.contentView?.layoutSubtreeIfNeeded()
+        let before = try NavigationSourceState(source)
+        let button = try homeLocationButton(destination, in: source.browser.home)
+        #expect(!button.bounds.isEmpty)
+        try policy.input.click(button, at: NSPoint(x: button.bounds.midX, y: button.bounds.midY))
+
+        let opened = try #require(fixture.application.controllers.first { $0 !== source && $0 !== tail && $0 !== unrelated })
+        let expected = policy.placement == "afterCurrent" ? [source.id, opened.id, tail.id, unrelated.id]
+                                                         : [source.id, tail.id, unrelated.id, opened.id]
+        #expect(fixture.application.controllers.map(\.id) == expected)
+        #expect(opened.group == source.group)
+        #expect(opened.window?.isVisible == policy.switchToTab)
+        #expect(source.window?.isVisible == !policy.switchToTab)
+        #expect(fixture.application.selectedTabs[source.group] == (policy.switchToTab ? opened.id : source.id))
+        try await primaryHomeCompletion(opened, at: destination).wait()
+        #expect(opened.history.current == destination)
+        #expect(opened.options.query.isEmpty && opened.options.tag == nil)
+        #expect(source.browser.showingHome)
+        #expect(try NavigationSourceState(source) == before)
+    }
+
+    @Test(arguments: NavigationTabCase.all, [false, true])
+    fileprivate func sidebarTabGesturePreservesCurrentFolderOrTagAndBothPaneSelections(_ policy: NavigationTabCase, _ selectedTag: Bool) async throws {
+        let fixture = try HomeMenuFixture(); defer { try? fixture.cleanup() }
+        let primary = try fixture.folder("Primary"), other = try fixture.folder("Companion")
+        let destination = try fixture.folder("Destination")
+        let marker = other.appendingPathComponent("marker.txt")
+        try FileTags.write([FileTag("Blue")], to: marker)
+        UserDefaults.standard.set([primary.path, other.path, destination.path], forKey: "favorites")
+        UserDefaults.standard.set(policy.placement, forKey: "newTabPlacement")
+        UserDefaults.standard.set(policy.switchToTab, forKey: "switchToNewTab")
+        let source = fixture.window()
+        let primaryReady = primaryHomeCompletion(source, at: primary)
+        source.navigate(primary)
+        try await primaryReady.wait()
+        source.browser.select(urls: [primary.appendingPathComponent("marker.txt")])
+        var companionOptions = BrowseOptions()
+        companionOptions.query = "marker"
+        companionOptions.tag = selectedTag ? "Blue" : nil
+        source.openCompanion(other, restoring: companionOptions)
+        let pane = try #require(source.companion)
+        try await companionHomeCompletion(pane, at: other).wait()
+        pane.browser.select(urls: [marker])
+        source.secondaryIsActive = true
+        let tail = fixture.window(); tail.group = source.group
+        let unrelated = fixture.window()
+        fixture.application.selectWindow(try #require(source.window))
+        source.window?.contentView?.layoutSubtreeIfNeeded()
+        let outline = source.sidebar.outline
+        let selected = try #require(outline.item(atRow: outline.selectedRow) as? FolderNode)
+        if selectedTag { #expect(selected.tag?.name == "Blue") }
+        else { #expect(selected.url == other) }
+        let before = try NavigationSourceState(source)
+        let row = try #require((0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? FolderNode)?.url == destination })
+        let frame = outline.rect(ofRow: row)
+        try policy.input.click(outline, at: NSPoint(x: frame.midX, y: frame.midY))
+
+        let opened = try #require(fixture.application.controllers.first { $0 !== source && $0 !== tail && $0 !== unrelated })
+        let expected = policy.placement == "afterCurrent" ? [source.id, opened.id, tail.id, unrelated.id]
+                                                         : [source.id, tail.id, unrelated.id, opened.id]
+        #expect(fixture.application.controllers.map(\.id) == expected)
+        #expect(opened.group == source.group)
+        #expect(opened.window?.isVisible == policy.switchToTab)
+        #expect(source.window?.isVisible == !policy.switchToTab)
+        #expect(fixture.application.selectedTabs[source.group] == (policy.switchToTab ? opened.id : source.id))
+        try await primaryHomeCompletion(opened, at: destination).wait()
+        #expect(opened.history.current == destination)
+        #expect(opened.options.query.isEmpty && opened.options.tag == nil)
+        #expect(try NavigationSourceState(source) == before)
+    }
+}
+}

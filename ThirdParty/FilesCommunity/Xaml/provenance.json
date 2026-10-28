@@ -246,18 +246,19 @@
       "paths": [
         "src/Files.App/Views/HomePage.xaml",
         "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml",
+        "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml.cs",
         "src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs"
       ],
       "vendored": false,
       "destinations": ["Sources/MacExplorer/HomeView.swift", "Sources/MacExplorer/ExplorerWindow.swift"],
-      "adaptation": "Native Home location menus open captured URLs in a new tab or window through existing placement and focus preferences. Open in Other Pane creates or reuses the single companion pane, preserving Home in primary. Pin and recent-folder actions remain native application preferences; Windows shell destination storage and shell verbs are not reproduced."
+      "adaptation": "Native Home location menus open captured URLs in a new tab or window through existing placement and focus preferences. Command-primary and physical middle-button gestures open a captured folder on matching release inside the control; Command replaces upstream Control, leaving macOS Control-click contextual behavior intact. Home release dispatch is a native adaptation of upstream middle-press dispatch. Open in Other Pane creates or reuses the single companion pane, preserving Home in primary. Pin and recent-folder actions remain native application preferences; Windows shell destination storage and shell verbs are not reproduced."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": ["src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"],
       "vendored": false,
-      "destinations": ["Sources/MacExplorer/ExplorerWindow.swift", "Sources/MacExplorer/CompanionPane.swift", "Sources/MacExplorer/FileActions.swift"],
-      "adaptation": "Sidebar folder destinations route to the active native pane. Home activates the primary dashboard while retaining its folder-only companion. Tag-row selection follows each pane's folder-local filter rather than the upstream indexed virtual search. Requested companion options and history commit with an accepted listing; failed or cancelled requests retain prior state. Session restoration seeds saved companion options before its first read."
+      "destinations": ["Sources/MacExplorer/ExplorerWindow.swift", "Sources/MacExplorer/CompanionPane.swift", "Sources/MacExplorer/FileActions.swift", "Sources/MacExplorer/NavigationViews.swift"],
+      "adaptation": "Sidebar folder destinations route to the active native pane. Command-primary and middle-release gestures open an eligible folder in a tab through existing placement and focus policy, preserving source selection and both pane states. Release revalidates the same row object, URL and hit region; disclosure/eject controls, headers, tags and dashboard Home retain their own native behavior. Command replaces upstream Control so native Control-click context menus remain available. Home activates the primary dashboard while retaining its folder-only companion. Tag-row selection follows each pane's folder-local filter rather than the upstream indexed virtual search. Requested companion options and history commit with an accepted listing; failed or cancelled requests retain prior state. Session restoration seeds saved companion options before its first read."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
