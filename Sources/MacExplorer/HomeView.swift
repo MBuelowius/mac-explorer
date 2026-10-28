@@ -76,7 +76,7 @@ struct LocationTabPress {
     let buttonNumber: Int
 
     init?(event: NSEvent, url: URL?) {
-        guard let url, url.isFileURL else { return nil }
+        guard !event.modifierFlags.contains(.control), let url, url.isFileURL else { return nil }
         switch event.type {
         case .leftMouseDown where event.modifierFlags.contains(.command): buttonNumber = 0
         case .otherMouseDown where event.buttonNumber == 2: buttonNumber = 2

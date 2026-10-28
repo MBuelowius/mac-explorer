@@ -25,7 +25,7 @@ final class FolderNode: NSObject {
 final class FolderOutline: NSOutlineView {
     var cancelSpring: (() -> Void)?
     var openInNewTab: ((URL) -> Void)?
-    private var tabPress: (press: LocationTabPress, frame: NSRect)?
+    private var tabPress: (press: LocationTabPress, frame: NSRect, node: FolderNode)?
 
     override func mouseDown(with event: NSEvent) {
         if !beginTabPress(event) { super.mouseDown(with: event) }
@@ -69,9 +69,10 @@ final class FolderOutline: NSOutlineView {
     private func beginTabPress(_ event: NSEvent) -> Bool {
         tabPress = nil
         let point = convert(event.locationInWindow, from: nil)
-        guard openInNewTab != nil, let press = LocationTabPress(event: event, url: locationTabURL(at: point)) else { return false }
-        // Capture the path and hit region before selection, expansion, or a reload can remap rows.
-        tabPress = (press, rect(ofRow: row(at: point)))
+        guard openInNewTab != nil, let press = LocationTabPress(event: event, url: locationTabURL(at: point)),
+              let node = item(atRow: row(at: point)) as? FolderNode else { return false }
+        // A reload can replace a row without changing its frame or URL.
+        tabPress = (press, rect(ofRow: row(at: point)), node)
         cancelSpring?()
         return true
     }
@@ -80,7 +81,9 @@ final class FolderOutline: NSOutlineView {
         let pending = tabPress
         tabPress = nil
         let point = convert(event.locationInWindow, from: nil)
-        guard let pending, pending.press.matchesRelease(event), bounds.contains(point), pending.frame.contains(point) else { return }
+        guard let pending, pending.press.matchesRelease(event), pending.frame.contains(point),
+              locationTabURL(at: point) == pending.press.url,
+              let node = item(atRow: row(at: point)) as? FolderNode, node === pending.node else { return }
         openInNewTab?(pending.press.url)
     }
 

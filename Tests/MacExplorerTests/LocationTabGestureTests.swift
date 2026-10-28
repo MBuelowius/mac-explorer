@@ -78,8 +78,13 @@ struct LocationTabGestureTests {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 32))
         let point = NSPoint(x: 12, y: 12)
         let url = URL(fileURLWithPath: "/location-gestures/folder")
-        for modifiers in [NSEvent.ModifierFlags(), .control, .shift, .option] {
+        for modifiers in [NSEvent.ModifierFlags(), .control, [.command, .control], .shift, .option] {
             let event = try locationPointer(.leftMouseDown, in: view, at: point, modifiers: modifiers)
+            #expect(LocationTabPress(event: event, url: url) == nil)
+        }
+        for modifiers in [NSEvent.ModifierFlags.control, [.command, .control]] {
+            let event = try locationPointer(.otherMouseDown, in: view, at: point, modifiers: modifiers)
+            #expect(event.buttonNumber == 2)
             #expect(LocationTabPress(event: event, url: url) == nil)
         }
         let command = try locationPointer(.leftMouseDown, in: view, at: point, modifiers: [.command, .shift])
@@ -223,7 +228,7 @@ struct LocationTabGestureTests {
         #expect(visits == [fixture.rows.favorite.url])
     }
 
-    @Test func sidebarCapturesPressedPathAcrossRowReloadAndCancelsOutsideRelease() throws {
+    @Test func sidebarCancelsReplacedRowsAndOutsideReleaseButAllowsSameItemReload() throws {
         let fixture = LocationGestureSidebar()
         let outline = fixture.outline
         var tabs: [URL] = []
@@ -238,7 +243,7 @@ struct LocationTabGestureTests {
         #expect(outline.locationTabURL(at: point) == fixture.rows.volume.url)
         outline.mouseUp(with: try locationPointer(.leftMouseUp, in: outline, at: point))
         outline.mouseUp(with: try locationPointer(.leftMouseUp, in: outline, at: point))
-        #expect(tabs == [fixture.rows.folder.url!])
+        #expect(tabs.isEmpty)
         #expect(outline.selectedRowIndexes == selected)
 
         let folderPoint = try fixture.point(fixture.rows.folder)
@@ -250,7 +255,169 @@ struct LocationTabGestureTests {
         outline.rightMouseUp(with: try locationPointer(.rightMouseUp, in: outline, at: folderPoint, modifiers: .command))
         outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: folderPoint, buttonNumber: 3))
         outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: folderPoint, buttonNumber: 3))
+        #expect(tabs.isEmpty)
+        #expect(outline.selectedRowIndexes == selected)
+
+        outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: folderPoint))
+        outline.reloadData()
+        outline.expandItem(fixture.rows.group)
+        #expect(outline.item(atRow: outline.row(at: folderPoint)) as? FolderNode === fixture.rows.folder)
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: folderPoint))
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: folderPoint))
         #expect(tabs == [fixture.rows.folder.url!])
+    }
+
+    @Test func sidebarCancelsReplacementEvenWhenItsURLAndFrameMatch() throws {
+        let fixture = LocationGestureSidebar()
+        let outline = fixture.outline
+        var tabs: [URL] = []
+        fixture.tree.openInNewTab = { tabs.append($0) }
+        let node = fixture.rows.folder
+        let point = try fixture.point(node)
+        let frame = outline.rect(ofRow: try fixture.row(node))
+        let index = try #require(fixture.rows.group.children.firstIndex { $0 === node })
+        let replacement = FolderNode("Replacement", url: node.url)
+
+        outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: point))
+        fixture.rows.group.children[index] = replacement
+        outline.reloadData()
+        outline.expandItem(fixture.rows.group)
+        fixture.tree.select(fixture.rows.favorite.url)
+        let selected = outline.selectedRowIndexes
+        #expect(outline.item(atRow: outline.row(at: point)) as? FolderNode === replacement)
+        #expect(outline.rect(ofRow: try fixture.row(replacement)) == frame)
+        #expect(outline.locationTabURL(at: point) == node.url)
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+        #expect(tabs.isEmpty)
+        #expect(outline.selectedRowIndexes == selected)
+
+        outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: point))
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+        #expect(tabs == [replacement.url!])
+        #expect(outline.selectedRowIndexes == selected)
+    }
+
+    @Test func sidebarCancelsReleaseOverDisclosureAndEjectForBothGestures() throws {
+        for middle in [false, true] {
+            let fixture = LocationGestureSidebar()
+            let outline = fixture.outline
+            var tabs: [URL] = []
+            var visits: [URL?] = []
+            var tags: [String?] = []
+            fixture.tree.openInNewTab = { tabs.append($0) }
+            fixture.tree.navigate = { visits.append($0) }
+            fixture.tree.filterTag = { tags.append($0) }
+            fixture.tree.selectTag("Red")
+            let selected = outline.selectedRowIndexes
+
+            for node in [fixture.rows.folder, fixture.rows.volume] {
+                let row = try fixture.row(node)
+                let point = try fixture.point(node)
+                let excludedFrame: NSRect
+                if node === fixture.rows.folder {
+                    excludedFrame = outline.frameOfOutlineCell(atRow: row)
+                } else {
+                    let cell = try #require(outline.view(atColumn: 0, row: row, makeIfNecessary: true))
+                    let eject = NSButton(title: "Eject", target: nil, action: nil)
+                    eject.frame = NSRect(x: 20, y: 0, width: 60, height: max(20, cell.bounds.height))
+                    cell.addSubview(eject)
+                    excludedFrame = eject.convert(eject.bounds, to: outline)
+                }
+                #expect(!excludedFrame.isEmpty)
+                let releasePoint = NSPoint(x: excludedFrame.midX, y: excludedFrame.midY)
+                #expect(outline.rect(ofRow: row).contains(releasePoint))
+                #expect(outline.item(atRow: outline.row(at: releasePoint)) as? FolderNode === node)
+                #expect(outline.locationTabURL(at: point) == node.url)
+                #expect(outline.locationTabURL(at: releasePoint) == nil)
+
+                if middle {
+                    outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: point))
+                    outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: releasePoint))
+                    outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+                } else {
+                    outline.mouseDown(with: try locationPointer(.leftMouseDown, in: outline, at: point, modifiers: .command))
+                    outline.mouseUp(with: try locationPointer(.leftMouseUp, in: outline, at: releasePoint))
+                    outline.mouseUp(with: try locationPointer(.leftMouseUp, in: outline, at: point))
+                }
+                #expect(tabs.isEmpty)
+                #expect(outline.selectedRowIndexes == selected)
+            }
+            #expect(!outline.isItemExpanded(fixture.rows.folder))
+            #expect(fixture.tree.selectedTag == "Red")
+            #expect(visits.isEmpty)
+            #expect(tags.isEmpty)
+        }
+    }
+
+    @Test func sidebarCancelsReleaseWhenThePressedItemBecomesATag() throws {
+        for allTags in [false, true] {
+            let fixture = LocationGestureSidebar()
+            let outline = fixture.outline
+            var tabs: [URL] = []
+            fixture.tree.openInNewTab = { tabs.append($0) }
+            let node = fixture.rows.folder
+            let point = try fixture.point(node)
+            #expect(outline.locationTabURL(at: point) == node.url)
+            outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: point))
+            if allTags { node.allTags = true }
+            else { node.tag = FileTag("Red") }
+            #expect(outline.item(atRow: outline.row(at: point)) as? FolderNode === node)
+            #expect(outline.locationTabURL(at: point) == nil)
+            outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+            node.tag = nil
+            node.allTags = false
+            outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: point))
+            #expect(tabs.isEmpty)
+        }
+    }
+
+    @Test func controlMiddleDispatchDoesNotOpenHomeOrSidebarTabs() throws {
+        let fixture = LocationGestureSidebar()
+        let outline = fixture.outline
+        let home = HomeView()
+        let url = fixture.rows.folder.url!
+        var homeTabs: [URL] = []
+        var sidebarTabs: [URL] = []
+        var visits: [URL] = []
+        home.navigate = { visits.append($0) }
+        home.openDestination = { url, destination in
+            #expect(destination == .newTab)
+            homeTabs.append(url)
+        }
+        fixture.tree.openInNewTab = { sidebarTabs.append($0) }
+        fixture.tree.select(fixture.rows.favorite.url)
+        let selected = outline.selectedRowIndexes
+        let button = home.locationButton("Folder", url: url)
+        button.frame = NSRect(x: 0, y: 0, width: 120, height: 32)
+        let menu = try #require(button.menu)
+        let sidebarMenu = try #require(outline.menu)
+        let homePoint = NSPoint(x: 12, y: 12)
+        let sidebarPoint = try fixture.point(fixture.rows.folder)
+
+        for modifiers in [NSEvent.ModifierFlags.control, [.command, .control]] {
+            button.otherMouseDown(with: try locationPointer(.otherMouseDown, in: button, at: homePoint, modifiers: modifiers))
+            outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: sidebarPoint, modifiers: modifiers))
+            #expect(homeTabs.isEmpty)
+            #expect(sidebarTabs.isEmpty)
+            button.otherMouseUp(with: try locationPointer(.otherMouseUp, in: button, at: homePoint, modifiers: modifiers))
+            outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: sidebarPoint, modifiers: modifiers))
+            button.otherMouseUp(with: try locationPointer(.otherMouseUp, in: button, at: homePoint))
+            outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: sidebarPoint))
+            #expect(homeTabs.isEmpty)
+            #expect(sidebarTabs.isEmpty)
+            #expect(outline.selectedRowIndexes == selected)
+        }
+        #expect(button.menu === menu)
+        #expect(outline.menu === sidebarMenu)
+        #expect(visits.isEmpty)
+
+        button.otherMouseDown(with: try locationPointer(.otherMouseDown, in: button, at: homePoint))
+        button.otherMouseUp(with: try locationPointer(.otherMouseUp, in: button, at: homePoint))
+        outline.otherMouseDown(with: try locationPointer(.otherMouseDown, in: outline, at: sidebarPoint))
+        outline.otherMouseUp(with: try locationPointer(.otherMouseUp, in: outline, at: sidebarPoint))
+        #expect(homeTabs == [url])
+        #expect(sidebarTabs == [url])
         #expect(outline.selectedRowIndexes == selected)
     }
 
