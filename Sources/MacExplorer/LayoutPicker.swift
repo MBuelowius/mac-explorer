@@ -115,9 +115,12 @@ final class LayoutPicker: NSViewController {
     }
     @objc private func selectLayout(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        selected = id
-        for button in layoutButtons { button.state = button === sender ? .on : .off }
+        displaySelectedLayout(id)
         choose?(id)
+    }
+    func displaySelectedLayout(_ id: String) {
+        selected = id
+        for button in layoutButtons { button.state = button.identifier?.rawValue == id ? .on : .off }
     }
     @objc private func groupingChanged(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,

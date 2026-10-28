@@ -628,7 +628,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func makeLayoutPicker() -> LayoutPicker {
         let choices = FilesUI.layoutChoices
         let picker = LayoutPicker(choices: choices, selected: commandBrowser.viewMode.rawValue, size: Double(commandBrowser.iconSize), hidden: secondaryIsActive ? companion?.options.showHidden ?? false : options.showHidden, extensions: !UserDefaults.standard.bool(forKey: "hideExtensions"), adaptive: adaptiveLayoutEnabled(commandLocation), grouping: commandBrowser.iconGrouping)
-        picker.group = { [weak self] grouping in self?.groupFiles(by: grouping) }
+        picker.group = { [weak self, weak picker] grouping in
+            guard let self else { return }
+            self.groupFiles(by: grouping)
+            picker?.displaySelectedLayout(self.commandBrowser.viewMode.rawValue)
+        }
         picker.choose = { [weak self] raw in
             guard let self, let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
             self.setAdaptiveLayout(false, folder: self.commandLocation)

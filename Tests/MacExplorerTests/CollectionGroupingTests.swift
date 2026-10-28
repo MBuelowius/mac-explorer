@@ -47,8 +47,41 @@ private func groupingPopup(in view: NSView, label: String) -> NSPopUpButton? {
     return nil
 }
 
+@MainActor
+private func groupingLayoutButton(in view: NSView, mode: String) -> NSButton? {
+    if let button = view as? NSButton, button.identifier?.rawValue == mode { return button }
+    for child in view.subviews {
+        if let button = groupingLayoutButton(in: child, mode: mode) { return button }
+    }
+    return nil
+}
+
 @Suite(.serialized) @MainActor
 struct CollectionGroupingTests {
+    @Test func pickerReflectsTheActualLayoutAfterGroupingChangesIt() throws {
+        try withGroupingWindow { controller, _ in
+            controller.browser.viewMode = .details
+            let picker = controller.makeLayoutPicker()
+            picker.loadViewIfNeeded()
+            let details = try #require(groupingLayoutButton(in: picker.view, mode: "details"))
+            let icons = try #require(groupingLayoutButton(in: picker.view, mode: "icons"))
+            let list = try #require(groupingLayoutButton(in: picker.view, mode: "list"))
+            let popup = try #require(groupingPopup(in: picker.view, label: "Group by"))
+            #expect(details.state == .on)
+            popup.selectItem(at: 3)
+            NSApp.sendAction(try #require(popup.action), to: popup.target, from: popup)
+            #expect(controller.browser.viewMode == .icons)
+            #expect(details.state == .off)
+            #expect(icons.state == .on)
+            list.performClick(nil)
+            popup.selectItem(at: 4)
+            NSApp.sendAction(try #require(popup.action), to: popup.target, from: popup)
+            #expect(controller.browser.viewMode == .list)
+            #expect(list.state == .on)
+            #expect(icons.state == .off)
+        }
+    }
+
     @Test(arguments: [FileBrowser.ViewMode.icons, .list, .tiles])
     func sectionsHeadersAndSelectionFollowTheEntries(_ mode: FileBrowser.ViewMode) throws {
         _ = NSApplication.shared
