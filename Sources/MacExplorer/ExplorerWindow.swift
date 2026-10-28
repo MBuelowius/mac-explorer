@@ -278,15 +278,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if let path = saved?.path { pendingLocation = URL(fileURLWithPath: path); navigate(pendingLocation!, refresh: true) }
         else { showHome() }
         if let path = saved?.companionPath {
-            openCompanion(URL(fileURLWithPath: path))
-            if let options = saved?.companionOptions { companion?.options = options }
+            openCompanion(URL(fileURLWithPath: path), restoring: saved?.companionOptions ?? BrowseOptions())
             if let raw = saved?.companionViewMode, let mode = FileBrowser.ViewMode(rawValue: raw) { companion?.browser.viewMode = mode }
             if let size = saved?.companionIconSize { companion?.browser.iconSize = CGFloat(size) }
             if let raw = saved?.companionIconGrouping { companion?.browser.iconGrouping = FileBrowser.IconGrouping(rawValue: raw) ?? .none }
             if let companion {
                 companion.browser.groupDirection = saved?.companionGroupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? companion.browser.iconGrouping.legacyDirection
             }
-            companion?.refresh()
         }
         paneSplit.splitView.isVertical = saved?.paneVertical ?? true
         if let frame = saved?.windowFrame {
@@ -707,9 +705,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         } else { openCompanion(history.current ?? FileManager.default.homeDirectoryForCurrentUser) }
         application.saveSession()
     }
-    func openCompanion(_ location: URL) {
+    func openCompanion(_ location: URL, restoring savedOptions: BrowseOptions? = nil) {
         leaveCompactOverlay()
         let pane = CompanionPane()
+        if let savedOptions { pane.options = savedOptions }
         pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
         pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
         var groupingFolder = location.standardizedFileURL
@@ -759,7 +758,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         companion = pane
         window?.minSize = NSSize(width: 1100, height: 600)
         if let window, window.frame.width < 1200 { var frame = window.frame; frame.size.width = 1200; window.setFrame(frame, display: true) }
-        pane.navigate(location)
+        pane.navigate(location, refresh: savedOptions != nil)
     }
     @objc private func primaryBack(_ sender: Any?) { secondaryIsActive = false; goBack(sender) }
     @objc private func primaryForward(_ sender: Any?) { secondaryIsActive = false; goForward(sender) }

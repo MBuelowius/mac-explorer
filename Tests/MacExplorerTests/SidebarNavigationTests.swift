@@ -51,7 +51,7 @@ private final class SidebarNavigationFixture {
     private let previousStandardValues: [String: Any]
     private var completion: CheckedContinuation<Void, any Error>?
 
-    init() throws {
+    init(savedTab: ((URL) throws -> SavedTab)? = nil) throws {
         let suite = "SidebarNavigation-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.set(false, forKey: "rememberFolderLayout")
@@ -74,6 +74,7 @@ private final class SidebarNavigationFixture {
         }
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
                                               ofItemAtPath: favorite.appendingPathComponent("keep.txt").path)
+        let saved = try savedTab?(secondary)
         previousStandardValues = Dictionary(uniqueKeysWithValues: Self.standardKeys.compactMap { key in
             UserDefaults.standard.object(forKey: key).map { (key, $0) }
         })
@@ -83,7 +84,7 @@ private final class SidebarNavigationFixture {
         let previousDelegate = application.delegate
         let delegate = ExplorerApp()
         application.delegate = delegate
-        let controller = ExplorerWindow(layoutDefaults: defaults)
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
         let window = controller.window!
         self.suite = suite
         self.defaults = defaults
@@ -213,13 +214,17 @@ private final class SidebarNavigationFixture {
 
     func openCompanion() async throws -> CompanionPane {
         controller.openCompanion(secondary)
+        return try await waitForInitialCompanionListing()
+    }
+
+    func waitForInitialCompanionListing() async throws -> CompanionPane {
         let pane = try #require(controller.companion)
         let changed = pane.changed
         pane.changed = { [weak self] in
             changed?()
             self?.finishNavigation()
         }
-        // openCompanion queues its reader task; the main actor cannot deliver it before this waiter is armed.
+        // Initial reads cannot deliver a main-actor snapshot before this waiter is armed.
         try await completedNavigation {}
         return pane
     }
@@ -253,6 +258,115 @@ private final class SidebarNavigationFixture {
 
 @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
 struct SidebarNavigationTests {
+    @Test(arguments: [false, true])
+    func restoredCompanionFirstListingRetainsSavedOptionsAndLayout(_ paneVertical: Bool) async throws {
+        var options = BrowseOptions()
+        options.sort = .size
+        options.ascending = false
+        options.showHidden = true
+        options.foldersFirst = false
+        options.query = "keep"
+        options.recursive = true
+        options.kind = .documents
+        options.modifiedWithinDays = 1
+        options.tag = "Blue"
+        let fixture = try SidebarNavigationFixture { secondary in
+            let nested = secondary.appendingPathComponent("nested", isDirectory: true)
+            let matchingFolder = secondary.appendingPathComponent("keep-folder", isDirectory: true)
+            for directory in [nested, matchingFolder] {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
+            let recent = Date(timeIntervalSince1970: 4_000_000_000)
+            for (file, size, tag, modified) in [
+                (secondary.appendingPathComponent(".keep-hidden.txt"), 40, "Blue", recent),
+                (nested.appendingPathComponent("keep-nested.txt"), 20, "Blue", recent),
+                (secondary.appendingPathComponent("other.txt"), 70, "Blue", recent),
+                (secondary.appendingPathComponent("keep-red.txt"), 80, "Red", recent),
+                (secondary.appendingPathComponent("keep-old.txt"), 90, "Blue", Date(timeIntervalSince1970: 1)),
+                (secondary.appendingPathComponent("keep-image.png"), 100, "Blue", recent)
+            ] {
+                try Data(repeating: 1, count: size).write(to: file)
+                try FileTags.write([FileTag(tag)], to: file)
+                try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+            }
+            try FileTags.write([FileTag("Blue")], to: matchingFolder)
+            try FileManager.default.setAttributes([.modificationDate: recent], ofItemAtPath: matchingFolder.path)
+            return SavedTab(path: nil, options: BrowseOptions(), icons: false, companionPath: secondary.path,
+                            companionViewMode: "list", companionOptions: options, companionIconSize: 60,
+                            companionIconGrouping: "size", paneVertical: paneVertical)
+        }
+        defer { fixture.cleanup() }
+        let controller = fixture.controller
+        let pending = try #require(controller.companion)
+        #expect(pending.location == nil)
+        #expect(pending.options == options)
+        let primary = fixture.primaryState
+
+        let pane = try await fixture.waitForInitialCompanionListing()
+
+        #expect(pane.location == fixture.secondary)
+        #expect(pane.options == options)
+        #expect(try fixture.companionSearch(pane).stringValue == "keep")
+        #expect(pane.browser.entries.map(\.url) == [
+            fixture.secondary.appendingPathComponent(".keep-hidden.txt"),
+            fixture.secondary.appendingPathComponent("nested/keep-nested.txt"),
+            fixture.secondary.appendingPathComponent("keep.txt")
+        ])
+        #expect(pane.browser.status.stringValue == "3 items")
+        #expect(pane.browser.viewMode == .list)
+        #expect(pane.browser.iconGrouping == .size)
+        #expect(pane.browser.iconSize == 60)
+        #expect(controller.paneSplit.splitView.isVertical == paneVertical)
+        #expect(!pane.canGoBack && !pane.canGoForward)
+        #expect(fixture.primaryState == primary)
+        #expect(!controller.secondaryIsActive)
+        let saved = controller.saved
+        #expect(saved.companionPath == fixture.secondary.path)
+        #expect(saved.companionOptions == options)
+        #expect(saved.companionViewMode == "list")
+        #expect(saved.companionIconGrouping == "size")
+        #expect(saved.companionIconSize == 60)
+        #expect(saved.paneVertical == paneVertical)
+    }
+
+    @Test func restoredCompanionWithoutSavedOptionsUsesDefaults() async throws {
+        let fixture = try SidebarNavigationFixture { secondary in
+            SavedTab(path: nil, options: BrowseOptions(), icons: false, companionPath: secondary.path)
+        }
+        defer { fixture.cleanup() }
+
+        let pane = try await fixture.waitForInitialCompanionListing()
+
+        #expect(pane.location == fixture.secondary)
+        #expect(pane.options == BrowseOptions())
+        #expect(try fixture.companionSearch(pane).stringValue.isEmpty)
+        #expect(pane.browser.entries.map(\.url) == [fixture.secondary.appendingPathComponent("keep.txt")])
+        #expect(!pane.canGoBack && !pane.canGoForward)
+        #expect(fixture.controller.paneSplit.splitView.isVertical)
+        #expect(!fixture.controller.secondaryIsActive)
+    }
+
+    @Test func newCompanionStartsWithDefaultOptions() async throws {
+        let fixture = try SidebarNavigationFixture()
+        defer { fixture.cleanup() }
+        try await fixture.preparePrimary()
+        fixture.controller.options.kind = .documents
+        fixture.controller.options.modifiedWithinDays = 1
+        fixture.controller.options.tag = "Red"
+        let primary = fixture.primaryState
+
+        let pane = try await fixture.openCompanion()
+
+        #expect(pane.location == fixture.secondary)
+        #expect(pane.options == BrowseOptions())
+        #expect(try fixture.companionSearch(pane).stringValue.isEmpty)
+        #expect(pane.browser.entries.map(\.url) == [fixture.secondary.appendingPathComponent("keep.txt")])
+        #expect(!pane.tagSelectionActive)
+        #expect(!pane.canGoBack && !pane.canGoForward)
+        #expect(fixture.primaryState == primary)
+        #expect(!fixture.controller.secondaryIsActive)
+    }
+
     @Test func activeCompanionFavoriteFolderAndVolumeLeavePrimaryUntouched() async throws {
         let fixture = try SidebarNavigationFixture()
         defer { fixture.cleanup() }
