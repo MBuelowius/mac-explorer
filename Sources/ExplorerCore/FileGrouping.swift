@@ -43,7 +43,9 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
         }
         let titles: [String]
         switch self {
-        case .dateModified: titles = dateTitles.filter { groups[$0] != nil }
+        case .dateModified:
+            // Upstream date ranks grow toward Today; ascending starts with the oldest bucket.
+            titles = dateTitles.reversed().filter { groups[$0] != nil }
         case .size:
             // ShellViewModel.OrderGroups keeps folders before file ranges in either direction.
             let ranges = direction == .ascending ? Self.sizeTitles : Array(Self.sizeTitles.reversed())

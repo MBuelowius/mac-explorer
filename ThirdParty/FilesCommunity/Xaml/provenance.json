@@ -207,6 +207,8 @@
       "paths": [
         "src/Files.App/Actions/Display/GroupAction.cs",
         "src/Files.App/Utils/Storage/Collection/GroupingHelper.cs",
+        "src/Files.App/Services/DateTimeFormatter/AbstractDateTimeFormatter.cs",
+        "src/Files.App/ViewModels/ShellViewModel.cs",
         "src/Files.App/Data/Items/ListedItem.cs"
       ],
       "vendored": false,
@@ -219,7 +221,7 @@
         "Sources/MacExplorer/LayoutPicker.swift",
         "Sources/MacExplorer/ExplorerSettings.swift"
       ],
-      "adaptation": "Name and size grouping are hand-ported into native collection sections for icons, list and cards. Initials preserve complete Unicode graphemes rather than the upstream UTF-16 code unit. Size groups retain the pinned strict byte thresholds and range labels. Directories and macOS packages have uncalculated content sizes. Group order is ascending; existing entry sorting is retained within each section. Native headers expose counts, selection maps back to entry identities, and optional saved companion grouping remains compatible with older sessions. Grouping in details, columns and gallery, additional metadata groups and independent group direction are outside this slice."
+      "adaptation": "Name and size grouping are hand-ported into native collection sections for icons, list and cards. Initials preserve complete Unicode graphemes rather than the upstream UTF-16 code unit. Size groups retain the pinned strict byte thresholds and range labels. Directories and macOS packages have uncalculated content sizes and stay before file ranges in either direction. Explicit native ascending and descending choices reorder sections independently of item sorting; date ranks ascend from older to newer. Existing relative-date bucket membership is retained. Direction persists per folder and independently in each saved pane; older date layouts retain newest-first ordering through a descending migration default. Native headers expose counts and selection maps back to entry identities. Grouping in details, columns and gallery and additional metadata groups remain outside this slice."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",

@@ -92,7 +92,7 @@ func groupingRetainsTheChosenSortWithinEachSection(_ ascending: Bool) throws {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
         return try FileEntry(url: url)
     }
-    let groups = FileGrouping.dateModified.sections(in: entries, now: today, calendar: calendar)
+    let groups = FileGrouping.dateModified.sections(in: entries, direction: .descending, now: today, calendar: calendar)
     #expect(groups.map(\.title) == ["Today", "Yesterday", "Previous 7 Days", "Previous Month", "Older"])
     #expect(groups.map(\.indexes) == [[4], [3], [2], [1], [0]])
     #expect(FileGrouping.kind.sections(in: entries).map(\.indexes) == [Array(entries.indices)])

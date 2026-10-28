@@ -247,7 +247,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             options = saved.options
             browser.viewMode = saved.viewMode.flatMap(FileBrowser.ViewMode.init(rawValue:)) ?? (saved.icons ? .icons : .details)
             browser.iconGrouping = saved.iconGrouping.flatMap(FileBrowser.IconGrouping.init(rawValue:)) ?? .none
-            browser.groupDirection = saved.groupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? .ascending
+            browser.groupDirection = saved.groupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? browser.iconGrouping.legacyDirection
         }
         let settings = ExplorerSettingsValues(defaults: layoutDefaults)
         settings.apply(to: self, includeLayout: saved == nil)
@@ -263,7 +263,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             if let raw = saved?.companionViewMode, let mode = FileBrowser.ViewMode(rawValue: raw) { companion?.browser.viewMode = mode }
             if let size = saved?.companionIconSize { companion?.browser.iconSize = CGFloat(size) }
             if let raw = saved?.companionIconGrouping { companion?.browser.iconGrouping = FileBrowser.IconGrouping(rawValue: raw) ?? .none }
-            companion?.browser.groupDirection = saved?.companionGroupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? .ascending
+            if let companion {
+                companion.browser.groupDirection = saved?.companionGroupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? companion.browser.iconGrouping.legacyDirection
+            }
             companion?.refresh()
         }
         paneSplit.splitView.isVertical = saved?.paneVertical ?? true

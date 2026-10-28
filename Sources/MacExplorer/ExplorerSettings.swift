@@ -17,6 +17,9 @@ extension SortField {
 }
 
 extension FileGrouping {
+    // Before direction was persisted, date groups were newest first and other groups ascending.
+    var legacyDirection: FileGroupDirection { self == .dateModified ? .descending : .ascending }
+
     var title: String {
         switch self {
         case .none: "None"
@@ -46,10 +49,10 @@ struct ExplorerSettingsValues {
         let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] : nil
         return FileGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? fallback.rawValue) ?? .none
     }
-    func groupDirection(for folder: URL?, fallback: FileGroupDirection = .ascending) -> FileGroupDirection {
+    func groupDirection(for folder: URL?, fallback: FileGroupDirection? = nil) -> FileGroupDirection {
         guard rememberFolderLayout,
-              let saved = defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] else { return fallback }
-        return FileGroupDirection(rawValue: saved["groupDirection"] as? String ?? "") ?? .ascending
+              let saved = defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] else { return fallback ?? grouping(for: folder).legacyDirection }
+        return FileGroupDirection(rawValue: saved["groupDirection"] as? String ?? "") ?? grouping(for: folder).legacyDirection
     }
     var appearance: NSAppearance? {
         switch theme {

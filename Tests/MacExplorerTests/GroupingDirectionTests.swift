@@ -280,4 +280,30 @@ struct GroupingDirectionTests {
             #expect(controller.companion?.browser.groupDirection == .ascending)
         }
     }
+
+    @Test func legacyDateLayoutsKeepNewestFirstUntilAnExplicitDirectionIsSaved() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, iconGrouping: "dateModified", companionIconGrouping: "dateModified")
+        try withDirectionWindow(saved: legacy) { controller, defaults in
+            #expect(controller.browser.groupDirection == .descending)
+            #expect(controller.companion?.browser.groupDirection == .descending)
+            let values = ExplorerSettingsValues(defaults: defaults)
+            defaults.set([fixture.root.path: ["group": "dateModified"]], forKey: "folderLayouts")
+            #expect(values.groupDirection(for: fixture.root, fallback: .ascending) == .descending)
+            controller.browser.iconGrouping = .dateModified
+            controller.browser.groupDirection = .ascending
+            values.saveGrouping(from: controller.browser, folder: fixture.root)
+            #expect(values.groupDirection(for: fixture.root) == .ascending)
+            defaults.set("dateModified", forKey: "defaultIconGrouping")
+            defaults.set(false, forKey: "rememberFolderLayout")
+            #expect(values.groupDirection(for: nil) == .descending)
+        }
+        var explicit = legacy
+        explicit.groupDirection = "ascending"
+        explicit.companionGroupDirection = "ascending"
+        try withDirectionWindow(saved: explicit) { controller, _ in
+            #expect(controller.browser.groupDirection == .ascending)
+            #expect(controller.companion?.browser.groupDirection == .ascending)
+        }
+    }
 }
