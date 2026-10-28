@@ -3,11 +3,22 @@ import ExplorerCore
 import Darwin
 
 @MainActor
+final class PaneSearchField: NSSearchField {
+    var activate: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        activate?()
+        return true
+    }
+}
+
+@MainActor
 final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldDelegate {
     let browser = FileBrowser()
     var options = BrowseOptions()
     let address = AddressBar()
-    private let search = NSSearchField()
+    private let search = PaneSearchField()
     private let layouts = NSPopUpButton()
     private let reader = DirectoryReader()
     private var task: Task<Void, Never>?
@@ -53,6 +64,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         }
         let navigation = address
         search.placeholderString = "Search second pane"; search.setAccessibilityLabel("Search second pane")
+        search.activate = { [weak self] in self?.activate?() }
         search.delegate = self; search.sendsSearchStringImmediately = true
         layouts.setAccessibilityLabel("Second pane layout")
         for mode in FileBrowser.ViewMode.allCases { layouts.addItem(withTitle: mode.rawValue.capitalized); layouts.lastItem?.representedObject = mode.rawValue }
