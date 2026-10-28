@@ -97,13 +97,16 @@
   "portingMethod": "Hand-written Swift/AppKit views. XAML is source reference only; no generator, XAML renderer, JSON manifest, or managed runtime participates in building or running the app.",
   "viewPorts": [
     {
-      "source": "src/Files.App/UserControls/Toolbar.xaml",
+      "source": [
+        "src/Files.App/UserControls/Toolbar.xaml",
+        "src/Files.App/UserControls/Toolbar.xaml.cs"
+      ],
       "destination": [
         "Sources/MacExplorer/FilesCommandBar.swift",
         "Sources/MacExplorer/ExplorerWindow.swift",
         "Sources/MacExplorer/LayoutPicker.swift"
       ],
-      "adaptation": "Hand-written AppKit command groups with native Liquid Glass, validated overflow actions, customization menus, and a native layout popover for supported commands."
+      "adaptation": "Hand-written AppKit command groups with native Liquid Glass, validated overflow actions, customization menus, and a native layout popover for supported commands. Stable native command IDs preserve order and visibility within the existing context/base groups. Per-command context menus provide customization, removal, and earlier/later movement; More stays reachable. Legacy hidden-title preferences migrate to IDs. Existing bars read shared preferences before mutations so one window does not overwrite another window's changes. Target-dependent overflow validation runs when preparing a menu, after window construction. The Windows context taxonomy and full command catalog are not ported."
     },
     {
       "source": [
@@ -192,6 +195,17 @@
       "vendored": false,
       "destinations": ["Sources/MacExplorer/AddressBar.swift"],
       "adaptation": "Breadcrumb folder tab gestures route through the native app's existing tab placement and focus policy."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/ViewModels/Settings/ToolbarCustomizationViewModel.cs",
+        "src/Files.App/Data/Items/ToolbarItemSettingsEntry.cs",
+        "src/Files.App/Services/Settings/AppearanceSettingsService.cs"
+      ],
+      "vendored": false,
+      "destinations": ["Sources/MacExplorer/FilesCommandBar.swift"],
+      "adaptation": "Native command order and visibility use stable IDs and existing AppKit groups. The native customization slice supports per-command removal and movement and restoring defaults; it does not reproduce the upstream command catalog or icon/label editor."
     }
   ]
 }

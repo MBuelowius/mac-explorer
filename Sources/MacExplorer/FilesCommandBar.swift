@@ -3,7 +3,7 @@ import AppKit
 /// AppKit port of Files.App/UserControls/Toolbar.xaml and Toolbar.xaml.cs.
 /// The vendored XAML remains the source reference; command execution belongs to ExplorerWindow.
 @MainActor
-final class FilesCommandBar: NSView {
+final class FilesCommandBar: NSView, NSMenuDelegate {
     var chooseLayout: ((NSView) -> Void)?
 
     enum CommandID: String, CaseIterable {
@@ -95,6 +95,7 @@ final class FilesCommandBar: NSView {
         // These are state snapshots, not responder-chain commands. AppKit must not
         // re-enable a disabled Cut/Paste/Rename when opening dynamic overflow.
         overflowMenu.autoenablesItems = false
+        overflowMenu.delegate = self
         let contextMenu = NSMenu(title: "Command Bar")
         contextMenu.addItem(withTitle: "Customize Toolbar…", action: #selector(customize(_:)), keyEquivalent: "").target = self
         menu = contextMenu
@@ -138,6 +139,7 @@ final class FilesCommandBar: NSView {
     }
 
     func update(hasLocation: Bool, selectionCount: Int, canPaste: Bool, isOperating: Bool) {
+        synchronizeCustomization()
         lastState = (hasLocation, selectionCount, canPaste, isOperating)
         for index in commands.indices {
             let id = commands[index].id
@@ -167,6 +169,9 @@ final class FilesCommandBar: NSView {
     }
 
     func makeCustomizationMenu() -> NSMenu {
+        if synchronizeCustomization() {
+            update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
+        }
         let menu = NSMenu(title: "Visible Commands")
         menu.autoenablesItems = false
         var previousContext: Bool?
@@ -184,6 +189,7 @@ final class FilesCommandBar: NSView {
     }
     @objc private func customize(_ sender: Any?) { showCustomizationMenu(relativeTo: self) }
     @objc private func toggleCommand(_ sender: NSMenuItem) {
+        synchronizeCustomization()
         guard let raw = sender.representedObject as? String, let id = CommandID(rawValue: raw), id != .more else { return }
         if hiddenCommands.contains(id) { hiddenCommands.remove(id) } else { hiddenCommands.insert(id) }
         customizationChanged()
@@ -209,6 +215,15 @@ final class FilesCommandBar: NSView {
         }
         hiddenCommands.remove(.more)
         saveCustomization()
+    }
+
+    @discardableResult
+    private func synchronizeCustomization() -> Bool {
+        let order = defaults.stringArray(forKey: Self.orderKey)
+        let hidden = defaults.stringArray(forKey: Self.hiddenKey)
+        guard order != commands.map({ $0.id.rawValue }) || hidden.map(Set.init) != Set(hiddenCommands.map(\.rawValue)) else { return false }
+        loadCustomization()
+        return true
     }
 
     private func applyOrder(_ order: [CommandID]) {
@@ -257,12 +272,14 @@ final class FilesCommandBar: NSView {
     }
 
     @objc private func removeCommand(_ sender: NSMenuItem) {
+        synchronizeCustomization()
         guard let raw = sender.representedObject as? String, let id = CommandID(rawValue: raw), id != .more else { return }
         hiddenCommands.insert(id)
         customizationChanged()
     }
 
     @objc private func moveCommand(_ sender: NSMenuItem) {
+        synchronizeCustomization()
         guard let raw = sender.representedObject as? String,
               let index = commands.firstIndex(where: { $0.id.rawValue == raw }),
               sender.tag == -1 || sender.tag == 1 else { return }
@@ -372,13 +389,28 @@ final class FilesCommandBar: NSView {
                     item.submenu = menu.copy() as? NSMenu
                     item.action = nil
                 }
-            } else if let validator = item.target as? NSMenuItemValidation {
-                item.isEnabled = item.isEnabled && validator.validateMenuItem(item)
             }
             overflowMenu.addItem(item)
         }
         if !overflowMenu.items.isEmpty { overflowMenu.addItem(.separator()) }
         overflowMenu.addItem(withTitle: "Customize Toolbar…", action: #selector(customize(_:)), keyEquivalent: "").target = self
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === overflowMenu else { return }
+        validateOverflowActions()
+    }
+
+    private func validateOverflowActions() {
+        // Layout can run before the owning window has finished constructing its panes.
+        for item in overflowMenu.items {
+            guard let id = item.representedObject as? String,
+                  let command = commands.first(where: { $0.id.rawValue == id }) else { continue }
+            item.isEnabled = command.button.isEnabled
+            if item.submenu == nil, let validator = item.target as? NSMenuItemValidation {
+                item.isEnabled = item.isEnabled && validator.validateMenuItem(item)
+            }
+        }
     }
 
     @objc private func showMenu(_ sender: NSButton) {
@@ -395,6 +427,7 @@ final class FilesCommandBar: NSView {
 
     @objc private func showOverflow(_ sender: NSButton) {
         rebuildOverflow()
+        validateOverflowActions()
         overflowMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
     }
 }

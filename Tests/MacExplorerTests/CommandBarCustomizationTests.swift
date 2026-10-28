@@ -7,9 +7,11 @@ private final class CommandBarActionRecorder: NSObject, NSMenuItemValidation {
     var rejectCopy = false
     var copies = 0
     var previewToggles = 0
+    var validationCalls = 0
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        !rejectCopy || item.action != #selector(copy(_:))
+        validationCalls += 1
+        return !rejectCopy || item.action != #selector(copy(_:))
     }
 
     @objc func copy(_ sender: Any?) { copies += 1 }
@@ -51,6 +53,8 @@ private func commandButton(_ id: String, in bar: FilesCommandBar) throws -> NSBu
 
 @MainActor
 private func invokeCommandMenu(_ title: String, in menu: NSMenu) throws {
+    menu.delegate?.menuNeedsUpdate?(menu)
+    menu.update()
     let index = try #require(menu.items.firstIndex { $0.title == title })
     #expect(menu.items[index].isEnabled)
     menu.performActionForItem(at: index)
@@ -60,6 +64,48 @@ private func invokeCommandMenu(_ title: String, in menu: NSMenu) throws {
 struct CommandBarCustomizationTests {
     private let defaultOrder = ["new", "cut", "copy", "paste", "rename", "share", "trash",
                                 "selection", "sort", "filter", "layout", "preview", "dual-pane", "more"]
+
+    @Test func layoutDefersTargetValidationUntilMenuPreparation() throws {
+        try withCommandBarDefaults { defaults, _ in
+            let target = CommandBarActionRecorder()
+            target.rejectCopy = true
+            let bar = makeCommandBar(defaults: defaults, target: target, width: 40)
+            #expect(target.validationCalls == 0)
+            bar.menuNeedsUpdate(bar.overflowMenu)
+            #expect(target.validationCalls > 0)
+            #expect(bar.overflowMenu.items.first { $0.representedObject as? String == "copy" }?.isEnabled == false)
+            target.rejectCopy = false
+            bar.menuNeedsUpdate(bar.overflowMenu)
+            #expect(bar.overflowMenu.items.first { $0.representedObject as? String == "copy" }?.isEnabled == true)
+        }
+    }
+
+    @Test func separateBarsMergeOrderAndVisibilityInsteadOfOverwritingEachOther() throws {
+        try withCommandBarDefaults { defaults, suite in
+            let target = CommandBarActionRecorder()
+            let first = makeCommandBar(defaults: defaults, target: target)
+            let otherDefaults = try #require(UserDefaults(suiteName: suite))
+            let second = makeCommandBar(defaults: otherDefaults, target: target)
+            let stalePreviewMenu = try #require(commandButton("preview", in: second).menu)
+            try invokeCommandMenu("Move Earlier", in: try #require(commandButton("copy", in: first).menu))
+            try invokeCommandMenu("Remove", in: stalePreviewMenu)
+            let expected = ["new", "copy", "cut", "paste", "rename", "share", "trash",
+                            "selection", "sort", "filter", "layout", "preview", "dual-pane", "more"]
+            #expect(defaults.stringArray(forKey: "fileCommandOrder") == expected)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["preview"])
+            first.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
+            #expect(try commandButton("preview", in: first).isHidden)
+            try invokeCommandMenu("Remove", in: try #require(commandButton("copy", in: first).menu))
+            let reloaded = makeCommandBar(defaults: defaults, target: target)
+            #expect(defaults.stringArray(forKey: "fileCommandOrder") == expected)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["copy", "preview"])
+            #expect(try commandButton("preview", in: reloaded).isHidden)
+            #expect(try commandButton("copy", in: reloaded).isHidden)
+            try invokeCommandMenu("Restore Default Commands", in: second.makeCustomizationMenu())
+            #expect(defaults.stringArray(forKey: "fileCommandOrder") == defaultOrder)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == [])
+        }
+    }
 
     @Test func migratesLegacyTitlesToStableIDsAndReloadsTheSamePreferences() throws {
         try withCommandBarDefaults { defaults, suite in
@@ -93,7 +139,8 @@ struct CommandBarCustomizationTests {
                             "preview", "sort", "selection", "filter", "layout", "dual-pane", "more"]
             #expect(defaults.stringArray(forKey: "fileCommandOrder") == expected)
             #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["copy", "preview"])
-            #expect(Set(try #require(defaults.stringArray(forKey: "fileCommandOrder"))) == Set(defaultOrder))
+            let savedOrder = try #require(defaults.stringArray(forKey: "fileCommandOrder"))
+            #expect(Set(savedOrder) == Set(defaultOrder))
             #expect(bar.makeCustomizationMenu().items.compactMap { $0.representedObject as? String } == expected.filter { $0 != "more" })
             #expect(try !commandButton("paste", in: bar).isHidden)
             _ = makeCommandBar(defaults: defaults, target: target)
@@ -109,11 +156,14 @@ struct CommandBarCustomizationTests {
             defaults.set(["Paste", "Rename"], forKey: "hiddenFileCommands")
             let target = CommandBarActionRecorder()
             let bar = makeCommandBar(defaults: defaults, target: target)
+            let paste = try commandButton("paste", in: bar)
+            let rename = try commandButton("rename", in: bar)
+            let copy = try commandButton("copy", in: bar)
             #expect(defaults.stringArray(forKey: "fileCommandOrder") == defaultOrder)
             #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["paste", "rename"])
-            #expect(try commandButton("paste", in: bar).isHidden)
-            #expect(try commandButton("rename", in: bar).isHidden)
-            #expect(try !commandButton("copy", in: bar).isHidden)
+            #expect(paste.isHidden)
+            #expect(rename.isHidden)
+            #expect(!copy.isHidden)
         }
     }
 
@@ -205,6 +255,7 @@ struct CommandBarCustomizationTests {
                             "preview", "layout", "sort", "selection", "filter", "dual-pane", "more"]
             #expect(bar.overflowMenu.items.compactMap { $0.representedObject as? String } == expected)
             #expect(!bar.overflowMenu.autoenablesItems)
+            bar.menuNeedsUpdate(bar.overflowMenu)
             bar.overflowMenu.update()
             for id in ["copy", "new", "cut", "paste", "rename"] {
                 #expect(bar.overflowMenu.items.first { $0.representedObject as? String == id }?.isEnabled == false)
@@ -219,6 +270,7 @@ struct CommandBarCustomizationTests {
                 #expect(bar.overflowMenu.items.first { $0.representedObject as? String == id }?.isEnabled == false)
             }
             bar.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
+            bar.menuNeedsUpdate(bar.overflowMenu)
             #expect(!bar.overflowMenu.items.contains { $0.representedObject as? String == "trash" })
             #expect(bar.overflowMenu.items.first { $0.representedObject as? String == "copy" }?.isEnabled == false)
             target.rejectCopy = false
