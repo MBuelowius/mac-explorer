@@ -58,6 +58,22 @@ private func groupingLayoutButton(in view: NSView, mode: String) -> NSButton? {
 
 @Suite(.serialized) @MainActor
 struct CollectionGroupingTests {
+    @Test func companionLayoutControlTracksExternalChangesAndInitialState() throws {
+        _ = NSApplication.shared
+        let pane = CompanionPane()
+        pane.browser.viewMode = .tiles
+        pane.loadViewIfNeeded()
+        let popup = try #require(groupingPopup(in: pane.view, label: "Second pane layout"))
+        #expect(popup.selectedItem?.representedObject as? String == "tiles")
+        pane.browser.viewMode = .icons
+        #expect(popup.selectedItem?.representedObject as? String == "icons")
+        pane.browser.viewMode = .list
+        #expect(popup.selectedItem?.representedObject as? String == "list")
+        popup.selectItem(withTitle: "Details")
+        NSApp.sendAction(try #require(popup.action), to: popup.target, from: popup)
+        #expect(pane.browser.viewMode == .details)
+    }
+
     @Test func pickerReflectsTheActualLayoutAfterGroupingChangesIt() throws {
         try withGroupingWindow { controller, _ in
             controller.browser.viewMode = .details

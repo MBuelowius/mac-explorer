@@ -185,8 +185,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         didSet {
             guard isViewLoaded, viewMode != oldValue else { return }
             applyViewMode(previous: oldValue)
+            viewModeChanged?(viewMode)
         }
     }
+    var viewModeChanged: ((ViewMode) -> Void)?
 
     typealias IconGrouping = FileGrouping
 

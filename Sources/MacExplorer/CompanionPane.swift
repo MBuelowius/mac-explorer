@@ -68,6 +68,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         search.delegate = self; search.sendsSearchStringImmediately = true
         layouts.setAccessibilityLabel("Second pane layout")
         for mode in FileBrowser.ViewMode.allCases { layouts.addItem(withTitle: mode.rawValue.capitalized); layouts.lastItem?.representedObject = mode.rawValue }
+        layouts.selectItem(withTitle: browser.viewMode.rawValue.capitalized)
+        browser.viewModeChanged = { [weak self] mode in self?.layouts.selectItem(withTitle: mode.rawValue.capitalized) }
         layouts.target = self; layouts.action = #selector(changeLayout)
         let tools = NSStackView(views: [layouts, search]); tools.spacing = 8
         addChild(browser)
