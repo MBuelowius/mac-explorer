@@ -128,7 +128,7 @@
         "Sources/MacExplorer/FileProperties.swift",
         "Sources/MacExplorer/PropertiesHashRow.swift"
       ],
-      "adaptation": "NSTabView page with independent streaming checksum rows, comparison, cancellation and copy."
+      "adaptation": "NSTabView page with independent streaming checksum rows, comparison, cancellation and copy. Recognized unavailable iCloud files require explicit download consent for each operation, including comparison files. Selecting comparison URLs does not calculate hashes or let the native picker download them implicitly."
     },
     {
       "source": "src/Files.App/Views/Settings/LayoutPage.xaml",
@@ -173,6 +173,19 @@
   ],
   "swiftDestinationsBase": "repository root",
   "additionalBehaviorReferences": [
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": ["src/Files.App/ViewModels/Properties/HashesViewModel.cs"],
+      "vendored": false,
+      "destinations": [
+        "Sources/ExplorerCore/FileChecksum.swift",
+        "Sources/ExplorerCore/ChecksumReadPolicy.swift",
+        "Sources/MacExplorer/PropertiesHashRow.swift",
+        "Sources/MacExplorer/FileProperties.swift",
+        "Sources/MacExplorer/ChecksumSheet.swift"
+      ],
+      "adaptation": "Upstream skips hashes for online source files. The native adaptation asks before requesting a recognized iCloud download, preflights both comparison URLs before reading either, and checks current local availability immediately before opening contents. Direct synchronous checksum calls reject recognized unavailable content. Native operations invalidate stale prompts and results on cancellation, reselection or window closure. Download waiting is indeterminate; cancelling checksum work does not promise to cancel an already-requested macOS download. Availability uses public iCloud resource signals; detection for other file providers is not claimed."
+    },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
