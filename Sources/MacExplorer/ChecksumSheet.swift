@@ -167,6 +167,7 @@ final class ChecksumSheet: NSObject {
         let accessory = NSStackView(views: [field, progress, retry])
         accessory.orientation = .vertical; accessory.alignment = .leading; accessory.spacing = 8
         accessory.setFrameSize(NSSize(width: 420, height: 100))
+        accessory.widthAnchor.constraint(equalToConstant: 420).isActive = true
         field.widthAnchor.constraint(equalTo: accessory.widthAnchor).isActive = true
         alert.accessoryView = accessory
     }
