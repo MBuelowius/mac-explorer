@@ -129,6 +129,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         shell.view = NSView()
         shell.addChild(splits)
         search = NSSearchToolbarItem(itemIdentifier: .init("search"))
+        let primarySearch = PaneSearchField()
+        primarySearch.activate = { [weak self] in self?.secondaryIsActive = false; self?.validateCommands() }
+        search.searchField = primarySearch
         search.searchField.placeholderString = "Search this folder"
         search.searchField.delegate = self
         search.searchField.sendsSearchStringImmediately = true

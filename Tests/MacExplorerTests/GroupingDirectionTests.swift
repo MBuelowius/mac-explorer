@@ -54,6 +54,31 @@ private func directionPopup(in view: NSView, label: String) -> NSPopUpButton? {
 
 @Suite(.serialized) @MainActor
 struct GroupingDirectionTests {
+    @Test func emptyPrimarySearchFocusRoutesCommandsBackFromCompanion() throws {
+        let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
+        try withDirectionWindow { controller, _ in
+            controller.history.visit(fixture.root)
+            controller.browser.iconGrouping = .dateModified
+            let pane = CompanionPane()
+            pane.browser.iconGrouping = .name
+            controller.companion = pane
+            controller.search.searchField.isEnabled = true
+            let window = try #require(controller.window)
+            for _ in 0..<2 {
+                controller.secondaryIsActive = true
+                window.makeFirstResponder(nil)
+                #expect(window.makeFirstResponder(controller.search.searchField))
+                #expect(controller.search.searchField.stringValue.isEmpty)
+                #expect(!controller.secondaryIsActive)
+                let menu = controller.groupingMenu()
+                let descending = try #require(menu.items.first { $0.representedObject as? String == "descending" })
+                controller.changeGroupDirection(descending)
+                #expect(controller.browser.groupDirection == .descending)
+                #expect(pane.browser.groupDirection == .ascending)
+            }
+        }
+    }
+
     @Test(arguments: [FileBrowser.ViewMode.icons, .list, .tiles])
     func sectionDirectionKeepsSelectionCountsItemOrderAndFocus(_ mode: FileBrowser.ViewMode) throws {
         _ = NSApplication.shared
