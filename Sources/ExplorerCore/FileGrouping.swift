@@ -10,7 +10,7 @@ public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
 }
 
 public enum FileGrouping: String, CaseIterable, Codable, Sendable {
-    case none, kind, dateModified, name, size
+    case none, kind, dateModified, name, size, dateCreated
 
     public func sections(in entries: [FileEntry], direction: FileGroupDirection = .ascending, now: Date = Date(), calendar: Calendar = .current) -> [FileGroup] {
         guard !entries.isEmpty else { return [] }
@@ -32,18 +32,19 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             case .size:
                 // A directory's filesystem entry size does not describe its contents.
                 title = entry.isDirectory ? "Not calculated" : Self.sizeTitle(bytes: entry.size)
-            case .dateModified:
-                if entry.modified >= today { title = dateTitles[0] }
-                else if entry.modified >= yesterday { title = dateTitles[1] }
-                else if entry.modified >= week { title = dateTitles[2] }
-                else if entry.modified >= month { title = dateTitles[3] }
+            case .dateModified, .dateCreated:
+                let date = self == .dateCreated ? entry.created : entry.modified
+                if date >= today { title = dateTitles[0] }
+                else if date >= yesterday { title = dateTitles[1] }
+                else if date >= week { title = dateTitles[2] }
+                else if date >= month { title = dateTitles[3] }
                 else { title = dateTitles[4] }
             }
             groups[title, default: []].append(index)
         }
         let titles: [String]
         switch self {
-        case .dateModified:
+        case .dateModified, .dateCreated:
             // Upstream date ranks grow toward Today; ascending starts with the oldest bucket.
             titles = dateTitles.reversed().filter { groups[$0] != nil }
         case .size:

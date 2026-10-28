@@ -25,6 +25,7 @@ extension FileGrouping {
         case .none: "None"
         case .kind: "Kind"
         case .dateModified: "Date Modified"
+        case .dateCreated: "Date Created"
         case .name: "Name"
         case .size: "Size"
         }

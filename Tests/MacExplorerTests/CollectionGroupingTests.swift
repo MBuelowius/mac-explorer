@@ -168,8 +168,8 @@ struct CollectionGroupingTests {
             controller.companion = secondary
             let menu = controller.groupingMenu()
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
-            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size"])
-            #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size"])
+            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created"])
+            #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size", "dateCreated"])
             let name = try #require(menu.items.first { $0.representedObject as? String == "name" })
             menu.performActionForItem(at: menu.index(of: name))
             #expect(controller.browser.iconGrouping == .name)
@@ -191,7 +191,7 @@ struct CollectionGroupingTests {
             #expect(secondary.browser.iconGrouping == .size)
             #expect(secondary.browser.viewMode == .list)
             #expect(controller.browser.iconGrouping == .name)
-            let size = try #require(fields.last)
+            let size = try #require(fields.first { $0.representedObject as? String == "size" })
             _ = controller.validateMenuItem(size)
             #expect(size.state == .on)
             _ = controller.validateMenuItem(name)
