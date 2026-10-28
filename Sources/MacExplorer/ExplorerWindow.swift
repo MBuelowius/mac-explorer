@@ -208,7 +208,16 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             self.navigate(self.history.current ?? FileManager.default.homeDirectoryForCurrentUser, refresh: true)
         }
         address.invalid = { [weak self] in self?.showError($0) }
-        sidebar.navigate = { [weak self] url in if let url { self?.navigate(url) } else { self?.showHome() } }
+        sidebar.navigate = { [weak self] url in
+            guard let self else { return }
+            if let url {
+                if self.companion == nil { self.secondaryIsActive = false }
+                self.navigateInActivePane(url)
+            } else {
+                // The folder-only companion keeps its location when Home activates the primary dashboard.
+                self.showHome()
+            }
+        }
         sidebar.filterTag = { [weak self] tag in
             guard let self else { return }
             if self.commandLocation == nil { self.navigate(FileManager.default.homeDirectoryForCurrentUser) }
@@ -220,7 +229,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.home.navigate = { [weak self] in self?.navigate($0) }
         browser.selectionChanged = { [weak self] selected in
             guard let self else { return }
-            if let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.secondaryIsActive = false }
+            if self.secondaryIsActive, let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
+                self.secondaryIsActive = false
+                self.sidebar.select(self.history.current)
+            }
             if !self.secondaryIsActive {
                 self.inspector.update(selected, git: self.gitSnapshot)
                 if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(selected) }
@@ -412,7 +424,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             self.application.recordLocation(url)
                             self.search.searchField.stringValue = requested.query
                             self.address.current = url
-                            self.sidebar.select(url)
+                            if !self.secondaryIsActive { self.sidebar.select(url) }
                             self.address.finish()
                             self.window?.title = self.application.locationTitle(for: url)
                             self.application.refreshTabHeaders()
@@ -487,7 +499,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         sidebar.volumes = application.volumes
         sidebar.ejecting = application.ejecting
         sidebar.reload()
-        sidebar.select(history.current)
+        sidebar.select(commandLocation)
         if history.current == nil {
             browser.displayHome(application: application)
             browser.status.stringValue = "Home · \(application.cloudDrives.count) cloud locations · \(application.volumes.count) mounted drives"
@@ -686,12 +698,26 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
         pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
         var groupingFolder = location.standardizedFileURL
+        var sidebarLocation: URL?
         pane.primarySelection = { [weak self] in self?.browser.selected.map(\.url) ?? [] }
         pane.primaryLocation = { [weak self] in self?.history.current }
         pane.transfer = { [weak self] urls, destination, mode in self?.transfer(urls, to: destination, mode: mode) }
         pane.reportError = { [weak self] error in self?.showError(error) }
-        pane.changed = { [weak self] in self?.application.saveSession() }
-        pane.activate = { [weak self] in self?.secondaryIsActive = true; self?.validateCommands() }
+        pane.changed = { [weak self] in
+            guard let self else { return }
+            if self.secondaryIsActive {
+                if sidebarLocation != self.companion?.location { self.sidebar.select(self.companion?.location) }
+                self.validateCommands()
+            }
+            sidebarLocation = self.companion?.location
+            self.application.saveSession()
+        }
+        pane.activate = { [weak self] in
+            guard let self else { return }
+            if !self.secondaryIsActive { self.sidebar.select(self.companion?.location) }
+            self.secondaryIsActive = true
+            self.validateCommands()
+        }
         pane.browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
         pane.selectionChanged = { [weak self] entries in
             guard let self, self.secondaryIsActive else { return }
