@@ -267,21 +267,35 @@ struct SessionTabRestorationTests {
         #expect(application.sessionTabs(keyWindow: nil, mainWindow: nil).map(\.isSelected) == [true, false, false])
     }
 
-    @Test func conflictingFlagsPickFirstSelectionAndIgnoreActiveOnAnUnselectedTab() throws {
+    @Test func conflictingSelectionsFallBackToLastTabAndIgnoreUnselectedActiveMarkers() throws {
         let fixture = try SessionTabFixture(); defer { fixture.cleanup() }
         let a = UUID(), b = UUID()
         let tabs = [SavedTab(path: nil, options: BrowseOptions(), icons: false, group: a, isSelected: true),
                     SavedTab(path: nil, options: BrowseOptions(), icons: false, group: a, isSelected: true, isActive: true),
+                    SavedTab(path: nil, options: BrowseOptions(), icons: false, group: a, isSelected: false),
                     SavedTab(path: nil, options: BrowseOptions(), icons: false, group: b, isSelected: true, isActive: true),
                     SavedTab(path: nil, options: BrowseOptions(), icons: false, group: b, isSelected: false, isActive: true)]
         let application = fixture.application
         application.restoreSession(tabs)
-        #expect(application.selectedTabs[a] == application.controllers[0].id)
-        #expect(application.selectedTabs[b] == application.controllers[2].id)
-        #expect(application.activeTabID == application.controllers[2].id)
+        #expect(application.selectedTabs[a] == application.controllers[2].id)
+        #expect(application.selectedTabs[b] == application.controllers[3].id)
+        #expect(application.activeTabID == application.controllers[3].id)
         let saved = application.sessionTabs(keyWindow: nil, mainWindow: nil)
-        #expect(saved.map(\.isSelected) == [true, false, true, false])
-        #expect(saved.map(\.isActive) == [false, false, true, false])
+        #expect(saved.map(\.isSelected) == [false, false, true, true, false])
+        #expect(saved.map(\.isActive) == [false, false, false, true, false])
+    }
+
+    @Test func conflictingActiveMarkersFallBackToTheLastGroup() throws {
+        let fixture = try SessionTabFixture(); defer { fixture.cleanup() }
+        let groups = [UUID(), UUID(), UUID()]
+        let tabs = groups.enumerated().map { index, group in
+            SavedTab(path: nil, options: BrowseOptions(), icons: false, group: group,
+                     isSelected: true, isActive: index < 2)
+        }
+        let application = fixture.application
+        application.restoreSession(tabs)
+        #expect(application.activeTabID == application.controllers[2].id)
+        #expect(application.sessionTabs(keyWindow: nil, mainWindow: nil).map(\.isActive) == [false, false, true])
     }
 
     @Test func legacyTabsWithoutGroupIDsRemainOneOrderedGroup() throws {
@@ -314,8 +328,9 @@ struct SessionTabRestorationTests {
         let fixture = try SessionTabFixture(); defer { fixture.cleanup() }
         let completion = SessionCompletion()
         let observer = NotificationCenter.default.addObserver(forName: NSWindow.didMiniaturizeNotification, object: nil, queue: .main) { notification in
+            let window = notification.object as? NSWindow
             MainActor.assumeIsolated {
-                if let window = notification.object as? NSWindow, window === fixture.application.controllers.first?.window {
+                if window === fixture.application.controllers.first?.window {
                     completion.signal()
                 }
             }
@@ -344,8 +359,9 @@ struct SessionTabRestorationTests {
         fixture.closeSession()
         let restoredCompletion = SessionCompletion()
         let restoredObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMiniaturizeNotification, object: nil, queue: .main) { notification in
+            let window = notification.object as? NSWindow
             MainActor.assumeIsolated {
-                if let window = notification.object as? NSWindow, window === fixture.application.controllers.first?.window {
+                if window === fixture.application.controllers.first?.window {
                     restoredCompletion.signal()
                 }
             }

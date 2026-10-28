@@ -285,17 +285,15 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             restored.append((tab, controller))
         }
         var selections: [UUID: ExplorerWindow] = [:]
-        for item in restored {
-            let group = item.controller.group
-            if selections[group] == nil, item.tab.isSelected == true { selections[group] = item.controller }
-        }
-        // Older sessions have no selection flags; retain their last-tab fallback per group.
-        for item in restored.reversed() where selections[item.controller.group] == nil {
-            selections[item.controller.group] = item.controller
+        for (group, items) in Dictionary(grouping: restored, by: { $0.controller.group }) {
+            let marked = items.filter { $0.tab.isSelected == true }
+            // Missing or ambiguous selection metadata retains the legacy last-tab fallback.
+            selections[group] = (marked.count == 1 ? marked[0] : items.last!).controller
         }
         let selected = restored.filter { selections[$0.controller.group] === $0.controller }
-        let active = selected.first { $0.tab.isActive == true }
-            ?? selected.first { $0.controller.group == restored.last?.controller.group }
+        let activeMarkers = selected.filter { $0.tab.isActive == true }
+        let active = activeMarkers.count == 1 ? activeMarkers[0]
+            : selected.first { $0.controller.group == restored.last?.controller.group }
         for item in selected {
             selectWindow(item.controller.window!, activating: false)
             if item.tab.isMiniaturized == true { item.controller.window!.miniaturize(nil) }

@@ -175,6 +175,16 @@
   "additionalBehaviorReferences": [
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Helpers/Application/AppLifecycleHelper.cs",
+        "src/Files.App/ViewModels/MainPageViewModel.cs"
+      ],
+      "vendored": false,
+      "destinations": ["Sources/ExplorerCore/Navigation.swift", "Sources/MacExplorer/ExplorerApp.swift"],
+      "adaptation": "Preserves saved tab order and selected tab on relaunch. Native window groups store one selected tab per group, an active group and selected-window minimization; all controllers are created before foreground selection so asynchronous listings do not select a background tab. Missing or ambiguous markers use the legacy last-tab/last-group fallback. Malformed optional selection metadata is ignored without loosening validation of existing session fields. Native groups and minimization are macOS adaptations of the upstream saved selected-tab index."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": ["src/Files.App/ViewModels/Properties/HashesViewModel.cs"],
       "vendored": false,
       "destinations": [

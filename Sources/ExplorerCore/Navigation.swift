@@ -114,6 +114,37 @@ public struct SavedTab: Codable, Sendable {
     public var isSelected: Bool?
     public var isActive: Bool?
     public var isMiniaturized: Bool?
+    private enum CodingKeys: String, CodingKey {
+        case path, options, icons, group, companionPath, viewMode, iconGrouping, iconSize
+        case companionViewMode, companionOptions, companionIconSize, companionIconGrouping
+        case groupDirection, companionGroupDirection, paneVertical, windowFrame
+        case isSelected, isActive, isMiniaturized
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        path = try values.decodeIfPresent(String.self, forKey: .path)
+        options = try values.decode(BrowseOptions.self, forKey: .options)
+        icons = try values.decode(Bool.self, forKey: .icons)
+        group = try values.decodeIfPresent(UUID.self, forKey: .group)
+        companionPath = try values.decodeIfPresent(String.self, forKey: .companionPath)
+        viewMode = try values.decodeIfPresent(String.self, forKey: .viewMode)
+        iconGrouping = try values.decodeIfPresent(String.self, forKey: .iconGrouping)
+        iconSize = try values.decodeIfPresent(Double.self, forKey: .iconSize)
+        companionViewMode = try values.decodeIfPresent(String.self, forKey: .companionViewMode)
+        companionOptions = try values.decodeIfPresent(BrowseOptions.self, forKey: .companionOptions)
+        companionIconSize = try values.decodeIfPresent(Double.self, forKey: .companionIconSize)
+        companionIconGrouping = try values.decodeIfPresent(String.self, forKey: .companionIconGrouping)
+        groupDirection = try values.decodeIfPresent(String.self, forKey: .groupDirection)
+        companionGroupDirection = try values.decodeIfPresent(String.self, forKey: .companionGroupDirection)
+        paneVertical = try values.decodeIfPresent(Bool.self, forKey: .paneVertical)
+        windowFrame = try values.decodeIfPresent(String.self, forKey: .windowFrame)
+        // Selection metadata must not discard otherwise valid saved tabs.
+        isSelected = try? values.decodeIfPresent(Bool.self, forKey: .isSelected)
+        isActive = try? values.decodeIfPresent(Bool.self, forKey: .isActive)
+        isMiniaturized = try? values.decodeIfPresent(Bool.self, forKey: .isMiniaturized)
+    }
+
     public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil, isSelected: Bool? = nil, isActive: Bool? = nil, isMiniaturized: Bool? = nil) {
         self.path = path
         self.options = options
