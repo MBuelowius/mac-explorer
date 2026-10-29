@@ -28,6 +28,7 @@ extension FileGrouping {
         case .dateCreated: "Date Created"
         case .name: "Name"
         case .size: "Size"
+        case .tags: "Tag"
         }
     }
 }

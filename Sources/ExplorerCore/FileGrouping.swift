@@ -1,8 +1,15 @@
 import Foundation
 
-public struct FileGroup: Equatable, Sendable {
+public struct FileGroup: Identifiable, Equatable, Sendable {
+    public let id: String
     public let title: String
     public let indexes: [Int]
+
+    init(title: String, indexes: [Int], id: String? = nil) {
+        self.id = id ?? title
+        self.title = title
+        self.indexes = indexes
+    }
 }
 
 public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
@@ -10,7 +17,7 @@ public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
 }
 
 public enum FileGrouping: String, CaseIterable, Codable, Sendable {
-    case none, kind, dateModified, name, size, dateCreated
+    case none, kind, dateModified, name, size, dateCreated, tags
 
     public var isDate: Bool { self == .dateModified || self == .dateCreated }
 
@@ -21,6 +28,7 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
         let dateGrouping = isDate ? CalendarDateGrouping(now: now, calendar: calendar, locale: locale) : nil
         var dateRanks: [String: Int] = [:]
         var groups: [String: [Int]] = [:]
+        var titlesByKey: [String: String] = [:]
         for (index, entry) in entries.enumerated() {
             let title: String
             switch self {
@@ -32,34 +40,47 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             case .size:
                 // A directory's filesystem entry size does not describe its contents.
                 title = entry.isDirectory ? "Not calculated" : Self.sizeTitle(bytes: entry.size)
+            case .tags:
+                // Files uses the first stored UID. Finder exposes ordered names, so equal names coalesce.
+                title = entry.tags.first?.name ?? NSLocalizedString("Untagged", comment: "Group for items without Finder tags")
             case .dateModified, .dateCreated:
                 let date = self == .dateCreated ? entry.created : entry.modified
                 let label = dateGrouping!.label(for: date, unit: dateUnit)
                 title = label.title
                 dateRanks[title] = label.rank
             }
-            groups[title, default: []].append(index)
+            // A real tag named Untagged must remain distinct from the localized no-tag header.
+            let key = self == .tags ? entry.tags.first.map { "tag:\($0.name)" } ?? "untagged" : title
+            if groups[key] == nil { titlesByKey[key] = title }
+            groups[key, default: []].append(index)
         }
-        let titles: [String]
+        let keys: [String]
         switch self {
         case .dateModified, .dateCreated:
-            titles = groups.keys.sorted {
+            keys = groups.keys.sorted {
                 let left = dateRanks[$0]!, right = dateRanks[$1]!
                 return left == right ? $0 < $1 : left < right
             }
         case .size:
             // ShellViewModel.OrderGroups keeps folders before file ranges in either direction.
             let ranges = direction == .ascending ? Self.sizeTitles : Array(Self.sizeTitles.reversed())
-            titles = (["Not calculated"] + ranges).filter { groups[$0] != nil }
+            keys = (["Not calculated"] + ranges).filter { groups[$0] != nil }
         case .name:
-            titles = groups.keys.sorted {
+            keys = groups.keys.sorted {
                 let comparison = $0.localizedStandardCompare($1)
                 return comparison == .orderedSame ? $0 < $1 : comparison == .orderedAscending
             }
-        default: titles = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        case .tags:
+            keys = groups.keys.sorted {
+                let left = titlesByKey[$0]!, right = titlesByKey[$1]!
+                let comparison = left.localizedStandardCompare(right)
+                if comparison == .orderedSame { return left == right ? $0 < $1 : left < right }
+                return comparison == .orderedAscending
+            }
+        default: keys = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
-        let orderedTitles = direction == .ascending || self == .size ? titles : Array(titles.reversed())
-        return orderedTitles.map { FileGroup(title: $0, indexes: groups[$0]!) }
+        let orderedKeys = direction == .ascending || self == .size ? keys : Array(keys.reversed())
+        return orderedKeys.map { FileGroup(title: titlesByKey[$0]!, indexes: groups[$0]!, id: $0) }
     }
 
     // Files 37506839, GroupingHelper.cs:132-169 uses strict comparisons and these range labels.
