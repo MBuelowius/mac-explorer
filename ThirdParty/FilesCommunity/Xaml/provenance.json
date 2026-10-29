@@ -133,9 +133,10 @@
     {
       "source": "src/Files.App/Views/Settings/LayoutPage.xaml",
       "destination": [
-        "Sources/MacExplorer/ExplorerSettings.swift"
+        "Sources/MacExplorer/ExplorerSettings.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
       ],
-      "adaptation": "Native settings sections and controls for supported layout, sorting, grouping, visibility and column preferences."
+      "adaptation": "Native settings sections and controls for supported layout, sorting, grouping, visibility and column preferences. Destination layout and sort preferences remain request-local until the first accepted listing snapshot. Failed, cancelled or superseded navigation preserves the current folder's presentation; accepted partial listings commit preferences once. This is a native navigation consistency adaptation."
     },
     {
       "source": "src/Files.App/UserControls/TabBar/TabBar.xaml",
@@ -287,11 +288,18 @@
       "paths": [
         "src/Files.App/ViewModels/Settings/ToolbarCustomizationViewModel.cs",
         "src/Files.App/Data/Items/ToolbarItemSettingsEntry.cs",
-        "src/Files.App/Services/Settings/AppearanceSettingsService.cs"
+        "src/Files.App/Services/Settings/AppearanceSettingsService.cs",
+        "src/Files.App/Views/Settings/ToolbarCustomizationPage.xaml"
       ],
       "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/ViewModels/Settings/ToolbarCustomizationViewModel.cs": "MPL-2.0",
+        "src/Files.App/Data/Items/ToolbarItemSettingsEntry.cs": "MPL-2.0",
+        "src/Files.App/Services/Settings/AppearanceSettingsService.cs": "MIT",
+        "src/Files.App/Views/Settings/ToolbarCustomizationPage.xaml": "MPL-2.0"
+      },
       "destinations": ["Sources/MacExplorer/FilesCommandBar.swift"],
-      "adaptation": "Native command order and visibility use stable IDs and existing AppKit groups. The native customization slice supports per-command removal and movement and restoring defaults; it does not reproduce the upstream command catalog or icon/label editor."
+      "adaptation": "Native command order, visibility and per-command Show Icon/Show Label choices use stable IDs and existing AppKit groups. Native context menus apply preferences immediately, retain fixed command titles and SF Symbols, preserve edits from other windows and restore native defaults. A native last-representation guard keeps visible commands usable; upstream omits entries with both representations disabled. Fitting widths drive overflow, whose titles remain readable and whose configured image visibility uses the public macOS 27 API when available. The upstream command catalog, customization preview/session dialog, arbitrary text editor and icon picker are not reproduced. Nonvendored reference sources retain the license identifiers recorded in their own headers; the retained toolbar renderer remains MIT-licensed."
     }
   ]
 }

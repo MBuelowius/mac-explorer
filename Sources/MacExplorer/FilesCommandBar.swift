@@ -479,6 +479,10 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             item.tag = index
             item.representedObject = command.id.rawValue
             item.image = command.button.image
+            if #available(macOS 27.0, *) {
+                // AppKit can supply standard command images even when image is nil.
+                item.preferredImageVisibility = presentation(for: command.id).showIcon ? .visible : .hidden
+            }
             item.isEnabled = command.button.isEnabled
             if let menu = command.menu {
                 if command.id == .layout, chooseLayout != nil {

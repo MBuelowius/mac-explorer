@@ -322,7 +322,8 @@ struct CommandBarCustomizationTests {
                 #expect(try !commandButton(id, in: bar).isHidden)
             }
             #expect(try commandButton("new", in: bar).isHidden)
-            bar.frame.size.width = 100
+            let moreWidth = max(32, ceil(try commandButton("more", in: bar).fittingSize.width))
+            bar.frame.size.width = 16 + 12 + moreWidth + overflowWidth + 4
             bar.needsLayout = true
             bar.layoutSubtreeIfNeeded()
             #expect(try !commandButton("more", in: bar).isHidden)
@@ -464,9 +465,11 @@ struct CommandBarCustomizationTests {
         try withCommandBarDefaults { defaults, _ in
             defaults.set(["copy", "preview"], forKey: "fileCommandPresentation")
             let bar = makeCommandBar(defaults: defaults, target: CommandBarActionRecorder())
-            #expect(try commandButton("new", in: bar).title == "New")
-            #expect(try commandButton("copy", in: bar).title == "")
-            #expect(try commandButton("copy", in: bar).image != nil)
+            let new = try commandButton("new", in: bar)
+            let copy = try commandButton("copy", in: bar)
+            #expect(new.title == "New")
+            #expect(copy.title.isEmpty)
+            #expect(copy.image != nil)
             #expect(defaults.dictionary(forKey: "fileCommandPresentation")?.count == defaultOrder.count)
         }
     }
@@ -574,6 +577,8 @@ struct CommandBarCustomizationTests {
             bar.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
             try invokeCommandMenu("Show Label", in: try #require(commandButton("copy", in: bar).menu))
             try invokeCommandMenu("Show Icon", in: try #require(commandButton("copy", in: bar).menu))
+            let renderedCopy = try commandButton("copy", in: bar)
+            #expect(renderedCopy.image == nil)
             try invokeCommandMenu("Remove", in: try #require(commandButton("trash", in: bar).menu))
             for button in commandBarButtons(in: bar) where !button.isHidden {
                 #expect(button.frame.width >= max(32, ceil(button.fittingSize.width)))
@@ -581,16 +586,19 @@ struct CommandBarCustomizationTests {
             let wideOrder = bar.makeCustomizationMenu().items.compactMap { $0.representedObject as? String }
             bar.frame.size.width = 40
             bar.update(hasLocation: true, selectionCount: 1, canPaste: false, isOperating: true)
+            #expect(renderedCopy.image == nil)
             bar.menuNeedsUpdate(bar.overflowMenu)
             let overflowIDs = bar.overflowMenu.items.compactMap { $0.representedObject as? String }
             #expect(overflowIDs == wideOrder.filter { $0 != "trash" } + ["more"])
             let copy = try #require(bar.overflowMenu.items.first { $0.representedObject as? String == "copy" })
             #expect(copy.title == "Copy")
-            #expect(copy.image == nil)
+            if #available(macOS 27.0, *) { #expect(copy.preferredImageVisibility == .hidden) }
+            else { #expect(copy.image == nil) }
             #expect(copy.isEnabled)
             let overflowDualPane = try #require(bar.overflowMenu.items.first { $0.representedObject as? String == "dual-pane" })
             #expect(overflowDualPane.title == "Dual Pane")
             #expect(overflowDualPane.image === dualPane.image)
+            if #available(macOS 27.0, *) { #expect(overflowDualPane.preferredImageVisibility == .visible) }
             for id in ["new", "cut", "paste", "rename"] {
                 #expect(bar.overflowMenu.items.first { $0.representedObject as? String == id }?.isEnabled == false)
             }
