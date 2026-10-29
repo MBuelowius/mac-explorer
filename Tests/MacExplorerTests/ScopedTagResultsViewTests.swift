@@ -108,7 +108,7 @@ struct ScopedTagResultsViewTests {
         #expect(state.fail(CocoaError(.fileReadNoPermission), for: a.id) == false)
         #expect(state == pending)
         fixture.view.display(state)
-        #expect(fixture.view.statusField.stringValue == "Searching indexed candidates…")
+        #expect(fixture.view.statusField.stringValue == "Searching indexed items…")
         state.succeed(Self.result(), for: b.id)
         fixture.view.display(state)
         #expect(fixture.view.table.numberOfRows == 2)
@@ -122,8 +122,8 @@ struct ScopedTagResultsViewTests {
         func inspect() {
             fixture.view.display(state)
             statuses.append(fixture.view.statusField.stringValue)
-            #expect(fixture.view.coverageField.stringValue.contains("Spotlight indexing"))
-            #expect(fixture.view.coverageField.stringValue.contains("not a complete filesystem search"))
+            #expect(fixture.view.coverageField.stringValue.contains("Search covers indexed items in the selected folders"))
+            #expect(fixture.view.coverageField.stringValue.contains("can omit matches"))
         }
         inspect()
         let loading = try state.begin(tag: "Work", roots: Self.roots)
@@ -133,15 +133,16 @@ struct ScopedTagResultsViewTests {
         let excluded = try state.begin(tag: "Work", roots: Self.roots)
         state.succeed(Self.result(exclusions: [.unavailableMetadata: 1]), for: excluded.id)
         inspect()
-        #expect(fixture.view.coverageField.stringValue.contains("partial indexed candidates"))
+        #expect(fixture.view.coverageField.stringValue.contains("Partial results."))
         let capped = try state.begin(tag: "Work", roots: Self.roots)
         state.succeed(Self.result(completion: .candidateLimitReached), for: capped.id)
         inspect()
-        #expect(fixture.view.coverageField.stringValue.contains("inspections, not gathering or snapshot memory"))
+        #expect(fixture.view.coverageField.stringValue.contains("3 index entries were not checked."))
+        #expect(!fixture.view.coverageField.stringValue.contains("snapshot memory"))
         let empty = try state.begin(tag: "Work", roots: Self.roots)
         state.succeed(Self.result(urls: []), for: empty.id)
         inspect()
-        #expect(fixture.view.statusField.stringValue.contains("No matches among inspected indexed candidates."))
+        #expect(fixture.view.statusField.stringValue.contains("No matches among the indexed items checked."))
         #expect(fixture.view.table.numberOfRows == 0)
         let failed = try state.begin(tag: "Work", roots: Self.roots)
         state.fail(CocoaError(.fileReadNoPermission), for: failed.id)
@@ -163,10 +164,10 @@ struct ScopedTagResultsViewTests {
         for result in [Self.result(urls: [], completion: .candidateLimitReached),
                        Self.result(urls: [], exclusions: [.symbolicLink: 2])] {
             fixture.view.display(try Self.finished(result))
-            #expect(fixture.view.statusField.stringValue.contains("No matches among inspected indexed candidates."))
-            #expect(fixture.view.coverageField.stringValue.contains("partial indexed candidates"))
+            #expect(fixture.view.statusField.stringValue.contains("No matches among the indexed items checked."))
+            #expect(fixture.view.coverageField.stringValue.contains("Partial results."))
             #expect(fixture.view.statusField.stringValue.contains(result.completion == .candidateLimitReached
-                ? "Candidate inspection limit reached." : "Finished with excluded candidates."))
+                ? "Search limit reached. Some indexed items were not checked." : "Search finished with excluded items."))
         }
     }
 
@@ -179,7 +180,7 @@ struct ScopedTagResultsViewTests {
                          .nonlocalVolume: 5, .symbolicLink: 6, .unavailableMetadata: 7, .metadataReadFailed: 8]
         )
         fixture.view.display(try Self.finished(result))
-        let coverage = fixture.view.coverageField.stringValue
+        let coverage = try #require(fixture.view.coverageField.toolTip)
         #expect(coverage.contains("Matches: 2. Inspected candidates: 32. Snapshot results: 50. Duplicate URLs: 3. Known uninspected snapshot candidates: 9."))
         for text in ["missing result URL: 1", "invalid result URL: 2", "outside selected roots: 3",
                      "ubiquitous item: 4", "nonlocal volume: 5", "symbolic link: 6",
@@ -234,7 +235,8 @@ struct ScopedTagResultsViewTests {
                 #expect(field.frame.minX >= 0)
                 #expect(field.frame.maxX <= fixture.view.scroll.contentSize.width + 1)
                 #expect(field.maximumNumberOfLines == 0)
-                #expect(field.lineBreakMode == .byCharWrapping)
+                #expect(field.lineBreakMode == (field === fixture.view.statusField || field === fixture.view.coverageField
+                    ? .byWordWrapping : .byCharWrapping))
                 #expect(!field.isHidden)
             }
             for index in 1..<fields.count { #expect(fields[index].frame.minY >= fields[index - 1].frame.maxY) }

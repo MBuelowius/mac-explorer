@@ -54,13 +54,14 @@ private final class ScopedTagURLCell: NSTableCellView {
                             height: Self.height(path.stringValue, font: path.font!, width: width))
     }
 
-    static func height(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
+    static func height(_ text: String, font: NSFont, width: CGFloat,
+                       lineBreakMode: NSLineBreakMode = .byCharWrapping) -> CGFloat {
         let cell = NSTextFieldCell(textCell: text)
         cell.font = font
         cell.wraps = true
         cell.isScrollable = false
         cell.usesSingleLineMode = false
-        cell.lineBreakMode = .byCharWrapping
+        cell.lineBreakMode = lineBreakMode
         return ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, width),
                                                   height: .greatestFiniteMagnitude)).height) + 2
     }
@@ -88,8 +89,7 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
     private var rowWidth: CGFloat = 0
     private var urls: [URL] { state.result?.urls ?? [] }
 
-    private static let indexingLimit = "Spotlight indexing, permissions, exclusions and volume support can omit matches. This is not a complete filesystem search."
-    private static let inspectionLimit = "The candidate cap bounds inspections, not gathering or snapshot memory."
+    private static let indexingLimit = "Search covers indexed items in the selected folders. Indexing, permissions and excluded locations can omit matches."
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -111,6 +111,8 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
             document.addSubview(field)
         }
         tagField.font = .systemFont(ofSize: 13, weight: .semibold)
+        statusField.lineBreakMode = .byWordWrapping
+        coverageField.lineBreakMode = .byWordWrapping
         coverageField.textColor = .secondaryLabelColor
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("url"))
@@ -149,12 +151,13 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
             "Selected folders:\n" + $0.roots.map(\.path).joined(separator: "\n")
         } ?? ""
         statusField.textColor = .labelColor
-        var coverage = [Self.indexingLimit, Self.inspectionLimit]
+        var coverage = [Self.indexingLimit]
+        coverageField.toolTip = nil
         switch state.phase {
         case .idle:
             statusField.stringValue = "Choose a tag and folders to begin."
         case .loading:
-            statusField.stringValue = "Searching indexed candidates…"
+            statusField.stringValue = "Searching indexed items…"
         case .cancelled:
             statusField.stringValue = "Search cancelled."
         case .failed(let message):
@@ -163,17 +166,23 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
         case .finished(let result):
             switch result.completion {
             case .candidateLimitReached:
-                statusField.stringValue = "Candidate inspection limit reached."
+                statusField.stringValue = "Search limit reached. Some indexed items were not checked."
             case .finishedGathering:
                 statusField.stringValue = result.exclusions.isEmpty
-                    ? "Finished inspecting indexed candidates." : "Finished with excluded candidates."
+                    ? "Search finished." : "Search finished with excluded items."
             }
             if result.urls.isEmpty {
-                statusField.stringValue += "\nNo matches among inspected indexed candidates."
+                statusField.stringValue += "\nNo matches among the indexed items checked."
             }
-            coverage.insert(result.coverage == .indexedCandidates
-                ? "Coverage: indexed candidates." : "Coverage: partial indexed candidates.", at: 0)
-            coverage.append("Matches: \(result.urls.count). Inspected candidates: \(result.candidateMetadataReadCount). Snapshot results: \(result.snapshotResultCount). Duplicate URLs: \(result.duplicateURLCount). Known uninspected snapshot candidates: \(result.unreadSnapshotCandidateCount).")
+            let partial = result.coverage == .partialIndexedCandidates ? "Partial results. " : ""
+            let matches = result.urls.count == 1 ? "1 match" : "\(result.urls.count) matches"
+            let checked = result.candidateMetadataReadCount == 1 ? "1 index entry" : "\(result.candidateMetadataReadCount) index entries"
+            coverage.insert("\(partial)\(matches). \(checked) checked.", at: 0)
+            if result.unreadSnapshotCandidateCount > 0 {
+                let unchecked = result.unreadSnapshotCandidateCount == 1 ? "1 index entry was" : "\(result.unreadSnapshotCandidateCount) index entries were"
+                coverage.insert("\(unchecked) not checked.", at: 1)
+            }
+            var details = ["Matches: \(result.urls.count). Inspected candidates: \(result.candidateMetadataReadCount). Snapshot results: \(result.snapshotResultCount). Duplicate URLs: \(result.duplicateURLCount). Known uninspected snapshot candidates: \(result.unreadSnapshotCandidateCount)."]
             let reasons: [(TagMetadataQuery.Exclusion, String)] = [
                 (.missingResultURL, "missing result URL"), (.invalidResultURL, "invalid result URL"),
                 (.outsideRoots, "outside selected roots"), (.ubiquitousItem, "ubiquitous item"),
@@ -183,7 +192,8 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
             let exclusions = reasons.compactMap { reason, name in
                 result.exclusions[reason].map { "\(name): \($0)" }
             }
-            if !exclusions.isEmpty { coverage.append("Excluded candidates — " + exclusions.joined(separator: "; ") + ".") }
+            if !exclusions.isEmpty { details.append("Excluded candidates — " + exclusions.joined(separator: "; ") + ".") }
+            coverageField.toolTip = details.joined(separator: "\n")
         }
         coverageField.stringValue = coverage.joined(separator: "\n")
         table.reloadData()
@@ -201,7 +211,8 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
         for field in [tagField, rootsField, statusField, coverageField] {
             field.isHidden = field.stringValue.isEmpty
             if field.isHidden { continue }
-            let height = ScopedTagURLCell.height(field.stringValue, font: field.font!, width: textWidth)
+            let height = ScopedTagURLCell.height(field.stringValue, font: field.font!, width: textWidth,
+                                                lineBreakMode: field.lineBreakMode)
             field.frame = NSRect(x: 12, y: y, width: textWidth, height: height)
             y += height + 8
         }
