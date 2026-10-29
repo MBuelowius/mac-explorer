@@ -1289,5 +1289,5 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func windowWillEnterFullScreen(_ notification: Notification) { leaveCompactOverlay() }
     func windowDidEnterFullScreen(_ notification: Notification) { updateChromeAlignment() }
     func windowDidExitFullScreen(_ notification: Notification) { updateChromeAlignment(); application.saveSession() }
-    func windowWillClose(_ notification: Notification) { companion?.stop(); headerTabs.stopTracking(); listingTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); application.remove(self) }
+    func windowWillClose(_ notification: Notification) { address.cancelPendingWork(); companion?.stop(); headerTabs.stopTracking(); listingTask?.cancel(); generation = UUID(); searchTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); application.remove(self) }
 }

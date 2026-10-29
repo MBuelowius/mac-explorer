@@ -158,7 +158,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         source.setEventHandler { [weak self] in Task { @MainActor in self?.refresh() } }
         source.setCancelHandler { Darwin.close(descriptor) }; source.resume(); watcher = source
     }
-    func stop() { task?.cancel(); generation = UUID(); watcher?.cancel(); watcher = nil }
+    func stop() { task?.cancel(); generation = UUID(); watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
     func releaseVolume(_ url: URL) { if location?.isWithin(url) == true { stop() } }
     func volumeRemoved(_ url: URL) { if location?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) } }
     func focusSearch() { view.window?.makeFirstResponder(search); activate?() }

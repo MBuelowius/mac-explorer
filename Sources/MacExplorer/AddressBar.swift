@@ -89,9 +89,12 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     private let locations = NSPopUpButton(frame: .zero, pullsDown: true)
     private let editButton = NSButton(image: NSImage(systemSymbolName: "pencil", accessibilityDescription: "Edit folder path")!, target: nil, action: nil)
     private let reader = DirectoryReader()
+    lazy var readFolders: @Sendable (URL, Bool) async throws -> [URL] = { [reader] url, showHidden in
+        try await reader.childFolders(in: url, showHidden: showHidden)
+    }
     private var completionTask: Task<Void, Never>?
     private var submissionTask: Task<Void, Never>?
-    private var folderTasks: [URL: Task<Void, Never>] = [:]
+    private(set) var folderTasks: [URL: Task<Void, Never>] = [:]
     private var childFolders: [URL: [URL]] = [:]
     private var folderErrors: [URL: String] = [:]
     private var menus: [URL: NSMenu] = [:]
@@ -111,10 +114,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     var current: URL? {
         didSet {
             if oldValue?.path != current?.path {
-                completionTask?.cancel()
-                submissionTask?.cancel()
-                folderTasks.values.forEach { $0.cancel() }
-                folderTasks = [:]
+                cancelPendingWork()
                 childFolders = [:]
                 folderErrors = [:]
                 rebuildBreadcrumbs()
@@ -243,6 +243,15 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         rebuildBreadcrumbs()
     }
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    func cancelPendingWork() {
+        completionTask?.cancel()
+        completionTask = nil
+        submissionTask?.cancel()
+        submissionTask = nil
+        folderTasks.values.forEach { $0.cancel() }
+        folderTasks = [:]
+    }
 
     override func layout() {
         super.layout()
@@ -492,9 +501,9 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     private func loadFolders(_ url: URL) {
         guard folderTasks[url] == nil else { return }
         let showHidden = (window?.windowController as? ExplorerWindow)?.options.showHidden ?? false
-        folderTasks[url] = Task { [weak self, reader] in
+        folderTasks[url] = Task { [weak self, readFolders] in
             do {
-                let folders = try await reader.childFolders(in: url, showHidden: showHidden)
+                let folders = try await readFolders(url, showHidden)
                 guard !Task.isCancelled, let self else { return }
                 self.childFolders[url] = folders
                 self.folderErrors[url] = nil
