@@ -263,9 +263,9 @@ struct GroupingDirectionTests {
             let pane = try #require(controller.companion)
             pane.stop()
             #expect(pane.browser.groupDirection == .descending)
-            pane.adaptLayout?([], fixture.root)
+            pane.restoreGrouping?(fixture.root)
             #expect(pane.browser.groupDirection == .descending)
-            pane.adaptLayout?([], other)
+            pane.restoreGrouping?(other)
             #expect(pane.browser.groupDirection == .ascending)
             #expect(controller.browser.groupDirection == .descending)
             pane.browser.iconGrouping = .none
