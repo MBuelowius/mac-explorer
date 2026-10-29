@@ -28,6 +28,7 @@ private func withGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow,
     application.delegate = delegate
     let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
     defer {
+        defer { withExtendedLifetime(delegate) {} }
         controller.companion?.stop()
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
@@ -56,6 +57,7 @@ private func groupingLayoutButton(in view: NSView, mode: String) -> NSButton? {
     return nil
 }
 
+extension AppKitWindowTests {
 @Suite(.serialized) @MainActor
 struct CollectionGroupingTests {
     @Test func companionLayoutControlTracksExternalChangesAndInitialState() throws {
@@ -278,4 +280,5 @@ struct CollectionGroupingTests {
             #expect(controller.companion?.browser.iconGrouping == FileGrouping.none)
         }
     }
+}
 }

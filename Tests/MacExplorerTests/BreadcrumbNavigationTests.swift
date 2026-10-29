@@ -69,12 +69,16 @@ private final class BreadcrumbActionRecorder: NSObject {
     #expect(recorder.activations == [.newTab, .currentPane])
 }
 
+extension AppKitWindowTests {
 @Test @MainActor func breadcrumbsRouteToTheirOwnPaneOrTheTabOpenerAndIgnoreCurrentFolder() {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
     let delegate = ExplorerApp()
     application.delegate = delegate
-    defer { application.delegate = previousDelegate }
+    defer {
+        defer { withExtendedLifetime(delegate) {} }
+        application.delegate = previousDelegate
+    }
     let primary = AddressBar(frame: .zero)
     let secondary = AddressBar(frame: .zero)
     primary.current = URL(fileURLWithPath: "/breadcrumb-tests/primary/child")
@@ -115,7 +119,10 @@ private final class BreadcrumbActionRecorder: NSObject {
     let previousDelegate = application.delegate
     let delegate = ExplorerApp()
     application.delegate = delegate
-    defer { application.delegate = previousDelegate }
+    defer {
+        defer { withExtendedLifetime(delegate) {} }
+        application.delegate = previousDelegate
+    }
     let address = AddressBar(frame: NSRect(x: 0, y: 0, width: 250, height: 32))
     address.current = URL(fileURLWithPath: "/breadcrumb-tests/parent/child")
     address.layoutSubtreeIfNeeded()
@@ -158,4 +165,5 @@ private final class BreadcrumbActionRecorder: NSObject {
     currentMenu.performActionForItem(at: 2)
     #expect(visits == [parent, hidden, parent])
     #expect(tabs == [hidden, parent])
+}
 }

@@ -3,12 +3,16 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
+extension AppKitWindowTests {
 @Test @MainActor func nativeHistoryMenusKeepItemsStableDuringAccessibilityUpdates() throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
     let delegate = ExplorerApp()
     application.delegate = delegate
-    defer { application.delegate = previousDelegate }
+    defer {
+        defer { withExtendedLifetime(delegate) {} }
+        application.delegate = previousDelegate
+    }
     let address = AddressBar(frame: .zero)
     var history = NavigationHistory()
     history.visit(URL(fileURLWithPath: "/a"))
@@ -45,7 +49,10 @@ import Testing
     let previousDelegate = application.delegate
     let delegate = ExplorerApp()
     application.delegate = delegate
-    defer { application.delegate = previousDelegate }
+    defer {
+        defer { withExtendedLifetime(delegate) {} }
+        application.delegate = previousDelegate
+    }
     let primary = AddressBar(frame: .zero)
     let secondary = AddressBar(frame: .zero)
     var primaryHistory = NavigationHistory()
@@ -71,4 +78,5 @@ import Testing
     firstMenu.performActionForItem(at: 0)
     #expect(primarySelections == 1)
     #expect(secondarySelections == 1)
+}
 }

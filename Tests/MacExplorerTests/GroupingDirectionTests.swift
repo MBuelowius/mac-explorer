@@ -31,6 +31,7 @@ private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefault
     let window = try #require(controller.window)
     controller.companion?.stop()
     defer {
+        defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
         controller.headerTabs.stopTracking()
@@ -52,6 +53,7 @@ private func directionPopup(in view: NSView, label: String) -> NSPopUpButton? {
     return nil
 }
 
+extension AppKitWindowTests {
 @Suite(.serialized) @MainActor
 struct GroupingDirectionTests {
     @Test func emptyPrimarySearchFocusRoutesCommandsBackFromCompanion() throws {
@@ -331,4 +333,5 @@ struct GroupingDirectionTests {
             #expect(controller.companion?.browser.groupDirection == .ascending)
         }
     }
+}
 }

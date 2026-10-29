@@ -13,6 +13,7 @@ private func withSortingWindow(_ body: (ExplorerWindow) throws -> Void) rethrows
     let controller = ExplorerWindow()
     controller.options = BrowseOptions()
     defer {
+        defer { withExtendedLifetime(delegate) {} }
         controller.companion?.stop()
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
@@ -23,6 +24,7 @@ private func withSortingWindow(_ body: (ExplorerWindow) throws -> Void) rethrows
     try body(controller)
 }
 
+extension AppKitWindowTests {
 @Suite(.serialized) @MainActor
 struct SortingMenuTests {
     @Test func nativeMenuDispatchAndCheckmarksFollowTheActivePane() throws {
@@ -137,4 +139,5 @@ struct SortingMenuTests {
         #expect(selections.map { $0.0 } == [.tags, .tags])
         #expect(selections.map { $0.1 } == [true, false])
     }
+}
 }

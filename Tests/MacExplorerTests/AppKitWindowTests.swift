@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-// Async navigation fixtures retain NSApplication.delegate and standard preferences across await.
+// Synchronous and asynchronous fixtures share the process delegate and standard preferences.
 @Suite(.serialized) @MainActor
 struct AppKitWindowTests {
     static func temporaryRoot(_ name: String) throws -> URL {
