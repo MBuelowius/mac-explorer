@@ -32,6 +32,7 @@ private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (Explore
     let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
     defer {
+        defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
         controller.headerTabs.stopTracking()

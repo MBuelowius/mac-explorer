@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import ExplorerCore
 
-// Authored for the calendar-unit slice; UNRUN by instruction.
 private let dateGroupLocale = Locale(identifier: "en_US")
 
 private func dateGroupCalendar(_ zone: String = "UTC", firstWeekday: Int = 2) -> Calendar {
@@ -135,7 +134,9 @@ func calendarSectionsKeepIndependentItemOrderFolderPartitionAndBothDateFields(_ 
     let old = groupDate(2024, 8, 4), recent = groupDate(2025, 7, 1), now = groupDate(2026, 10, 28)
     let urls = try [fixture.file("item10.txt"), fixture.folder("Folder"), fixture.file("item2.txt"), fixture.file("recent.txt")]
     let entries = try urls.enumerated().map { index, url in
-        try FileManager.default.setAttributes([.creationDate: index == 3 ? recent : old, .modificationDate: index == 3 ? old : recent], ofItemAtPath: url.path)
+        // Setting an older modification date can clamp birth time; set birth time last.
+        try FileManager.default.setAttributes([.modificationDate: index == 3 ? old : recent], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.creationDate: index == 3 ? recent : old], ofItemAtPath: url.path)
         let entry = try FileEntry(url: url)
         try #require(entry.created == (index == 3 ? recent : old))
         try #require(entry.modified == (index == 3 ? old : recent))

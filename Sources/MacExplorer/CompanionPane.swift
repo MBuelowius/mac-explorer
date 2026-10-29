@@ -18,6 +18,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     let browser = FileBrowser()
     var options = BrowseOptions()
     var tagSelectionActive = false
+    var restoreGrouping: ((URL) -> Void)?
     let address = AddressBar()
     private let search = PaneSearchField()
     private let layouts = NSPopUpButton()
@@ -126,6 +127,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 try await reader.read(url, options: requested) { snapshot in
                     await MainActor.run {
                         guard let self, self.generation == token else { return }
+                        if self.location?.standardizedFileURL != url.standardizedFileURL { self.restoreGrouping?(url) }
                         if !self.hasLocation {
                             self.history = NavigationHistory(initialLocation: .folder(url))
                             self.hasLocation = true

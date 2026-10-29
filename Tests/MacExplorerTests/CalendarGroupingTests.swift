@@ -3,7 +3,6 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
-// Authored for the calendar-unit slice; UNRUN by instruction.
 @MainActor
 private func calendarPopup(in view: NSView, label: String) -> NSPopUpButton? {
     if let popup = view as? NSPopUpButton, popup.accessibilityLabel() == label { return popup }
@@ -20,7 +19,7 @@ private func selectCalendarValue(_ raw: String, in popup: NSPopUpButton) throws 
 }
 
 @MainActor
-private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: (ExplorerWindow, UserDefaults) throws -> Void) async throws {
+private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: @MainActor (ExplorerWindow, UserDefaults) async throws -> Void) async throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
     let previousTabs = UserDefaults.standard.object(forKey: "tabs")
@@ -32,6 +31,7 @@ private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (User
     application.delegate = delegate
     let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
     defer {
+        defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
         controller.headerTabs.stopTracking()
@@ -52,12 +52,68 @@ private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (User
         _ = try #require(pane.location)
         pane.stop()
     }
-    try body(controller, defaults)
+    try await body(controller, defaults)
 }
 
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct CalendarGroupingTests {
+    @Test func companionRestoresDestinationUnitBeforeItsFirstPartialListing() async throws {
+        let root = try AppKitWindowTests.temporaryRoot("CalendarPartial-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let initial = root.appendingPathComponent("Initial", isDirectory: true)
+        let destination = root.appendingPathComponent("Day", isDirectory: true)
+        try FileManager.default.createDirectory(at: initial, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        var dates = Calendar(identifier: .gregorian)
+        dates.timeZone = .current
+        for index in 0..<300 {
+            let file = destination.appendingPathComponent("item\(index).txt")
+            try Data([65]).write(to: file)
+            let date = try #require(dates.date(from: DateComponents(year: 2000, month: 1, day: index % 3 + 1, hour: 12)))
+            try FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: file.path)
+        }
+        let saved = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: initial.path,
+                             iconGrouping: "dateModified", companionViewMode: "list", companionIconGrouping: "dateCreated",
+                             groupDateUnit: "month", companionGroupDateUnit: "year")
+        try await withCalendarGroupingWindow(saved: saved, configure: { defaults in
+            defaults.set([destination.path: ["group": "dateCreated", "groupDateUnit": "day", "groupDirection": "descending"]], forKey: "folderLayouts")
+        }) { controller, _ in
+            let pane = try #require(controller.companion)
+            controller.secondaryIsActive = true
+            #expect(pane.browser.groupDateUnit == .year)
+            let previousSelection = pane.browser.selectionChanged
+            let previousChanged = pane.changed, previousError = pane.reportError
+            let (finished, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
+            var snapshots: [Int] = []
+            defer {
+                pane.browser.selectionChanged = previousSelection
+                pane.changed = previousChanged
+                pane.reportError = previousError
+                continuation.finish()
+            }
+            pane.browser.selectionChanged = { [weak pane] selected in
+                previousSelection?(selected)
+                guard let pane, pane.location == destination else { return }
+                snapshots.append(pane.browser.entries.count)
+                #expect(pane.browser.groupDateUnit == .day)
+                #expect(pane.browser.iconGrouping == .dateCreated && pane.browser.groupDirection == .descending)
+                #expect(pane.browser.numberOfSections(in: pane.browser.collection) == 3)
+                #expect(controller.browser.groupDateUnit == .month)
+            }
+            pane.changed = { [weak pane] in
+                previousChanged?()
+                if pane?.location == destination { continuation.yield(()); continuation.finish() }
+            }
+            pane.reportError = { continuation.finish(throwing: $0) }
+            pane.navigate(destination)
+            for try await _ in finished { break }
+            try Task.checkCancellation()
+            #expect(snapshots == [250, 300])
+            #expect(controller.saved.companionGroupDateUnit == "day")
+        }
+    }
+
     @Test func dateMenusSelectTheFieldAndUnitOnlyInTheActivePane() async throws {
         let root = try AppKitWindowTests.temporaryRoot("CalendarMenus-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -236,7 +292,7 @@ struct CalendarGroupingTests {
                 #expect(roundTrip.companionGroupDateUnit == expectedCompanion.rawValue)
                 let next = root.appendingPathComponent("Next")
                 defaults.set([next.path: ["group": "dateCreated", "groupDateUnit": "month"]], forKey: "folderLayouts")
-                pane.adaptLayout?([], next)
+                pane.restoreGrouping?(next)
                 #expect(pane.browser.groupDateUnit == .month)
                 #expect(controller.browser.groupDateUnit == expectedPrimary)
                 controller.history.visit(root.appendingPathComponent("Primary"))

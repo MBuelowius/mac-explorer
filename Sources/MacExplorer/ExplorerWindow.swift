@@ -763,7 +763,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.openFile = { [weak self] in self?.open($0) }
         pane.preview = { [weak self] in self?.quickLook(nil) }
         pane.rename = { [weak self] in self?.renameItem(nil) }
-        pane.adaptLayout = { [weak self, weak pane] entries, url in
+        pane.restoreGrouping = { [weak self, weak pane] url in
             guard let self, let pane else { return }
             if groupingFolder != url.standardizedFileURL {
                 pane.browser.iconGrouping = ExplorerSettingsValues(defaults: self.layoutDefaults).grouping(for: url, fallback: pane.browser.iconGrouping)
@@ -771,6 +771,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 pane.browser.groupDateUnit = ExplorerSettingsValues(defaults: self.layoutDefaults).groupDateUnit(for: url)
                 groupingFolder = url.standardizedFileURL
             }
+        }
+        pane.adaptLayout = { [weak self, weak pane] entries, url in
+            guard let self, let pane else { return }
             self.applyAdaptiveLayout(to: pane.browser, entries: entries, folder: url)
         }
         pane.receiveDrop = { [weak self] urls, destination, flags, mask in
