@@ -88,7 +88,7 @@ struct CreationGroupingTests {
             pane.options.sort = .size
             let primaryOptions = controller.options
             let companionOptions = pane.options
-            let menu = controller.groupingMenu()
+            let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
             let titles = ["None", "Kind", "Date Modified", "Name", "Size", "Date Created"]
             let raws = ["none", "kind", "dateModified", "name", "size", "dateCreated"]
@@ -151,7 +151,7 @@ struct CreationGroupingTests {
             let tabs = try #require(content.subviews.compactMap { $0 as? NSTabView }.first)
             let layout = try #require(tabs.tabViewItems.first { $0.identifier as? String == "Layout" }?.view)
             let popup = try #require(creationGroupingPopup(in: layout, label: "Group by:"))
-            let fields = controller.groupingMenu().items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
+            let fields = fileGroupingMenu(target: controller).items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
             #expect(popup.itemTitles == fields.map(\.title))
             #expect(popup.itemArray.compactMap { $0.representedObject as? String } == fields.compactMap { $0.representedObject as? String })
             #expect(popup.selectedItem?.representedObject as? String == "dateCreated")

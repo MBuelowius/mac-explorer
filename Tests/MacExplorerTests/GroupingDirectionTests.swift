@@ -70,7 +70,7 @@ struct GroupingDirectionTests {
                 #expect(window.makeFirstResponder(controller.search.searchField))
                 #expect(controller.search.searchField.stringValue.isEmpty)
                 #expect(!controller.secondaryIsActive)
-                let menu = controller.groupingMenu()
+                let menu = fileGroupingMenu(target: controller)
                 let descending = try #require(menu.items.first { $0.representedObject as? String == "descending" })
                 controller.changeGroupDirection(descending)
                 #expect(controller.browser.groupDirection == .descending)
@@ -147,7 +147,7 @@ struct GroupingDirectionTests {
             controller.companion = secondary
             let primaryOptions = controller.options
             let secondaryOptions = secondary.options
-            let menu = controller.groupingMenu()
+            let menu = fileGroupingMenu(target: controller)
             let directions = menu.items.filter { $0.action == #selector(ExplorerWindow.changeGroupDirection(_:)) }
             #expect(directions.map(\.title) == ["Group Ascending", "Group Descending"])
             #expect(directions.allSatisfy { $0.target === controller })
@@ -205,7 +205,7 @@ struct GroupingDirectionTests {
         try withDirectionWindow { controller, _ in
             controller.history.visit(fixture.root)
             controller.browser.groupDirection = .descending
-            let menu = controller.groupingMenu()
+            let menu = fileGroupingMenu(target: controller)
             let ascending = try #require(menu.items.first { $0.action == #selector(ExplorerWindow.changeGroupDirection(_:)) })
             #expect(!controller.validateMenuItem(ascending))
             controller.changeGroupDirection(ascending)

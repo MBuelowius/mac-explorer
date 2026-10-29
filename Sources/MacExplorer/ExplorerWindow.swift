@@ -323,7 +323,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 item.representedObject = mode.rawValue; item.target = self
             }
             let grouping = NSMenuItem(title: "Group By", action: nil, keyEquivalent: "")
-            grouping.submenu = groupingMenu()
+            grouping.submenu = fileGroupingMenu(target: self)
             menu.addItem(grouping)
             menu.addItem(.separator())
             menu.addItem(withTitle: "Dual Pane", action: #selector(toggleDualPane(_:)), keyEquivalent: "").target = self
@@ -871,31 +871,6 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             grouping = FileBrowser.IconGrouping.allCases[sender.tag]
         }
         groupFiles(by: grouping)
-    }
-    func groupingMenu() -> NSMenu {
-        let menu = NSMenu(title: "Group By")
-        for (index, grouping) in FileBrowser.IconGrouping.allCases.enumerated() {
-            let item = menu.addItem(withTitle: grouping.title, action: #selector(changeIconGrouping(_:)), keyEquivalent: "")
-            item.representedObject = grouping.rawValue
-            item.tag = index
-            item.target = self
-            if grouping.isDate {
-                let units = NSMenu(title: grouping.title)
-                for unit in FileGroupDateUnit.allCases {
-                    let choice = units.addItem(withTitle: unit.title, action: #selector(changeDateGrouping(_:)), keyEquivalent: "")
-                    choice.representedObject = ["group": grouping.rawValue, "unit": unit.rawValue]
-                    choice.target = self
-                }
-                item.submenu = units
-            }
-        }
-        menu.addItem(.separator())
-        for (title, direction) in [("Group Ascending", FileGroupDirection.ascending), ("Group Descending", .descending)] {
-            let item = menu.addItem(withTitle: title, action: #selector(changeGroupDirection(_:)), keyEquivalent: "")
-            item.representedObject = direction.rawValue
-            item.target = self
-        }
-        return menu
     }
     @objc func changeDateGrouping(_ sender: NSMenuItem) {
         guard let selection = sender.representedObject as? [String: String],

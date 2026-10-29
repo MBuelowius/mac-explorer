@@ -231,6 +231,7 @@
         "Sources/ExplorerCore/Navigation.swift",
         "Sources/MacExplorer/FileBrowser.swift",
         "Sources/MacExplorer/FileGroupHeader.swift",
+        "Sources/MacExplorer/FileGroupingMenu.swift",
         "Sources/MacExplorer/ExplorerApp.swift",
         "Sources/MacExplorer/ExplorerWindow.swift",
         "Sources/MacExplorer/LayoutPicker.swift",

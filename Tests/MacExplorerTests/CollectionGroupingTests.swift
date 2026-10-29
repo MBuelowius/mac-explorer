@@ -166,7 +166,7 @@ struct CollectionGroupingTests {
             secondary.browser.viewMode = .list
             secondary.browser.iconGrouping = .dateModified
             controller.companion = secondary
-            let menu = controller.groupingMenu()
+            let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
             #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created"])
             #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size", "dateCreated"])
@@ -221,7 +221,7 @@ struct CollectionGroupingTests {
             let tabs = try #require(content.subviews.compactMap { $0 as? NSTabView }.first)
             let layout = try #require(tabs.tabViewItems.first { $0.identifier as? String == "Layout" }?.view)
             let popup = try #require(groupingPopup(in: layout, label: "Group by:"))
-            #expect(popup.itemTitles == controller.groupingMenu().items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }.map(\.title))
+            #expect(popup.itemTitles == fileGroupingMenu(target: controller).items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }.map(\.title))
             let values = ExplorerSettingsValues(defaults: defaults)
             #expect(values.grouping(for: fixture.root) == .none)
             for (index, raw) in ["none", "kind", "dateModified", "name", "size"].enumerated() {

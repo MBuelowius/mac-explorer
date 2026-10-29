@@ -58,6 +58,44 @@ private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (User
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct CalendarGroupingTests {
+    @Test func applicationViewMenuContainsAndRoutesEveryDateUnit() async throws {
+        let root = try AppKitWindowTests.temporaryRoot("CalendarMainMenu-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: root.path)
+        try await withCalendarGroupingWindow(saved: saved) { controller, _ in
+            let previousMain = NSApp.mainMenu, previousWindows = NSApp.windowsMenu, previousServices = NSApp.servicesMenu
+            defer {
+                NSApp.mainMenu = previousMain
+                NSApp.windowsMenu = previousWindows
+                NSApp.servicesMenu = previousServices
+            }
+            controller.history.visit(root)
+            controller.application.installMenus()
+            let view = try #require(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+            let grouping = try #require(view.item(withTitle: "Group By")?.submenu)
+            let pane = try #require(controller.companion)
+            for secondary in [false, true] {
+                controller.secondaryIsActive = secondary
+                let inactive = secondary ? controller.browser : pane.browser
+                let unchanged = inactive.groupDateUnit
+                for field in [FileGrouping.dateModified, .dateCreated] {
+                    let units = try #require(grouping.item(withTitle: field.title)?.submenu)
+                    #expect(units.items.map(\.title) == ["Year", "Month", "Day"])
+                    for (item, unit) in zip(units.items, FileGroupDateUnit.allCases) {
+                        #expect(item.target == nil)
+                        let action = try #require(item.action)
+                        #expect(action == #selector(ExplorerWindow.changeDateGrouping(_:)))
+                        #expect(NSApp.sendAction(action, to: controller, from: item))
+                        #expect(controller.commandBrowser.iconGrouping == field)
+                        #expect(controller.commandBrowser.groupDateUnit == unit)
+                        #expect(inactive.groupDateUnit == unchanged)
+                        #expect(controller.validateMenuItem(item) && item.state == .on)
+                    }
+                }
+            }
+        }
+    }
+
     @Test func companionRestoresDestinationUnitBeforeItsFirstPartialListing() async throws {
         let root = try AppKitWindowTests.temporaryRoot("CalendarPartial-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -132,7 +170,7 @@ struct CalendarGroupingTests {
                 let untouchedUnit = inactive.groupDateUnit, untouchedGroup = inactive.iconGrouping
                 let direction = active.groupDirection
                 for grouping in [FileGrouping.dateModified, .dateCreated] {
-                    let menu = controller.groupingMenu()
+                    let menu = fileGroupingMenu(target: controller)
                     let parent = try #require(menu.items.first { $0.representedObject as? String == grouping.rawValue })
                     let submenu = try #require(parent.submenu)
                     #expect(submenu.items.map(\.title) == ["Year", "Month", "Day"])
@@ -150,7 +188,7 @@ struct CalendarGroupingTests {
                         #expect(stored["groupDateUnit"] as? String == unit.rawValue)
                     }
                 }
-                let other = try #require(controller.groupingMenu().items.first { $0.representedObject as? String == "dateModified" }?.submenu?.items.first)
+                let other = try #require(fileGroupingMenu(target: controller).items.first { $0.representedObject as? String == "dateModified" }?.submenu?.items.first)
                 _ = controller.validateMenuItem(other)
                 #expect(other.state == .off)
             }

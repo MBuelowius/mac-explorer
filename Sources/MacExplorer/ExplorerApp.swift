@@ -97,7 +97,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    private func installMenus() {
+    func installMenus() {
         let main = NSMenu()
         let app = NSMenu(title: "Mac Explorer")
         app.addItem(withTitle: "About Mac Explorer", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
@@ -170,14 +170,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             view.addItem(withTitle: title, action: #selector(ExplorerWindow.chooseLayout(_:)), keyEquivalent: key).representedObject = raw
         }
         view.addItem(withTitle: "Choose Layout…", action: #selector(ExplorerWindow.showLayoutPicker(_:)), keyEquivalent: "")
-        let grouping = NSMenu(title: "Group By")
-        for field in FileGrouping.allCases {
-            grouping.addItem(withTitle: field.title, action: #selector(ExplorerWindow.changeIconGrouping(_:)), keyEquivalent: "").representedObject = field.rawValue
-        }
-        grouping.addItem(.separator())
-        for (title, direction) in [("Group Ascending", FileGroupDirection.ascending), ("Group Descending", .descending)] {
-            grouping.addItem(withTitle: title, action: #selector(ExplorerWindow.changeGroupDirection(_:)), keyEquivalent: "").representedObject = direction.rawValue
-        }
+        let grouping = fileGroupingMenu(target: nil)
         let groupingItem = NSMenuItem(title: "Group By", action: nil, keyEquivalent: "")
         groupingItem.submenu = grouping
         view.addItem(groupingItem)
