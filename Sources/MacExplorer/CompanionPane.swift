@@ -23,10 +23,16 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     private let search = PaneSearchField()
     private let layouts = NSPopUpButton()
     private let reader = DirectoryReader()
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
     private var watcherLocation: URL?
+    private var installedWatcherCallback: (@MainActor () -> Task<Void, Never>)?
+    // A live installation is observable without relying on DispatchSource event timing.
+    var watcherInstallation: (location: URL, generation: UUID, callback: @MainActor () -> Task<Void, Never>)? {
+        guard let watcher, !watcher.isCancelled, let watcherLocation, let installedWatcherCallback else { return nil }
+        return (watcherLocation, watcherGeneration, installedWatcherCallback)
+    }
     private var generation = UUID()
     private var history = NavigationHistory()
     private var hasLocation = false
@@ -149,19 +155,30 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                     }
                 }
             } catch is CancellationError { return }
-            catch { guard let self, self.generation == token else { return }; self.browser.status.stringValue = error.localizedDescription; self.reportError?(error) }
+            catch {
+                guard let self, self.generation == token else { return }
+                if let retained = self.location,
+                   self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
+                    self.watch(retained)
+                }
+                self.browser.status.stringValue = error.localizedDescription
+                self.reportError?(error)
+            }
         }
     }
     private func watch(_ url: URL) {
         watcher?.cancel()
+        watcher = nil
         let callback = watcherRefreshCallback(for: url) { [weak self] in self?.refresh() }
         let descriptor = Darwin.open(url.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
+        guard descriptor >= 0 else { watcherLocation = nil; return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
         source.setEventHandler { MainActor.assumeIsolated { _ = callback() } }
         source.setCancelHandler { Darwin.close(descriptor) }; source.resume(); watcher = source
+        installedWatcherCallback = callback
     }
     func watcherRefreshCallback(for url: URL, refresh: @escaping @MainActor () -> Void) -> @MainActor () -> Task<Void, Never> {
+        installedWatcherCallback = nil
         watcherGeneration = UUID()
         watcherLocation = url.standardizedFileURL
         let watcherToken = watcherGeneration

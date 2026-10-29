@@ -45,14 +45,20 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     let id = UUID()
     var options = BrowseOptions()
     private let reader = DirectoryReader()
-    private var listingTask: Task<Void, Never>?
+    private(set) var listingTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var generation = UUID()
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
     private var watcherLocation: URL?
+    private var installedWatcherCallback: (@MainActor () -> Task<Void, Never>)?
+    // This observes a resumed source and its real callback, not delivery of a native event.
+    var watcherInstallation: (location: URL, generation: UUID, callback: @MainActor () -> Task<Void, Never>)? {
+        guard let watcher, !watcher.isCancelled, let watcherLocation, let installedWatcherCallback else { return nil }
+        return (watcherLocation, watcherGeneration, installedWatcherCallback)
+    }
     private let gitReader = GitRepository()
-    private var gitTask: Task<Void, Never>?
+    private(set) var gitTask: Task<Void, Never>?
     private var gitTimer: Timer?
     private var selectAfterListing: [URL] = []
     private var gitSnapshot: GitSnapshot?
@@ -456,8 +462,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             self.search.searchField.placeholderString = "Search this folder"
                             self.search.searchField.toolTip = "Search in \(url.path)"
                             self.search.searchField.isEnabled = true
-                            self.installWatcher(url)
                             self.startGitUpdates()
+                        }
+                        if self.watcher == nil || self.watcherLocation != url.standardizedFileURL {
+                            self.installWatcher(url)
                         }
                         self.skipped = snapshot.skipped
                         self.loading = !snapshot.finished
@@ -481,6 +489,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             catch {
                 guard let self, self.generation == token else { return }
                 self.loading = false
+                if let retained = self.history.current,
+                   self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
+                    self.installWatcher(retained)
+                }
                 self.browser.status.stringValue = "Cannot open \(url.path): \(error.localizedDescription)"
                 if self.history.current == nil { self.browser.message.stringValue = "Cannot open this location.\nChoose Open Folder to select an accessible folder."; self.browser.message.isHidden = false }
                 self.showError(error)
@@ -573,17 +585,20 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     private func installWatcher(_ url: URL) {
         watcher?.cancel()
+        watcher = nil
         let callback = watcherRefreshCallback(for: url) { [weak self] in self?.refresh(nil) }
         let descriptor = Darwin.open(url.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
+        guard descriptor >= 0 else { watcherLocation = nil; return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
         source.setEventHandler { MainActor.assumeIsolated { _ = callback() } }
         source.setCancelHandler { Darwin.close(descriptor) }
         source.resume()
         watcher = source
+        installedWatcherCallback = callback
     }
 
     func watcherRefreshCallback(for url: URL, refresh: @escaping @MainActor () -> Void) -> @MainActor () -> Task<Void, Never> {
+        installedWatcherCallback = nil
         watcherGeneration = UUID()
         watcherLocation = url.standardizedFileURL
         let watcherToken = watcherGeneration

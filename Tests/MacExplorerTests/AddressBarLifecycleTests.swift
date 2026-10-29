@@ -1,4 +1,5 @@
 import AppKit
+import ExplorerCore
 import Testing
 @testable import MacExplorer
 
@@ -80,6 +81,7 @@ private final class AddressBarLifecycleFixture {
     private let preferences: [(String, Any?)]
     private var addresses: [AddressBar] = []
     private var tasks: [Task<Void, Never>] = []
+    private var recoveryRoots: [URL] = []
     var controllers: [ExplorerWindow] = []
     var panes: [CompanionPane] = []
     private(set) var standardLocationRequests = 0
@@ -91,13 +93,19 @@ private final class AddressBarLifecycleFixture {
         previousDelegate = application.delegate
         let standardKeys = [
             "tabs", "favorites", "recent", "recentFolders",
-            "home.widgets.hidden", "home.widgets.order", "sidebar.sections.hidden", "sidebar.sections.order"
+            "home.widgets.hidden", "home.widgets.order", "sidebar.sections.hidden", "sidebar.sections.order",
+            "tagNames", "tagColors", "adaptiveLayout", "adaptiveFolderLayouts"
         ]
         preferences = standardKeys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: "rememberFolderLayout")
         UserDefaults.standard.set([String](), forKey: "favorites")
         UserDefaults.standard.set([String](), forKey: "recent")
         UserDefaults.standard.set([String](), forKey: "recentFolders")
+        UserDefaults.standard.set([String](), forKey: "tagNames")
+        UserDefaults.standard.set([String: Int](), forKey: "tagColors")
+        UserDefaults.standard.set(false, forKey: "adaptiveLayout")
+        UserDefaults.standard.set([String: Bool](), forKey: "adaptiveFolderLayouts")
         UserDefaults.standard.set(["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"], forKey: "home.widgets.hidden")
         UserDefaults.standard.set([String](), forKey: "home.widgets.order")
         UserDefaults.standard.set(["Useful Locations", "Cloud Drives", "Locations", "Tags"], forKey: "sidebar.sections.hidden")
@@ -135,9 +143,17 @@ private final class AddressBarLifecycleFixture {
         addresses.append(address)
     }
 
+    func recoveryRoot() throws -> URL {
+        let root = try AppKitWindowTests.temporaryRoot("AddressBarRecovery-\(UUID().uuidString)")
+        recoveryRoots.append(root)
+        return root
+    }
+
     @discardableResult
     func captureTasks() -> [Task<Void, Never>] {
         let pending = addresses.flatMap { Array($0.folderTasks.values) }
+            + controllers.flatMap { [$0.listingTask, $0.gitTask, $0.companion?.task].compactMap { $0 } }
+            + panes.compactMap(\.task)
         tasks.append(contentsOf: pending)
         return pending
     }
@@ -148,13 +164,21 @@ private final class AddressBarLifecycleFixture {
         for address in addresses { address.cancelPendingWork() }
         for pane in panes { pane.stop() }
         for controller in controllers {
+            controller.showHome()
             controller.companion?.stop()
             controller.headerTabs.stopTracking()
+            if let window = controller.window {
+                for sheet in window.sheets { window.endSheet(sheet) }
+            }
             controller.window?.delegate = nil
             controller.close()
         }
         reader.finish()
         for task in tasks { await task.value }
+        for root in recoveryRoots {
+            do { try FileManager.default.removeItem(at: root) }
+            catch { Issue.record(error) }
+        }
         NSApp.delegate = previousDelegate
         for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
         defaults.removePersistentDomain(forName: suite)
@@ -586,6 +610,173 @@ struct AddressBarLifecycleTests {
             let current = owner.callback(for: second) { refreshes += 1 }
             await current().value
             #expect(refreshes == 1)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedNavigationRecoversTheRetainedFoldersActualWatcher(_ window: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let root = try fixture.recoveryRoot()
+            let folder = root.appendingPathComponent("A", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let file = folder.appendingPathComponent("keep.txt")
+            try Data("fixture".utf8).write(to: file)
+            // A missing B fails before the first snapshot, independent of permissions or ACLs.
+            let missing = root.appendingPathComponent("B", isDirectory: true)
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            owner.browser.viewMode = .details
+            var options = BrowseOptions()
+            options.query = "keep"
+            options.recursive = true
+            options.kind = .documents
+            options.modifiedWithinDays = 7
+            if let pane = owner.pane {
+                pane.options = options
+                pane.navigate(folder, refresh: true)
+            } else {
+                owner.controller!.options = options
+                owner.controller!.navigate(folder, refresh: true)
+            }
+            let accepted = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await accepted.value
+            fixture.captureTasks()
+            let installed = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            #expect(installed.location == folder.standardizedFileURL)
+            try #require(owner.browser.entries.map(\.url) == [file])
+            owner.browser.select(urls: [file])
+            let entries = owner.browser.entries
+            let selected = owner.browser.selected
+            let history = owner.controller?.history
+            let back = owner.address.historyMenu(in: .back).items.map(\.toolTip)
+            let forward = owner.address.historyMenu(in: .forward).items.map(\.toolTip)
+            var views = [owner.pane?.view ?? owner.browser.view]
+            var searchField = owner.controller?.search.searchField
+            while searchField == nil, let view = views.popLast() {
+                searchField = view as? PaneSearchField
+                views.append(contentsOf: view.subviews)
+            }
+            let search = try #require(searchField)
+            #expect(search.stringValue == options.query)
+
+            let queuedBeforeFailure = installed.callback()
+            if let pane = owner.pane { pane.navigate(missing) }
+            else { owner.controller!.navigate(missing) }
+            #expect((owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation) == nil)
+            let failed = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await queuedBeforeFailure.value
+            await failed.value
+            let recovered = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            #expect(recovered.location == folder.standardizedFileURL)
+            #expect(recovered.generation != installed.generation)
+            #expect(owner.address.current == folder)
+            #expect((owner.pane?.location ?? owner.controller?.history.current) == folder)
+            #expect(owner.controller?.history == history)
+            #expect(owner.address.historyMenu(in: .back).items.map(\.toolTip) == back)
+            #expect(owner.address.historyMenu(in: .forward).items.map(\.toolTip) == forward)
+            #expect((owner.pane?.options ?? owner.controller!.options) == options)
+            #expect(search.stringValue == options.query)
+            #expect(owner.browser.entries == entries)
+            #expect(owner.browser.selected == selected)
+            let errorStatus = owner.browser.status.stringValue
+            #expect(!errorStatus.hasPrefix("Loading"))
+            await installed.callback().value
+            #expect(owner.browser.status.stringValue == errorStatus)
+            #expect(!failed.isCancelled)
+            if let window = owner.controller?.window {
+                for sheet in window.sheets { window.endSheet(sheet) }
+            }
+
+            // Assert a real resumed source, then invoke its installed production callback.
+            // No filesystem writes occur while watched: native event delivery is outside this fixture.
+            await recovered.callback().value
+            #expect(failed.isCancelled)
+            let refreshed = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await refreshed.value
+            fixture.captureTasks()
+            #expect(owner.browser.status.stringValue != errorStatus)
+            #expect(owner.address.current == folder)
+            #expect(owner.controller?.history == history)
+            #expect(owner.browser.entries == entries)
+            #expect(owner.browser.selected == selected)
+            #expect((owner.pane?.options ?? owner.controller!.options) == options)
+            let active = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            #expect(active.location == folder.standardizedFileURL)
+
+            let queuedBeforeStop = active.callback()
+            owner.stop()
+            let stoppedStatus = owner.browser.status.stringValue
+            await queuedBeforeStop.value
+            await active.callback().value
+            #expect((owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation) == nil)
+            #expect((owner.pane?.task ?? owner.controller?.listingTask)?.isCancelled == true)
+            #expect(owner.browser.status.stringValue == stoppedStatus)
+
+            // A same-location refresh must reinstall even though history does not change.
+            if let pane = owner.pane { pane.refresh() }
+            else { owner.controller!.refresh(nil) }
+            let restarted = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await restarted.value
+            fixture.captureTasks()
+            let replacement = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            #expect(replacement.location == folder.standardizedFileURL)
+            #expect(replacement.generation != active.generation)
+            await active.callback().value
+            #expect(!restarted.isCancelled)
+            #expect(owner.controller?.history == history)
+            #expect(owner.address.historyMenu(in: .back).items.map(\.toolTip) == back)
+            #expect(owner.address.historyMenu(in: .forward).items.map(\.toolTip) == forward)
+            #expect((owner.pane?.options ?? owner.controller!.options) == options)
+            #expect(owner.browser.selected == selected)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func stoppedOwnersRejectARealNavigationErrorBeforeRecoveryCanInstall(_ window: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let folder = try fixture.recoveryRoot()
+            let missing = folder.appendingPathComponent("missing", isDirectory: true)
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            if let pane = owner.pane { pane.navigate(folder) }
+            else { owner.controller!.navigate(folder) }
+            let accepted = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await accepted.value
+            fixture.captureTasks()
+            let installed = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            let entries = owner.browser.entries
+
+            if let pane = owner.pane { pane.navigate(missing) }
+            else { owner.controller!.navigate(missing) }
+            let failed = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            // Stop synchronously before the scheduled listing can report its pre-snapshot error.
+            owner.stop()
+            let status = owner.browser.status.stringValue
+            NSApp.delegate = nil
+            await failed.value
+            await installed.callback().value
+            NSApp.delegate = fixture.delegate
+            #expect((owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation) == nil)
+            #expect((owner.pane?.task ?? owner.controller?.listingTask)?.isCancelled == true)
+            #expect(owner.browser.status.stringValue == status)
+            #expect(owner.browser.entries == entries)
+            #expect(owner.address.current == folder)
+
+            if let pane = owner.pane { pane.refresh() }
+            else { owner.controller!.refresh(nil) }
+            let restarted = try #require(owner.pane?.task ?? owner.controller?.listingTask)
+            fixture.captureTasks()
+            await restarted.value
+            fixture.captureTasks()
+            let replacement = try #require(owner.pane?.watcherInstallation ?? owner.controller?.watcherInstallation)
+            #expect(replacement.location == folder.standardizedFileURL)
+            #expect(replacement.generation != installed.generation)
+            await installed.callback().value
+            #expect(!restarted.isCancelled)
         }
     }
 }
