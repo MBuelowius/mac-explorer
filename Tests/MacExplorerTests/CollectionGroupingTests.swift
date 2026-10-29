@@ -21,6 +21,7 @@ private struct GroupingFixture {
 private func withGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
+    let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let suite = "CollectionGrouping-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defaults.set(true, forKey: "rememberFolderLayout")
@@ -29,11 +30,14 @@ private func withGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow,
     let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
     defer {
         defer { withExtendedLifetime(delegate) {} }
+        controller.showHome()
         controller.companion?.stop()
+        controller.companion?.address.current = nil
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
         controller.close()
         application.delegate = previousDelegate
+        UserDefaults.standard.set(previousTabs, forKey: "tabs")
         defaults.removePersistentDomain(forName: suite)
     }
     try body(controller, defaults)

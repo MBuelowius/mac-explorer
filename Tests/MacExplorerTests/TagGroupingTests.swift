@@ -36,6 +36,7 @@ private func withTagGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWind
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
+        controller.companion?.address.current = nil
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
         controller.close()

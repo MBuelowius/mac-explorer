@@ -78,6 +78,7 @@ private final class SessionTabFixture {
         for controller in controllers {
             controller.showHome()
             controller.companion?.stop()
+            controller.companion?.address.current = nil
             controller.headerTabs.stopTracking()
             controller.window?.delegate = nil
             controller.close()

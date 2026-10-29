@@ -81,6 +81,7 @@ extension AppKitWindowTests {
     }
     let primary = AddressBar(frame: .zero)
     let secondary = AddressBar(frame: .zero)
+    defer { primary.current = nil; secondary.current = nil }
     primary.current = URL(fileURLWithPath: "/breadcrumb-tests/primary/child")
     secondary.current = URL(fileURLWithPath: "/breadcrumb-tests/secondary/child")
     var primaryVisits: [URL] = []
@@ -124,6 +125,7 @@ extension AppKitWindowTests {
         application.delegate = previousDelegate
     }
     let address = AddressBar(frame: NSRect(x: 0, y: 0, width: 250, height: 32))
+    defer { address.current = nil }
     address.current = URL(fileURLWithPath: "/breadcrumb-tests/parent/child")
     address.layoutSubtreeIfNeeded()
     var visits: [URL] = []

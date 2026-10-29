@@ -35,6 +35,7 @@ private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (Explore
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
+        controller.companion?.address.current = nil
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
         controller.close()

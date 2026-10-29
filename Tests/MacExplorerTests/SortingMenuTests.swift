@@ -14,7 +14,9 @@ private func withSortingWindow(_ body: (ExplorerWindow) throws -> Void) rethrows
     controller.options = BrowseOptions()
     defer {
         defer { withExtendedLifetime(delegate) {} }
+        controller.address.current = nil
         controller.companion?.stop()
+        controller.companion?.address.current = nil
         controller.headerTabs.stopTracking()
         controller.window?.delegate = nil
         controller.close()

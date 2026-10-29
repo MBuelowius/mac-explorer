@@ -21,6 +21,7 @@ private struct DirectionFixture {
 private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
+    let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let suite = "GroupingDirection-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defaults.set(true, forKey: "rememberFolderLayout")
@@ -34,10 +35,12 @@ private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefault
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()
         controller.companion?.stop()
+        controller.companion?.address.current = nil
         controller.headerTabs.stopTracking()
         window.delegate = nil
         controller.close()
         application.delegate = previousDelegate
+        UserDefaults.standard.set(previousTabs, forKey: "tabs")
         defaults.removePersistentDomain(forName: suite)
     }
     #expect(!window.isReleasedWhenClosed)

@@ -87,6 +87,8 @@ private final class HomeMenuFixture {
         for controller in controllers {
             // Invalidate pending primary deliveries before restoring the application delegate.
             controller.showHome()
+            controller.companion?.stop()
+            controller.companion?.address.current = nil
             controller.close()
         }
         application.controllers.removeAll()
