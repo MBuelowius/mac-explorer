@@ -49,6 +49,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var searchTask: Task<Void, Never>?
     private var generation = UUID()
     private var watcher: (any DispatchSourceFileSystemObject)?
+    private var watcherGeneration = UUID()
+    private var watcherLocation: URL?
     private let gitReader = GitRepository()
     private var gitTask: Task<Void, Never>?
     private var gitTimer: Timer?
@@ -62,11 +64,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
     var saved: SavedTab { SavedTab(path: (history.current ?? pendingLocation)?.path, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue) }
 
-    init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard) {
+    init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard,
+         standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard }) {
         self.layoutDefaults = layoutDefaults
         let window = FilesWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
+        sidebar.standardLocations = standardLocations
+        browser.home.standardLocations = standardLocations
         window.title = "Home"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -414,9 +419,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             rememberFolderLayout()
             restoreFolderLayout(url)
         }
-        listingTask?.cancel()
-        generation = UUID()
-        let token = generation
+        let token = beginListingRequest(for: url)
         var requestedOptions = options
         if !refresh {
             requestedOptions.query = ""
@@ -492,6 +495,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         generation = UUID()
         watcher?.cancel()
         watcher = nil
+        watcherGeneration = UUID()
+        watcherLocation = nil
         gitTask?.cancel()
         gitTimer?.invalidate()
         gitSnapshot = nil
@@ -545,6 +550,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             generation = UUID()
             watcher?.cancel()
             watcher = nil
+            watcherGeneration = UUID()
+            watcherLocation = nil
             gitTask?.cancel()
             gitTimer?.invalidate()
         }
@@ -566,16 +573,40 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     private func installWatcher(_ url: URL) {
         watcher?.cancel()
+        let callback = watcherRefreshCallback(for: url) { [weak self] in self?.refresh(nil) }
         let descriptor = Darwin.open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
-        source.setEventHandler { [weak self] in Task { @MainActor in
-            guard let self, !self.loading else { return }
-            self.refresh(nil)
-        } }
+        source.setEventHandler { MainActor.assumeIsolated { _ = callback() } }
         source.setCancelHandler { Darwin.close(descriptor) }
         source.resume()
         watcher = source
+    }
+
+    func watcherRefreshCallback(for url: URL, refresh: @escaping @MainActor () -> Void) -> @MainActor () -> Task<Void, Never> {
+        watcherGeneration = UUID()
+        watcherLocation = url.standardizedFileURL
+        let watcherToken = watcherGeneration
+        return { [weak self] in
+            // Capture the current request when the event arrives, not when its watcher was installed.
+            let requestToken = self?.generation
+            return Task { @MainActor [weak self] in
+                guard let self, self.watcherGeneration == watcherToken, self.generation == requestToken, !self.loading else { return }
+                refresh()
+            }
+        }
+    }
+
+    func beginListingRequest(for url: URL) -> UUID {
+        if watcherLocation != url.standardizedFileURL {
+            watcherGeneration = UUID()
+            watcherLocation = nil
+            watcher?.cancel()
+            watcher = nil
+        }
+        listingTask?.cancel()
+        generation = UUID()
+        return generation
     }
 
     func updateStatus() {
@@ -1289,5 +1320,5 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func windowWillEnterFullScreen(_ notification: Notification) { leaveCompactOverlay() }
     func windowDidEnterFullScreen(_ notification: Notification) { updateChromeAlignment() }
     func windowDidExitFullScreen(_ notification: Notification) { updateChromeAlignment(); application.saveSession() }
-    func windowWillClose(_ notification: Notification) { address.cancelPendingWork(); companion?.stop(); headerTabs.stopTracking(); listingTask?.cancel(); generation = UUID(); searchTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); application.remove(self) }
+    func windowWillClose(_ notification: Notification) { address.cancelPendingWork(); companion?.stop(); headerTabs.stopTracking(); listingTask?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; searchTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); watcher = nil; application.remove(self) }
 }

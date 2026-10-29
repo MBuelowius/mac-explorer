@@ -25,6 +25,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     private let reader = DirectoryReader()
     private var task: Task<Void, Never>?
     private var watcher: (any DispatchSourceFileSystemObject)?
+    private var watcherGeneration = UUID()
+    private var watcherLocation: URL?
     private var generation = UUID()
     private var history = NavigationHistory()
     private var hasLocation = false
@@ -110,8 +112,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
-        loadViewIfNeeded(); task?.cancel(); generation = UUID()
-        let token = generation
+        loadViewIfNeeded()
+        let token = beginListingRequest(for: url)
         var requestedOptions = options
         if !refresh {
             requestedOptions.query = ""
@@ -152,13 +154,40 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
     private func watch(_ url: URL) {
         watcher?.cancel()
+        let callback = watcherRefreshCallback(for: url) { [weak self] in self?.refresh() }
         let descriptor = Darwin.open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
-        source.setEventHandler { [weak self] in Task { @MainActor in self?.refresh() } }
+        source.setEventHandler { MainActor.assumeIsolated { _ = callback() } }
         source.setCancelHandler { Darwin.close(descriptor) }; source.resume(); watcher = source
     }
-    func stop() { task?.cancel(); generation = UUID(); watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func watcherRefreshCallback(for url: URL, refresh: @escaping @MainActor () -> Void) -> @MainActor () -> Task<Void, Never> {
+        watcherGeneration = UUID()
+        watcherLocation = url.standardizedFileURL
+        let watcherToken = watcherGeneration
+        return { [weak self] in
+            // Refreshes advance the listing generation without necessarily replacing the watcher.
+            let requestToken = self?.generation
+            return Task { @MainActor [weak self] in
+                guard let self, self.watcherGeneration == watcherToken, self.generation == requestToken else { return }
+                refresh()
+            }
+        }
+    }
+
+    func beginListingRequest(for url: URL) -> UUID {
+        if watcherLocation != url.standardizedFileURL {
+            watcherGeneration = UUID()
+            watcherLocation = nil
+            watcher?.cancel()
+            watcher = nil
+        }
+        task?.cancel()
+        generation = UUID()
+        return generation
+    }
+
+    func stop() { task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
     func releaseVolume(_ url: URL) { if location?.isWithin(url) == true { stop() } }
     func volumeRemoved(_ url: URL) { if location?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) } }
     func focusSearch() { view.window?.makeFirstResponder(search); activate?() }

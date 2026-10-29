@@ -82,18 +82,50 @@ private final class AddressBarLifecycleFixture {
     private var tasks: [Task<Void, Never>] = []
     var controllers: [ExplorerWindow] = []
     var panes: [CompanionPane] = []
+    private(set) var standardLocationRequests = 0
 
     init() throws {
         let application = NSApplication.shared
         let suite = "AddressBarLifecycle-\(UUID().uuidString)"
         self.suite = suite
         previousDelegate = application.delegate
-        preferences = ["tabs", "favorites", "recentFolders"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        let standardKeys = [
+            "tabs", "favorites", "recent", "recentFolders",
+            "home.widgets.hidden", "home.widgets.order", "sidebar.sections.hidden", "sidebar.sections.order"
+        ]
+        preferences = standardKeys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defaults = try #require(UserDefaults(suiteName: suite))
-        delegate = ExplorerApp()
         UserDefaults.standard.set([String](), forKey: "favorites")
+        UserDefaults.standard.set([String](), forKey: "recent")
         UserDefaults.standard.set([String](), forKey: "recentFolders")
+        UserDefaults.standard.set(["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"], forKey: "home.widgets.hidden")
+        UserDefaults.standard.set([String](), forKey: "home.widgets.order")
+        UserDefaults.standard.set(["Useful Locations", "Cloud Drives", "Locations", "Tags"], forKey: "sidebar.sections.hidden")
+        UserDefaults.standard.set([String](), forKey: "sidebar.sections.order")
+        delegate = ExplorerApp()
+        do {
+            try #require(delegate.favorites.isEmpty)
+            try #require(delegate.recent.isEmpty)
+            try #require(delegate.recentFolders.isEmpty)
+            try #require(delegate.cloudDrives.isEmpty)
+            try #require(delegate.volumes.isEmpty)
+        } catch {
+            for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
+            defaults.removePersistentDomain(forName: suite)
+            throw error
+        }
         application.delegate = delegate
+    }
+
+    func window() -> ExplorerWindow {
+        // Empty providers avoid standard-location existence/icon probes in both Home and the sidebar.
+        // AppKit resources and title/icon lookups for root and synthetic breadcrumb URLs still use OS APIs.
+        let controller = ExplorerWindow(layoutDefaults: defaults, standardLocations: { [unowned self] in
+            self.standardLocationRequests += 1
+            return []
+        })
+        controllers.append(controller)
+        return controller
     }
 
     func attach(_ address: AddressBar) {
@@ -127,6 +159,43 @@ private final class AddressBarLifecycleFixture {
         for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
         defaults.removePersistentDomain(forName: suite)
         withExtendedLifetime(delegate) {}
+    }
+}
+
+@MainActor
+private struct AddressBarWatcherOwner {
+    let pane: CompanionPane?
+    let controller: ExplorerWindow?
+
+    init(window: Bool, fixture: AddressBarLifecycleFixture) {
+        if window {
+            controller = fixture.window()
+            pane = nil
+        } else {
+            let pane = CompanionPane()
+            fixture.panes.append(pane)
+            self.pane = pane
+            controller = nil
+        }
+        fixture.attach(address)
+    }
+
+    var address: AddressBar { pane?.address ?? controller!.address }
+    var browser: FileBrowser { pane?.browser ?? controller!.browser }
+
+    func callback(for url: URL, refresh: @escaping @MainActor () -> Void) -> @MainActor () -> Task<Void, Never> {
+        if let pane { return pane.watcherRefreshCallback(for: url, refresh: refresh) }
+        return controller!.watcherRefreshCallback(for: url, refresh: refresh)
+    }
+
+    func advanceRequest(to url: URL) {
+        if let pane { _ = pane.beginListingRequest(for: url) }
+        else { _ = controller!.beginListingRequest(for: url) }
+    }
+
+    func stop() {
+        if let pane { pane.stop() }
+        else { controller!.close() }
     }
 }
 
@@ -323,8 +392,7 @@ struct AddressBarLifecycleTests {
     @Test(arguments: [false, true])
     func windowCloseCancelsPrimaryAndCompanionFolderReads(_ failing: Bool) async throws {
         try await withAddressBarLifecycleFixture { fixture in
-            let controller = ExplorerWindow(layoutDefaults: fixture.defaults)
-            fixture.controllers.append(controller)
+            let controller = fixture.window()
             fixture.attach(controller.address)
             let pane = CompanionPane()
             controller.companion = pane
@@ -341,6 +409,17 @@ struct AddressBarLifecycleTests {
             let secondaryItems = secondaryMenu.items.map { ObjectIdentifier($0) }
             let window = try #require(controller.window)
             window.isReleasedWhenClosed = false
+            var refreshes = 0
+            let primaryCallback = controller.watcherRefreshCallback(for: primary) {
+                refreshes += 1
+                controller.address.menuNeedsUpdate(primaryMenu)
+            }
+            let secondaryCallback = pane.watcherRefreshCallback(for: secondary) {
+                refreshes += 1
+                pane.address.menuNeedsUpdate(secondaryMenu)
+            }
+            let primaryQueued = primaryCallback()
+            let secondaryQueued = secondaryCallback()
 
             controller.close()
             #expect(tasks.allSatisfy { $0.isCancelled })
@@ -350,9 +429,163 @@ struct AddressBarLifecycleTests {
             #expect(pane.address.current == secondary)
             NSApp.delegate = nil
             fixture.reader.complete(fixture.reader.requests, failing: failing)
+            await primaryQueued.value
+            await secondaryQueued.value
             for task in tasks { await task.value }
+            #expect(refreshes == 0)
+            #expect(fixture.reader.requests.count == 4)
             #expect(primaryMenu.items.map { ObjectIdentifier($0) } == primaryItems)
             #expect(secondaryMenu.items.map { ObjectIdentifier($0) } == secondaryItems)
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func stoppedOwnersRejectWatcherCallbacksQueuedBeforeOrAfterShutdown(_ window: Bool, _ stopBeforeQueue: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            let folder = URL(fileURLWithPath: "/address-lifecycle/watcher/current", isDirectory: true)
+            owner.address.current = folder
+            try await fixture.reader.waitForRequests(2)
+            let pending = fixture.captureTasks()
+            let menu = try addressBarFolderMenu(owner.address, folder: folder)
+            let items = menu.items.map { ObjectIdentifier($0) }
+            let status = owner.browser.status.stringValue
+            var refreshes = 0
+            let callback = owner.callback(for: folder) {
+                refreshes += 1
+                owner.browser.status.stringValue = "Watcher refreshed"
+                owner.address.menuNeedsUpdate(menu)
+            }
+
+            if stopBeforeQueue { owner.stop() }
+            let queued = callback()
+            if !stopBeforeQueue { owner.stop() }
+            fixture.reader.complete(fixture.reader.requests, failing: false)
+            await queued.value
+            for task in pending { await task.value }
+
+            #expect(refreshes == 0)
+            #expect(fixture.reader.requests.count == 2)
+            #expect(owner.address.folderTasks.isEmpty)
+            #expect(menu.items.map { ObjectIdentifier($0) } == items)
+            #expect(owner.browser.status.stringValue == status)
+            #expect(NSApp.delegate === fixture.delegate)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func watcherRejectsQueuedPriorRequestsButAcceptsRepeatedCurrentRequests(_ window: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            let folder = URL(fileURLWithPath: "/address-lifecycle/watcher/current", isDirectory: true)
+            owner.address.current = folder
+            try await fixture.reader.waitForRequests(2)
+            let pending = fixture.captureTasks()
+            owner.address.cancelPendingWork()
+            let menu = try addressBarFolderMenu(owner.address, folder: folder)
+            var refreshes = 0
+            let callback = owner.callback(for: folder) {
+                refreshes += 1
+                owner.browser.status.stringValue = "Watcher refresh \(refreshes)"
+                owner.address.menuNeedsUpdate(menu)
+            }
+
+            let stale = callback()
+            owner.advanceRequest(to: folder)
+            await stale.value
+            #expect(refreshes == 0)
+            #expect(owner.address.folderTasks.isEmpty)
+            #expect(fixture.reader.requests.count == 2)
+
+            // The same installed watcher must work with the next listing request.
+            await callback().value
+            try #require(refreshes == 1)
+            try #require(owner.address.folderTasks[folder] != nil)
+            try await fixture.reader.waitForRequests(3)
+            let current = fixture.captureTasks()
+            fixture.reader.complete(Array(fixture.reader.requests.prefix(2)), failing: false)
+            for task in pending { await task.value }
+            fixture.reader.complete(Array(fixture.reader.requests.dropFirst(2)), failing: false, childName: "Current watcher child")
+            for task in current { await task.value }
+            #expect(refreshes == 1)
+            #expect(menu.items.contains { $0.title == "Current watcher child" })
+
+            owner.advanceRequest(to: folder)
+            await callback().value
+            try #require(refreshes == 2)
+            try #require(owner.address.folderTasks[folder] != nil)
+            try await fixture.reader.waitForRequests(4)
+            let repeated = fixture.captureTasks()
+            fixture.reader.complete(Array(fixture.reader.requests.dropFirst(3)), failing: false, childName: "Repeated watcher child")
+            for task in repeated { await task.value }
+            #expect(refreshes == 2)
+            #expect(owner.browser.status.stringValue == "Watcher refresh 2")
+            #expect(fixture.reader.requests.count == 4)
+            #expect(menu.items.contains { $0.title == "Repeated watcher child" })
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func replacedWatcherCannotRefreshANewRegistrationAfterStop(_ window: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            let folder = URL(fileURLWithPath: "/address-lifecycle/watcher/current", isDirectory: true)
+            var oldRefreshes = 0
+            var currentRefreshes = 0
+            let old = owner.callback(for: folder) { oldRefreshes += 1 }
+            let queued = old()
+            owner.stop()
+            owner.advanceRequest(to: folder)
+            let current = owner.callback(for: folder) { currentRefreshes += 1 }
+            await queued.value
+            await old().value
+            await current().value
+            #expect(oldRefreshes == 0)
+            #expect(currentRefreshes == 1)
+
+            let prior = current()
+            let replacement = owner.callback(for: folder) { currentRefreshes += 1 }
+            await prior.value
+            await current().value
+            await replacement().value
+            #expect(currentRefreshes == 2)
+        }
+    }
+
+    @Test func homeAndSidebarUseOnlyTheSuppliedStandardLocations() async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let controller = fixture.window()
+            #expect(fixture.standardLocationRequests >= 2)
+            #expect(controller.browser.showingHome)
+            #expect(fixture.delegate.favorites.isEmpty)
+            #expect(fixture.delegate.recent.isEmpty)
+            #expect(fixture.delegate.recentFolders.isEmpty)
+            #expect(fixture.delegate.cloudDrives.isEmpty)
+            #expect(fixture.delegate.volumes.isEmpty)
+            let calls = fixture.standardLocationRequests
+            controller.browser.home.update(application: fixture.delegate)
+            #expect(fixture.standardLocationRequests == calls + 1)
+            controller.sidebar.reload()
+            #expect(fixture.standardLocationRequests == calls + 2)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func navigationRejectsOldLocationEventsBeforeAReplacementWatcherExists(_ window: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let owner = AddressBarWatcherOwner(window: window, fixture: fixture)
+            let first = URL(fileURLWithPath: "/address-lifecycle/watcher/first", isDirectory: true)
+            let second = URL(fileURLWithPath: "/address-lifecycle/watcher/second", isDirectory: true)
+            var refreshes = 0
+            let old = owner.callback(for: first) { refreshes += 1 }
+            let queued = old()
+            owner.advanceRequest(to: second)
+            await queued.value
+            await old().value
+            #expect(refreshes == 0)
+            let current = owner.callback(for: second) { refreshes += 1 }
+            await current().value
+            #expect(refreshes == 1)
         }
     }
 }

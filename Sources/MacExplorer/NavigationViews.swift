@@ -95,6 +95,7 @@ final class FolderOutline: NSOutlineView {
 
 @MainActor
 final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    var standardLocations: @MainActor () -> [(String, URL)] = { HomeLocations.standard }
     let outline = FolderOutline()
     private var roots: [FolderNode] = []
     private let reader = DirectoryReader()
@@ -193,7 +194,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         cloud.children = cloudDrives.map { folder($0.title, $0.url, "icloud") }
         cloud.loaded = true
         let useful = FolderNode("Useful Locations", section: true)
-        useful.children = HomeLocations.standard.filter { !favorites.contains($0.1) }.map { folder($0.0, $0.1, "folder") }
+        useful.children = standardLocations().filter { !favorites.contains($0.1) }.map { folder($0.0, $0.1, "folder") }
         useful.loaded = true
         let tags = FolderNode("Tags", section: true)
         let all = FolderNode("All Tags", symbol: "tag")

@@ -104,6 +104,7 @@ enum HomeLocationDestination: CaseIterable, Equatable {
 
 @MainActor
 final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    var standardLocations: @MainActor () -> [(String, URL)] = { HomeLocations.standard }
     private let stack = NSStackView()
     private let recentTable = RecentFilesTable()
     private var recent: [FileEntry] = []
@@ -204,7 +205,7 @@ final class HomeView: NSViewController, NSTableViewDataSource, NSTableViewDelega
             label.textColor = .secondaryLabelColor
             fullWidth(label)
         } else if application.cloudDrives.isEmpty { emptyMessage("No cloud drives detected.") }
-        let useful = HomeLocations.standard.filter { !application.favorites.contains($0.1) }
+        let useful = standardLocations().filter { !application.favorites.contains($0.1) }
         section("Locations")
         locations(useful)
         if useful.isEmpty { emptyMessage("Your useful locations are already in Quick Access.") }
