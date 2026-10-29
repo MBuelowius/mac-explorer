@@ -216,10 +216,10 @@ import Synchronization
         for value in snapshot {
             guard !cancellation.isCancelled else { cancel(); return }
             guard let value else { exclusions[.missingResultURL, default: 0] += 1; continue }
-            guard let url = Self.localFileURL(value) else {
+            guard let normalized = Self.localFileURL(value) else {
                 exclusions[.invalidResultURL, default: 0] += 1; continue
             }
-            guard roots.contains(where: { TagMetadataReadPolicy.contains(url, in: $0) }) else {
+            guard let url = logicalCandidate(normalized) else {
                 exclusions[.outsideRoots, default: 0] += 1; continue
             }
             if !candidates.insert(url).inserted { duplicates += 1 }
@@ -294,6 +294,18 @@ import Synchronization
         source.stop()
     }
 
+    private func logicalCandidate(_ url: URL) -> URL? {
+        if roots.contains(where: { TagMetadataReadPolicy.contains(url, in: $0) }) { return url }
+        // Spotlight can canonicalize aliases such as /var to /private/var. Map only
+        // captured physical roots back to their selected spelling; policy still resolves
+        // and checks the candidate again before any tag read.
+        for root in validatedRoots where TagMetadataReadPolicy.contains(url, in: root.physicalURL) {
+            return url.pathComponents.dropFirst(root.physicalURL.pathComponents.count)
+                .reduce(root.logicalURL) { $0.appendingPathComponent($1, isDirectory: false) }
+        }
+        return nil
+    }
+
     private static func localFileURL(_ url: URL, isDirectory: Bool = false) -> URL? {
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               url.user == nil, url.password == nil, url.port == nil,
@@ -350,15 +362,19 @@ private final class TagMetadataCancellation: Sendable {
         self.receive = receive
         active = true
         query.searchScopes = roots
-        query.predicate = NSPredicate(format: "%K == '*'", NSMetadataItemFSNameKey)
+        // A lone wildcard yields no local Spotlight results on current macOS.
+        // Every indexed file has a nonempty public filesystem name.
+        query.predicate = NSPredicate(format: "%K != %@", NSMetadataItemFSNameKey, "")
         query.operationQueue = .main
         let events: [(Notification.Name, TagMetadataQueryEvent)] = [
-            (NSMetadataQuery.gatheringProgressNotification, .gatheringProgress),
-            (NSMetadataQuery.didUpdateNotification, .gatheringProgress),
-            (NSMetadataQuery.didFinishGatheringNotification, .finishedGathering)
+            (Notification.Name.NSMetadataQueryGatheringProgress, .gatheringProgress),
+            (Notification.Name.NSMetadataQueryDidUpdate, .gatheringProgress),
+            (Notification.Name.NSMetadataQueryDidFinishGathering, .finishedGathering)
         ]
         for (name, event) in events {
-            observers.append(notifications.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
+            // The query already delivers on operationQueue.main. Re-enqueueing here
+            // can synchronously wait on the main thread during main-actor tests.
+            observers.append(notifications.addObserver(forName: name, object: query, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.receive?(event) }
             })
         }
@@ -372,7 +388,16 @@ private final class TagMetadataCancellation: Sendable {
         for index in 0..<query.resultCount {
             if isCancelled() { break }
             let item = query.result(at: index) as? NSMetadataItem
-            urls.append(item?.value(forAttribute: NSMetadataItemURLKey) as? URL)
+            if let url = item?.value(forAttribute: NSMetadataItemURLKey) as? URL {
+                urls.append(url)
+            } else if let path = item?.value(forAttribute: NSMetadataItemPathKey) as? String,
+                      path.hasPrefix("/") {
+                // Local Spotlight items expose their public path attribute even when
+                // the URL attribute used by ubiquitous queries is absent.
+                urls.append(URL(fileURLWithPath: path, isDirectory: false))
+            } else {
+                urls.append(nil)
+            }
         }
         return urls
     }

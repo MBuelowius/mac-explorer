@@ -268,6 +268,20 @@
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
+        "src/Files.App/ViewModels/UserControls/SidebarViewModel.cs",
+        "src/Files.App/Utils/Storage/Search/FolderSearch.cs",
+        "src/Files.App/Services/App/FileTagsService.cs"
+      ],
+      "vendored": false,
+      "destinations": [
+        "Sources/ExplorerCore/TagMetadataQuery.swift",
+        "Sources/ExplorerCore/TagMetadataReadPolicy.swift"
+      ],
+      "adaptation": "A separate provider adapts the upstream indexed named-tag concept using public NSMetadataQuery directory-URL scopes, nonempty FSName candidates and URLResourceKey.tagNamesKey exact-name checks. Local Spotlight results use the public path attribute when the URL attribute is absent; captured physical-root aliases map back to the selected logical URL. Optional ubiquity resource metadata is supplemented by FileManager's public ubiquity predicate. Callers supply explicit nonempty local directory roots and a positive candidate-inspection cap. No private Spotlight tag attribute, file-content read, download request or recursive fallback is used. Recognized ubiquitous, nonlocal, symbolic-link and unknown-metadata candidates are excluded. Physical roots are captured once; candidate physical containment is checked before tag access, without claiming atomic filesystem authorization. Owner release and explicit cancellation stop gathering, remove observers and suppress late results; in-flight OS metadata calls remain uninterruptible. Coverage depends on indexing and exclusions, and the cap does not bound gathering or snapshot memory. Other file-provider detection and complete global tag coverage are not claimed. This provider is not yet connected to sidebar navigation; the folder-local tag UI remains unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
         "src/Files.App/ViewModels/Settings/ToolbarCustomizationViewModel.cs",
         "src/Files.App/Data/Items/ToolbarItemSettingsEntry.cs",
         "src/Files.App/Services/Settings/AppearanceSettingsService.cs"

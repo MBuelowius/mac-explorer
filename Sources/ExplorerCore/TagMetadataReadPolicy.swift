@@ -101,8 +101,11 @@ struct TagMetadataReadPolicy: Sendable {
             .isDirectoryKey, .volumeIsLocalKey, .isUbiquitousItemKey, .isSymbolicLinkKey
         ])
         try Task.checkCancellation()
+        // Local non-iCloud URLs can omit this optional resource value. FileManager's
+        // public ubiquity predicate supplies the corresponding Boolean without contents.
+        let ubiquitous = values.isUbiquitousItem ?? FileManager.default.isUbiquitousItem(at: fresh)
         return Location(isDirectory: values.isDirectory, isLocalVolume: values.volumeIsLocal,
-                        isUbiquitous: values.isUbiquitousItem, isSymbolicLink: values.isSymbolicLink)
+                        isUbiquitous: ubiquitous, isSymbolicLink: values.isSymbolicLink)
     }
 
     @concurrent private static func resolvePath(_ url: URL) async throws -> URL {

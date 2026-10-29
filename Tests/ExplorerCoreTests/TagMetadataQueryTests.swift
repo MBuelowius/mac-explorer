@@ -299,6 +299,30 @@ func scopedTagQueryDistinguishesCapFromFinishedAtExactLimit(finished: Bool) asyn
     #expect(source.roots == [tagQueryRoot])
 }
 
+@Test @MainActor func scopedTagQueryMapsCapturedPhysicalResultsBackToLogicalRoot() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let physicalRoot = URL(fileURLWithPath: "/tag-query-physical", isDirectory: true)
+    let logicalFile = tagQueryRoot.appendingPathComponent("nested/a", isDirectory: false)
+    let physicalFile = physicalRoot.appendingPathComponent("nested/a", isDirectory: false)
+    source.values = [physicalFile, logicalFile]
+    metadata.state.withLock { $0.names[physicalFile] = ["Tag"] }
+    let injected = metadata.policy()
+    let policy = TagMetadataReadPolicy(location: injected.location, physicalURL: { url in
+        url.pathComponents.dropFirst(tagQueryRoot.pathComponents.count)
+            .reduce(physicalRoot) { $0.appendingPathComponent($1, isDirectory: false) }
+    }, tagNames: injected.tagNames)
+    let query = TagMetadataQuery(source: source, policy: policy)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 2)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.urls == [logicalFile] && result.duplicateURLCount == 1)
+    #expect(result.candidateMetadataReadCount == 1 && result.exclusions.isEmpty)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, logicalFile])
+    #expect(metadata.state.withLock { $0.tagReads } == [physicalFile])
+}
+
 @Test(arguments: [false, true]) @MainActor
 func scopedTagQueryEmptyMeansNoMatchAmongIndexedCandidates(hasCandidate: Bool) async throws {
     let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
@@ -498,6 +522,9 @@ private func scopedTagQueryChecksNativePhysicalContainmentBeforeTags(change: Tag
     })
     let query = TagMetadataQuery(source: source, policy: policy)
     defer { query.cancel() }
+    // Fail fixture setup directly if native root metadata is unavailable, rather than
+    // awaiting a source-start event that a rejected root can never deliver.
+    _ = try await policy.validateRoot(root)
     let task = try query.start(namedTag: "Tag", in: [root], maximumCandidateReads: 1)
     await source.waitUntilStarted() // The original root's physical anchor is already captured.
     switch change {
@@ -547,6 +574,39 @@ private func scopedTagQueryChecksNativePhysicalContainmentBeforeTags(change: Tag
     #expect(metadata.state.withLock { $0.tagReads.isEmpty })
 }
 
+@Test(arguments: [false, true]) @MainActor
+func scopedTagQueryFailedNativeResolutionNeverReadsTags(candidateFails: Bool) async throws {
+    let files = FileManager.default
+    let fixture = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let root = fixture.appendingPathComponent("selected", isDirectory: true)
+    let missing = root.appendingPathComponent("missing", isDirectory: false)
+    try files.createDirectory(at: fixture, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: fixture) }
+    if candidateFails { try files.createDirectory(at: root, withIntermediateDirectories: false) }
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    source.values = [missing]
+    let injected = metadata.policy()
+    let policy = TagMetadataReadPolicy(location: injected.location,
+                                       physicalURL: TagMetadataReadPolicy.native.physicalURL,
+                                       tagNames: injected.tagNames)
+    let query = TagMetadataQuery(source: source, policy: policy)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [root], maximumCandidateReads: 1)
+    if candidateFails {
+        await source.waitUntilStarted()
+        source.emit(.finishedGathering)
+        let result = try await task.value
+        #expect(result.urls.isEmpty && result.exclusions == [.metadataReadFailed: 1])
+        #expect(result.coverage == .partialIndexedCandidates && result.candidateMetadataReadCount == 1)
+        #expect(source.starts == 1 && source.stops == 1)
+    } else {
+        do { _ = try await task.value; Issue.record("Unresolved root started gathering") }
+        catch { #expect(error as? TagMetadataQuery.Failure == .unavailableRootMetadata(root)) }
+        #expect(source.starts == 0 && source.stops == 0)
+    }
+    #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+}
+
 // The native adapter receives a query whose start/stop/result methods are entirely overridden.
 // Notification delivery and snapshot locking are exercised without executing Spotlight.
 private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
@@ -578,7 +638,7 @@ private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
         return succeeds
     }
 
-    func waitUntilStarted() async {
+    @MainActor func waitUntilStarted() async {
         await withCheckedContinuation { continuation in
             state.withLock {
                 if $0.starts > 0 { continuation.resume() }
@@ -617,18 +677,21 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     }
 }
 
-@Test @MainActor func scopedTagNativeAdapterUsesPublicScopeSnapshotAndObserverLifecycle() {
+@Test @MainActor func scopedTagNativeAdapterUsesPublicScopeSnapshotAndObserverLifecycle() throws {
     let native = TagQueryNativeSpy(), notifications = TagQueryNotifications()
     let url = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
     native.state.withLock { $0.urls = [url] }
     let source = SpotlightTagCandidates(query: native, notifications: notifications)
     var events: [TagMetadataQueryEvent] = []
-    #expect(source.start(in: [tagQueryRoot], receive: { events.append($0) }))
+    let started = source.start(in: [tagQueryRoot], receive: { events.append($0) })
+    #expect(started)
     #expect(native.searchScopes as? [URL] == [tagQueryRoot])
     #expect(native.operationQueue === OperationQueue.main)
-    #expect(native.predicate != nil)
-    notifications.post(name: NSMetadataQuery.gatheringProgressNotification, object: native)
-    notifications.post(name: NSMetadataQuery.didFinishGatheringNotification, object: native)
+    let predicate = try #require(native.predicate)
+    #expect(predicate.evaluate(with: [NSMetadataItemFSNameKey: "folder"]))
+    #expect(!predicate.evaluate(with: [NSMetadataItemFSNameKey: ""]))
+    notifications.post(name: Notification.Name.NSMetadataQueryGatheringProgress, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(events == [.gatheringProgress, .finishedGathering])
     #expect(source.snapshot(isCancelled: { false }) == [nil])
     #expect(native.state.withLock { $0.snapshotLog } == ["disable", "result:0:depth:1", "enable"])
@@ -636,14 +699,14 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     #expect(native.state.withLock { $0.updateDepth } == 0)
     source.stop()
     source.stop()
-    notifications.post(name: NSMetadataQuery.didUpdateNotification, object: native)
-    notifications.post(name: NSMetadataQuery.didFinishGatheringNotification, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidUpdate, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(events == [.gatheringProgress, .finishedGathering])
     #expect(native.state.withLock { $0.starts == 1 && $0.stops == 1 })
     #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
 }
 
-@Test @MainActor func scopedTagNativeAdapterMapsPublicMetadataItemFolderURL() throws {
+@Test @MainActor func scopedTagNativeAdapterMapsPublicMetadataItemFolderPath() throws {
     let files = FileManager.default
     let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -651,11 +714,14 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     // NSMetadata.h declares initWithURL: and valueForAttribute:. No attribute values are
     // fabricated here: the adapter must extract an existing folder's real public URL.
     let item = try #require(NSMetadataItem(url: folder))
-    let itemURL = try #require(item.value(forAttribute: NSMetadataItemURLKey) as? URL)
-    #expect(itemURL.isFileURL && itemURL.path == folder.path)
+    let itemPath = try #require(item.value(forAttribute: NSMetadataItemPathKey) as? String)
+    let itemURL = item.value(forAttribute: NSMetadataItemURLKey) as? URL
+        ?? URL(fileURLWithPath: itemPath, isDirectory: false)
+    #expect(itemURL.isFileURL && itemURL.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path)
     let native = TagQueryNativeSpy(items: [item]), notifications = TagQueryNotifications()
     let source = SpotlightTagCandidates(query: native, notifications: notifications)
-    #expect(source.start(in: [folder], receive: { _ in }))
+    let started = source.start(in: [folder], receive: { _ in })
+    #expect(started)
     defer { source.stop() }
     #expect(source.snapshot(isCancelled: { false }) == [itemURL])
     #expect(native.state.withLock { $0.snapshotLog } == ["disable", "result:0:depth:1", "enable"])
@@ -684,8 +750,8 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
     await waiter.value
     #expect(completions.withLock { $0 } == 1)
-    notifications.post(name: NSMetadataQuery.didFinishGatheringNotification, object: native)
-    notifications.post(name: NSMetadataQuery.didUpdateNotification, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidUpdate, object: native)
     #expect(completions.withLock { $0 } == 1)
     #expect(native.state.withLock { $0.stops == 1 && $0.snapshotLog.isEmpty })
     #expect(metadata.state.withLock { $0.tagReads.isEmpty })
@@ -704,7 +770,7 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     } catch { #expect(error as? TagMetadataQuery.Failure == .startFailed) }
     #expect(native.state.withLock { $0.starts == 1 && $0.stops == 1 })
     #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
-    notifications.post(name: NSMetadataQuery.didFinishGatheringNotification, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(metadata.state.withLock { $0.tagReads.isEmpty })
 }
 
@@ -714,13 +780,16 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     var source: SpotlightTagCandidates? = SpotlightTagCandidates(query: native, notifications: notifications)
     var owner: CallbackOwner? = CallbackOwner()
     weak var weakOwner = owner
-    if let owner { #expect(source?.start(in: [tagQueryRoot], receive: { [owner] _ in _ = owner }) == true) }
+    if let owner {
+        let started = source?.start(in: [tagQueryRoot], receive: { [owner] _ in _ = owner })
+        #expect(started == true)
+    }
     owner = nil
     #expect(weakOwner != nil)
     source = nil
     #expect(weakOwner == nil)
     #expect(native.state.withLock { $0.stops } == 1)
     #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
-    notifications.post(name: NSMetadataQuery.didFinishGatheringNotification, object: native)
+    notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(native.state.withLock { $0.stops } == 1)
 }
