@@ -23,6 +23,18 @@ private struct FolderPathGroupingFixture {
         }
     }
 
+    func ambiguousParentEntries() throws -> [FileEntry] {
+        let prefix = String(repeating: "common-prefix-東京-e\u{301}/", count: 5)
+        let suffix = String(repeating: "common-suffix-continuing-path/", count: 5) + "Shared"
+        return try ["middle-ancestor-one", "middle-ancestor-two"].map { ancestor in
+            let parent = root.appendingPathComponent(prefix + ancestor + "/" + suffix, isDirectory: true)
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let url = parent.appendingPathComponent("file.txt")
+            try Data([65]).write(to: url)
+            return try FileEntry(url: url)
+        }
+    }
+
     func cleanup() throws { try FileManager.default.removeItem(at: root) }
 }
 
@@ -81,6 +93,46 @@ private func selectFolderPathGroupingValue(_ raw: String, in popup: NSPopUpButto
     #expect(NSApp.sendAction(try #require(popup.action), to: popup.target, from: popup))
 }
 
+@MainActor
+private func expectCompleteFolderPathText(in header: FileGroupHeader) throws {
+    header.layoutSubtreeIfNeeded()
+    #expect(header.subtitleLabel.lineBreakMode == .byCharWrapping)
+    #expect(!header.subtitleLabel.usesSingleLineMode && header.subtitleLabel.maximumNumberOfLines == 0)
+    #expect(header.subtitleLabel.cell!.wraps)
+    #expect(!header.subtitleLabel.cell!.truncatesLastVisibleLine)
+    #expect(header.label.lineBreakMode == .byCharWrapping && !header.label.usesSingleLineMode)
+    #expect(header.label.maximumNumberOfLines == 0 && !header.label.cell!.truncatesLastVisibleLine)
+    for field in [header.label, header.countLabel, header.subtitleLabel] {
+        #expect(header.bounds.contains(field.frame))
+        #expect(field.frame.width > 0 && field.frame.height > 0)
+        let drawing = try #require(field.cell).drawingRect(forBounds: field.bounds)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        let text = NSTextStorage(string: field.stringValue, attributes: [
+            .font: try #require(field.font), .paragraphStyle: paragraph
+        ])
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(containerSize: drawing.size)
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byCharWrapping
+        manager.addTextContainer(container)
+        text.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        let glyphs = manager.glyphRange(for: container)
+        #expect(glyphs == NSRange(location: 0, length: manager.numberOfGlyphs))
+        #expect(manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil) == NSRange(location: 0, length: text.length))
+        #expect(manager.usedRect(for: container).maxY <= drawing.height + 0.5)
+        manager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, range, _ in
+            #expect(used.maxX <= drawing.width + 0.5)
+            #expect(manager.truncatedGlyphRange(inLineFragmentForGlyphAt: range.location).location == NSNotFound)
+        }
+        #expect(!field.stringValue.contains("…"))
+    }
+    #expect(!header.label.frame.intersects(header.countLabel.frame))
+    #expect(!header.label.frame.intersects(header.subtitleLabel.frame))
+    #expect(!header.countLabel.frame.intersects(header.subtitleLabel.frame))
+}
+
 extension AppKitWindowTests {
 @Suite("Native Folder Path grouping (UNRUN)", .timeLimit(.minutes(1))) @MainActor
 struct FolderPathGroupingTests {
@@ -107,7 +159,7 @@ struct FolderPathGroupingTests {
             browser.groupDirection = direction
             let sections = direction == .ascending ? [[0, 2, 4], [1, 3]] : [[1, 3], [0, 2, 4]]
             #expect(browser.numberOfSections(in: browser.collection) == 2)
-            #expect(layout.headerReferenceSize.height == 48)
+            #expect(browser.collectionView(browser.collection, layout: layout, referenceSizeForHeaderInSection: 0).height >= 48)
             var selected = Set<IndexPath>()
             for (section, indexes) in sections.enumerated() {
                 #expect(browser.collectionView(browser.collection, numberOfItemsInSection: section) == indexes.count)
@@ -147,49 +199,110 @@ struct FolderPathGroupingTests {
         #expect(browser.numberOfSections(in: browser.collection) == 0 && browser.selected.isEmpty)
     }
 
-    @Test func pathHeadersFitNarrowBoundsAndReuseTheOriginalSingleLineLayout() throws {
+    @Test func pathHeadersWrapDistinctMiddleAncestorsAndReuseTheOriginalSingleLineLayout() throws {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        let fixture = try FolderPathGroupingFixture(); defer { try? fixture.cleanup() }
+        let groups = FileGrouping.folderPath.sections(in: try fixture.ambiguousParentEntries())
+        #expect(groups.count == 2 && groups.allSatisfy { $0.title == "Shared" && $0.indexes.count == 1 })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 1800), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let content = try #require(window.contentView)
         let header = FileGroupHeader(frame: .zero)
         content.addSubview(header)
-        let title = "Shared 東京 e\u{301} " + String(repeating: "long folder name ", count: 12)
-        let firstPath = "/Users/one/" + title, secondPath = "/Users/two/" + title
-        for path in [firstPath, secondPath, "/"] {
-            for width in [160.0, 320.0, 700.0] {
-                header.frame = NSRect(x: 0, y: 0, width: width, height: 48)
-                header.configure(title: path == "/" ? "/" : title, count: 12345, subtitle: path)
-                header.layoutSubtreeIfNeeded()
-                #expect(header.isAccessibilityElement())
-                #expect(header.accessibilityLabel()?.contains(path) == true)
-                #expect(header.accessibilityLabel()?.hasSuffix("12345 items") == true)
-                #expect(header.toolTip == header.accessibilityLabel())
-                #expect(header.subtitleLabel.stringValue == path && !header.subtitleLabel.isHidden)
-                #expect(header.subtitleLabel.lineBreakMode == .byTruncatingMiddle)
-                for label in [header.label, header.subtitleLabel, header.countLabel] {
-                    #expect(header.bounds.contains(label.frame))
-                    #expect(label.frame.width > 0 && label.frame.height > 0)
+        for fontSize in [11.0, 15.0] {
+            header.subtitleLabel.font = .systemFont(ofSize: fontSize)
+            for group in groups {
+                let path = try #require(group.subtitle)
+                header.configure(title: group.title, count: group.indexes.count, subtitle: path)
+                let narrowHeight = header.requiredHeight(forWidth: 160)
+                #expect(narrowHeight > header.requiredHeight(forWidth: 700))
+                for width in [160.0, 320.0, 700.0, 240.0, 160.0] {
+                    header.configure(title: group.title, count: group.indexes.count, subtitle: path)
+                    let height = header.requiredHeight(forWidth: width)
+                    header.frame = NSRect(x: 0, y: 0, width: width, height: height)
+                    try expectCompleteFolderPathText(in: header)
+                    #expect(header.window === window && header.visibleRect.contains(header.subtitleLabel.frame))
+                    #expect(header.isAccessibilityElement())
+                    #expect(header.accessibilityLabel() == "Shared, \(path), 1 item")
+                    #expect(header.toolTip == header.accessibilityLabel())
+
+                    header.configure(title: "Work", count: 2)
+                    #expect(header.requiredHeight(forWidth: width) == 32)
+                    header.frame.size.height = 32
+                    header.layoutSubtreeIfNeeded()
+                    #expect(header.subtitleLabel.isHidden && header.subtitleLabel.stringValue.isEmpty)
+                    #expect(header.label.lineBreakMode == .byTruncatingTail && header.label.usesSingleLineMode)
+                    #expect(header.accessibilityLabel() == "Work, 2 items" && header.toolTip == "Work, 2 items")
+                    #expect(abs(header.label.frame.midY - header.bounds.midY) < 0.5)
+                    #expect(header.bounds.contains(header.label.frame) && header.bounds.contains(header.countLabel.frame))
+
+                    header.configure(title: group.title, count: group.indexes.count, subtitle: path)
+                    #expect(header.requiredHeight(forWidth: width) == height)
+                    header.frame.size.height = height
+                    try expectCompleteFolderPathText(in: header)
                 }
-                #expect(!header.label.frame.intersects(header.countLabel.frame))
-                #expect(!header.label.frame.intersects(header.subtitleLabel.frame))
             }
         }
-        header.configure(title: "Shared", count: 1, subtitle: firstPath)
-        let firstAccessibility = header.accessibilityLabel()
-        header.configure(title: "Shared", count: 1, subtitle: secondPath)
-        #expect(header.accessibilityLabel() != firstAccessibility)
-        #expect(header.accessibilityLabel() == "Shared, \(secondPath), 1 item")
-        header.frame = NSRect(x: 0, y: 0, width: 320, height: 32)
-        header.configure(title: "Work", count: 2)
-        header.layoutSubtreeIfNeeded()
-        #expect(header.subtitleLabel.isHidden && header.subtitleLabel.stringValue.isEmpty)
-        #expect(header.accessibilityLabel() == "Work, 2 items" && header.toolTip == "Work, 2 items")
-        #expect(abs(header.label.frame.midY - header.bounds.midY) < 0.5)
-        #expect(header.bounds.contains(header.label.frame) && header.bounds.contains(header.countLabel.frame))
+        let longTitle = "Shared 東京 e\u{301} " + String(repeating: "long folder name ", count: 3)
+        header.configure(title: longTitle, count: 12345, subtitle: "/" + longTitle)
+        header.frame = NSRect(x: 0, y: 0, width: 160, height: header.requiredHeight(forWidth: 160))
+        try expectCompleteFolderPathText(in: header)
+        header.configure(title: "/", count: 1, subtitle: "/")
+        header.frame.size.height = header.requiredHeight(forWidth: 160)
+        try expectCompleteFolderPathText(in: header)
         #expect(header.label.font == NSFont.systemFont(ofSize: 13, weight: .semibold))
         #expect(header.countLabel.font == NSFont.systemFont(ofSize: 12))
+    }
+
+    @Test(arguments: [FileBrowser.ViewMode.icons, .list, .tiles])
+    func collectionPathHeadersRemeasureAtPaneWidthWithoutRegrouping(_ mode: FileBrowser.ViewMode) throws {
+        _ = NSApplication.shared
+        let fixture = try FolderPathGroupingFixture(); defer { try? fixture.cleanup() }
+        let entries = try fixture.ambiguousParentEntries()
+        let browser = FileBrowser()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 1400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = browser
+        defer { window.close() }
+        browser.viewMode = mode
+        browser.display(entries, directory: fixture.root)
+        browser.iconGrouping = .folderPath
+        browser.select(urls: [entries[1].url])
+        var selectionChanges = 0
+        browser.selectionChanged = { _ in selectionChanges += 1 }
+        let layout = try #require(browser.collection.collectionViewLayout as? NSCollectionViewFlowLayout)
+        let groups = FileGrouping.folderPath.sections(in: entries)
+        var heights: [CGFloat: CGFloat] = [:]
+        for width in [720.0, 360.0, 480.0, 720.0] {
+            var proposed = browser.collection.bounds
+            proposed.size.width = width == proposed.width ? width - 1 : width
+            #expect(layout.shouldInvalidateLayout(forBoundsChange: proposed))
+            let context = try #require(layout.invalidationContext(forBoundsChange: proposed) as? NSCollectionViewFlowLayoutInvalidationContext)
+            #expect(context.invalidateFlowLayoutDelegateMetrics)
+            window.setContentSize(NSSize(width: width, height: 1400))
+            try #require(window.contentView).layoutSubtreeIfNeeded()
+            browser.collection.layoutSubtreeIfNeeded()
+            for (section, group) in groups.enumerated() {
+                let index = IndexPath(item: 0, section: section)
+                let attributes = try #require(layout.layoutAttributesForSupplementaryView(ofKind: NSCollectionView.elementKindSectionHeader, at: index))
+                #expect(abs(attributes.frame.width - browser.collection.bounds.width) < 0.5)
+                let size = browser.collectionView(browser.collection, layout: layout, referenceSizeForHeaderInSection: section)
+                #expect(abs(attributes.frame.height - size.height) < 0.5)
+                let header = try #require(browser.collection.supplementaryView(forElementKind: NSCollectionView.elementKindSectionHeader, at: index) as? FileGroupHeader)
+                #expect(header.window === window && header.frame == attributes.frame)
+                try expectCompleteFolderPathText(in: header)
+                #expect(header.subtitleLabel.stringValue == group.subtitle)
+                if section == 0 {
+                    if let previous = heights[width] { #expect(previous == size.height) }
+                    heights[width] = size.height
+                }
+            }
+            #expect(browser.entries == entries && browser.selected.map(\.id) == [entries[1].id])
+        }
+        let narrowHeight = try #require(heights[360]), wideHeight = try #require(heights[720])
+        #expect(narrowHeight > wideHeight)
+        #expect(selectionChanges == 0)
     }
 
     @Test func existingGroupHeadersKeepTheirHeightAfterFolderPathGrouping() throws {

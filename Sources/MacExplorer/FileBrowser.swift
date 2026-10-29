@@ -8,6 +8,26 @@ private final class BrowserSurface: NSView {
 }
 
 @MainActor
+private final class GroupHeaderFlowLayout: NSCollectionViewFlowLayout {
+    var wrapsPathHeaders = false
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        super.shouldInvalidateLayout(forBoundsChange: newBounds) ||
+            (wrapsPathHeaders && newBounds.width != collectionView?.bounds.width)
+    }
+
+    override func invalidationContext(forBoundsChange newBounds: NSRect) -> NSCollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forBoundsChange: newBounds)
+        if wrapsPathHeaders, newBounds.width != collectionView?.bounds.width,
+           let flowContext = context as? NSCollectionViewFlowLayoutInvalidationContext {
+            flowContext.invalidateFlowLayoutDelegateMetrics = true
+            flowContext.invalidateFlowLayoutAttributes = true
+        }
+        return context
+    }
+}
+
+@MainActor
 private final class BrowserStatus: NSTextField {
     override var stringValue: String {
         didSet { toolTip = stringValue }
@@ -211,6 +231,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
     }
     private var iconSections: [FileGroup] = []
+    private let groupHeaderSizing = FileGroupHeader(frame: .zero)
 
     private var usesCollection: Bool { [.icons, .list, .tiles].contains(viewMode) }
     var preferredFirstResponder: NSView { showingHome ? home.preferredFirstResponder : (usesCollection ? collection : table) }
@@ -337,7 +358,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
         table.cancelSpring = { [weak self] in self?.springTask?.cancel(); self?.springFolder = nil }
         collection.cancelSpring = table.cancelSpring
-        let layout = NSCollectionViewFlowLayout()
+        let layout = GroupHeaderFlowLayout()
         layout.itemSize = NSSize(width: 120, height: 112)
         layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         layout.minimumInteritemSpacing = 12
@@ -746,7 +767,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     private func rebuildIconSections() {
         iconSections = iconGrouping.sections(in: entries, direction: groupDirection, dateUnit: groupDateUnit)
-        (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: iconGrouping == .folderPath ? 48 : 32)
+        if let layout = collection.collectionViewLayout as? GroupHeaderFlowLayout {
+            layout.wrapsPathHeaders = iconGrouping == .folderPath
+            layout.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: iconGrouping == .folderPath ? 48 : 32)
+        }
     }
 
     private func entryIndex(at indexPath: IndexPath) -> Int? {
@@ -763,6 +787,15 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int { iconSections.count }
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { iconSections[section].indexes.count }
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        referenceSizeForHeaderInSection section: Int) -> NSSize {
+        guard iconGrouping != .none else { return .zero }
+        let width = max(1, collectionView.bounds.width)
+        guard iconGrouping == .folderPath else { return NSSize(width: width, height: 32) }
+        let group = iconSections[section]
+        groupHeaderSizing.configure(title: group.title, count: group.indexes.count, subtitle: group.subtitle)
+        return NSSize(width: width, height: groupHeaderSizing.requiredHeight(forWidth: width))
+    }
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> NSView {
         let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: .init("FileGroupHeader"), for: indexPath) as! FileGroupHeader
         let section = iconSections[indexPath.section]
