@@ -48,6 +48,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private(set) var listingTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var generation = UUID()
+    private var acceptedListingGeneration: UUID?
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
     private var watcherLocation: URL?
@@ -421,12 +422,17 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+        let requestedLayout: FolderLayout?
         if !refresh, history.current != url.standardizedFileURL {
             rememberFolderLayout()
-            restoreFolderLayout(url)
-        }
+            requestedLayout = folderLayout(for: url)
+        } else { requestedLayout = nil }
         let token = beginListingRequest(for: url)
         var requestedOptions = options
+        if let requestedLayout {
+            requestedOptions.sort = requestedLayout.sort
+            requestedOptions.ascending = requestedLayout.ascending
+        }
         if !refresh {
             requestedOptions.query = ""
             requestedOptions.recursive = false
@@ -441,11 +447,20 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             do {
                 try await reader.read(url, options: requested) { snapshot in
                     await MainActor.run {
-                        guard let self, self.generation == token else { return }
-                        if self.history.current != url.standardizedFileURL || !refresh {
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        let firstSnapshot = self.acceptedListingGeneration != token
+                        self.acceptedListingGeneration = token
+                        if firstSnapshot, self.history.current != url.standardizedFileURL || !refresh {
                             if let proposedHistory { self.history = proposedHistory }
                             else { self.history.visit(url) }
                             self.options = requested
+                            if let requestedLayout {
+                                self.browser.viewMode = requestedLayout.viewMode
+                                self.browser.iconGrouping = requestedLayout.grouping
+                                self.browser.groupDirection = requestedLayout.groupDirection
+                                self.browser.groupDateUnit = requestedLayout.groupDateUnit
+                                self.browser.iconSize = requestedLayout.iconSize
+                            }
                             if !refresh { self.primaryTagSelectionActive = false }
                             self.gitTask?.cancel()
                             self.gitSnapshot = nil
@@ -487,7 +502,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 }
             } catch is CancellationError { return }
             catch {
-                guard let self, self.generation == token else { return }
+                guard let self, self.generation == token, !Task.isCancelled else { return }
                 self.loading = false
                 if let retained = self.history.current,
                    self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
@@ -688,17 +703,27 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         layoutDefaults.set(layouts, forKey: "folderLayouts")
     }
-    private func restoreFolderLayout(_ url: URL) {
+    private struct FolderLayout {
+        let viewMode: FileBrowser.ViewMode
+        let grouping: FileBrowser.IconGrouping
+        let groupDirection: FileGroupDirection
+        let groupDateUnit: FileGroupDateUnit
+        let iconSize: CGFloat
+        let sort: SortField
+        let ascending: Bool
+    }
+    private func folderLayout(for url: URL) -> FolderLayout {
         let defaults = layoutDefaults
         let values = ExplorerSettingsValues(defaults: defaults)
         let saved = values.rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[url.standardizedFileURL.path] as? [String: Any] : nil
-        browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? browser.viewMode.rawValue) ?? .details
-        browser.iconGrouping = values.grouping(for: url, fallback: browser.iconGrouping)
-        browser.groupDirection = values.groupDirection(for: url, fallback: browser.groupDirection)
-        browser.groupDateUnit = values.groupDateUnit(for: url)
-        if let size = saved?["size"] as? Double { browser.iconSize = CGFloat(size) }
-        options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? options.sort.rawValue) ?? .name
-        options.ascending = saved?["ascending"] as? Bool ?? defaults.object(forKey: "defaultSortAscending") as? Bool ?? options.ascending
+        return FolderLayout(
+            viewMode: FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? browser.viewMode.rawValue) ?? .details,
+            grouping: values.grouping(for: url, fallback: browser.iconGrouping),
+            groupDirection: values.groupDirection(for: url, fallback: browser.groupDirection),
+            groupDateUnit: values.groupDateUnit(for: url),
+            iconSize: (saved?["size"] as? Double).map { CGFloat($0) } ?? browser.iconSize,
+            sort: SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? options.sort.rawValue) ?? .name,
+            ascending: saved?["ascending"] as? Bool ?? defaults.object(forKey: "defaultSortAscending") as? Bool ?? options.ascending)
     }
     @objc func chooseLayout(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
