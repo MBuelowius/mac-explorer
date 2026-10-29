@@ -119,6 +119,7 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
         column.minWidth = 1
         table.addTableColumn(column)
         table.headerView = nil
+        table.style = .plain
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.intercellSpacing = .zero
         table.backgroundColor = .textBackgroundColor
@@ -213,6 +214,8 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
         let height = urls.isEmpty ? 0 : table.rect(ofRow: urls.count - 1).maxY
         table.frame = NSRect(x: 0, y: y, width: width, height: height)
         document.setFrameSize(NSSize(width: width, height: max(scroll.contentSize.height, y + height + 12)))
+        table.needsLayout = true
+        table.layoutSubtreeIfNeeded()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { urls.count }

@@ -104,8 +104,8 @@ struct ScopedTagResultsViewTests {
         #expect(fixture.view.table.numberOfRows == 0)
         #expect(fixture.view.table.selectedRowIndexes.isEmpty)
         let pending = state
-        #expect(!state.succeed(Self.result(), for: a.id))
-        #expect(!state.fail(CocoaError(.fileReadNoPermission), for: a.id))
+        #expect(state.succeed(Self.result(), for: a.id) == false)
+        #expect(state.fail(CocoaError(.fileReadNoPermission), for: a.id) == false)
         #expect(state == pending)
         fixture.view.display(state)
         #expect(fixture.view.statusField.stringValue == "Searching indexed candidates…")
@@ -153,7 +153,7 @@ struct ScopedTagResultsViewTests {
         inspect()
         #expect(fixture.view.statusField.stringValue == "Search cancelled.")
         #expect(Set(statuses).count == statuses.count)
-        #expect(!state.succeed(Self.result(), for: cancelled.id))
+        #expect(state.succeed(Self.result(), for: cancelled.id) == false)
         fixture.view.display(state)
         #expect(fixture.view.table.numberOfRows == 0)
     }
@@ -241,6 +241,9 @@ struct ScopedTagResultsViewTests {
             #expect(fixture.view.table.frame.minY >= fixture.view.coverageField.frame.maxY)
             let document = try #require(fixture.view.scroll.documentView)
             #expect(document.frame.height >= fixture.view.table.frame.maxY)
+            // AppKit sizes realized cells after their row enters the clip view.
+            fixture.view.table.scrollRowToVisible(0)
+            fixture.view.table.layoutSubtreeIfNeeded()
             let cell = try #require(fixture.view.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)
             cell.layoutSubtreeIfNeeded()
             for field in cell.subviews.compactMap({ $0 as? NSTextField }) {

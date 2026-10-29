@@ -103,28 +103,28 @@ struct ScopedTagResultsTests {
         let b = try state.begin(tag: "B", roots: [scopedRoot])
         #expect(a.id != b.id)
         let loading = state
-        #expect(!state.succeed(scopedResult(), for: a.id))
-        #expect(!state.fail(ScopedResultFailure.denied, for: a.id))
+        #expect(state.succeed(scopedResult(), for: a.id) == false)
+        #expect(state.fail(ScopedResultFailure.denied, for: a.id) == false)
         #expect(state == loading)
-        #expect(state.succeed(scopedResult(urls: [scopedSecond]), for: b.id))
+        #expect(state.succeed(scopedResult(urls: [scopedSecond]), for: b.id) == true)
         state.select([scopedSecond], for: b.id)
         let finished = state
-        #expect(!state.succeed(scopedResult(), for: a.id))
-        #expect(!state.fail(ScopedResultFailure.denied, for: a.id))
-        #expect(!state.select([scopedFirst], for: a.id))
+        #expect(state.succeed(scopedResult(), for: a.id) == false)
+        #expect(state.fail(ScopedResultFailure.denied, for: a.id) == false)
+        #expect(state.select([scopedFirst], for: a.id) == false)
         #expect(state == finished)
     }
 
     @Test func cancellationRejectsLateSuccessFailureAndSelection() throws {
         var state = ScopedTagResults()
         let request = try state.begin(tag: "Work", roots: [scopedRoot])
-        #expect(state.cancel(request.id))
+        #expect(state.cancel(request.id) == true)
         let cancelled = state
         #expect(state.phase == .cancelled)
-        #expect(!state.succeed(scopedResult(), for: request.id))
-        #expect(!state.fail(ScopedResultFailure.denied, for: request.id))
-        #expect(!state.select([scopedFirst], for: request.id))
-        #expect(!state.cancel(request.id))
+        #expect(state.succeed(scopedResult(), for: request.id) == false)
+        #expect(state.fail(ScopedResultFailure.denied, for: request.id) == false)
+        #expect(state.select([scopedFirst], for: request.id) == false)
+        #expect(state.cancel(request.id) == false)
         #expect(state == cancelled)
     }
 
@@ -133,9 +133,9 @@ struct ScopedTagResultsTests {
         let a = try state.begin(tag: "A", roots: [scopedRoot])
         let b = try state.begin(tag: "B", roots: [scopedRoot])
         let before = state
-        #expect(!state.cancel(a.id))
+        #expect(state.cancel(a.id) == false)
         #expect(state == before)
-        #expect(state.cancel(b.id))
+        #expect(state.cancel(b.id) == true)
     }
 
     @Test func retainsProviderURLsCompletionCountsAndEveryExclusion() throws {
@@ -149,7 +149,7 @@ struct ScopedTagResultsTests {
         )
         var state = ScopedTagResults()
         let request = try state.begin(tag: "Work", roots: [scopedRoot])
-        #expect(state.succeed(result, for: request.id))
+        #expect(state.succeed(result, for: request.id) == true)
         #expect(state.result == result)
         #expect(state.result?.urls == [scopedSecond, scopedFirst])
         #expect(state.result?.coverage == .partialIndexedCandidates)
@@ -184,7 +184,7 @@ struct ScopedTagResultsTests {
         let request = try state.begin(tag: "Work", roots: [scopedRoot])
         state.succeed(scopedResult(urls: [scopedFirst, scopedSecond]), for: request.id)
         #expect(scopedFirst.lastPathComponent == scopedSecond.lastPathComponent)
-        #expect(state.select([scopedSecond, scopedRoot], for: request.id))
+        #expect(state.select([scopedSecond, scopedRoot], for: request.id) == true)
         #expect(state.selectedURLs == [scopedSecond])
         state.select([scopedFirst, scopedSecond], for: request.id)
         #expect(state.selectedURLs == [scopedFirst, scopedSecond])
@@ -201,10 +201,10 @@ struct ScopedTagResultsTests {
         #expect(b.id != a.id)
         #expect(state.result == nil)
         #expect(state.selectedURLs.isEmpty)
-        #expect(!state.select([scopedFirst], for: b.id))
+        #expect(state.select([scopedFirst], for: b.id) == false)
         state.succeed(scopedResult(), for: b.id)
         #expect(state.selectedURLs.isEmpty)
-        #expect(!state.select([scopedFirst], for: a.id))
+        #expect(state.select([scopedFirst], for: a.id) == false)
     }
 
     @Test func terminalSuccessAndFailureRejectRepeatedDeliveries() throws {
@@ -214,9 +214,9 @@ struct ScopedTagResultsTests {
             if shouldFail { state.fail(ScopedResultFailure.denied, for: request.id) }
             else { state.succeed(scopedResult(), for: request.id) }
             let before = state
-            #expect(!state.succeed(scopedResult(urls: []), for: request.id))
-            #expect(!state.fail(ScopedResultFailure.denied, for: request.id))
-            #expect(!state.cancel(request.id))
+            #expect(state.succeed(scopedResult(urls: []), for: request.id) == false)
+            #expect(state.fail(ScopedResultFailure.denied, for: request.id) == false)
+            #expect(state.cancel(request.id) == false)
             #expect(state == before)
         }
     }
@@ -224,21 +224,21 @@ struct ScopedTagResultsTests {
     @Test func cancellationErrorIsCancelledRatherThanFailed() throws {
         var state = ScopedTagResults()
         let request = try state.begin(tag: "Work", roots: [scopedRoot])
-        #expect(state.fail(CancellationError(), for: request.id))
+        #expect(state.fail(CancellationError(), for: request.id) == true)
         #expect(state.phase == .cancelled)
         #expect(state.result == nil)
-        #expect(!state.succeed(scopedResult(), for: request.id))
+        #expect(state.succeed(scopedResult(), for: request.id) == false)
     }
 
     @Test func failureRetainsRequestAndCanBeReplaced() throws {
         var state = ScopedTagResults()
         let a = try state.begin(tag: "Work", roots: [scopedRoot])
-        #expect(state.fail(ScopedResultFailure.denied, for: a.id))
+        #expect(state.fail(ScopedResultFailure.denied, for: a.id) == true)
         #expect(state.phase == .failed("Fixture access denied"))
         #expect(state.request == a)
         #expect(state.result == nil)
         let b = try state.begin(tag: " Work ", roots: [scopedRoot])
         #expect(state.phase == .loading)
-        #expect(state.succeed(scopedResult(), for: b.id))
+        #expect(state.succeed(scopedResult(), for: b.id) == true)
     }
 }
