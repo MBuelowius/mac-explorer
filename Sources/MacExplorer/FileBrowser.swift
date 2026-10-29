@@ -67,6 +67,19 @@ final class FileList: NSTableView {
 
 @MainActor
 final class FileIcons: NSCollectionView {
+    override func setFrameSize(_ newSize: NSSize) {
+        let previousWidth = bounds.width
+        super.setFrameSize(newSize)
+        guard bounds.width != previousWidth,
+              let layout = collectionViewLayout as? GroupHeaderFlowLayout,
+              layout.wrapsPathHeaders else { return }
+        // Flow layout can query sizes before super updates the collection's width.
+        let context = NSCollectionViewFlowLayoutInvalidationContext()
+        context.invalidateFlowLayoutDelegateMetrics = true
+        context.invalidateFlowLayoutAttributes = true
+        layout.invalidateLayout(with: context)
+        needsLayout = true
+    }
     var rename: (() -> Void)?
     var preview: (() -> Void)?
     var prepareContext: ((IndexPath?) -> Void)?

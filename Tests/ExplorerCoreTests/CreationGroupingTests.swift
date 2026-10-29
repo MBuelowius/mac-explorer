@@ -76,7 +76,7 @@ func creationGroupDirectionKeepsIndependentItemSortingAndFolderOrder(_ sort: Sor
 }
 
 @Test func creationGroupingAddsAStableRawValueWithoutChangingExistingChoices() throws {
-    #expect(FileGrouping.allCases.map(\.rawValue) == ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags"])
+    #expect(FileGrouping.allCases.map(\.rawValue) == ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags", "folderPath"])
     for grouping in FileGrouping.allCases {
         #expect(try JSONDecoder().decode(FileGrouping.self, from: JSONEncoder().encode(grouping)) == grouping)
     }

@@ -3,7 +3,6 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
-// UNRUN: the manager owns build, test, and native UI execution for this slice.
 @MainActor
 private struct FolderPathGroupingFixture {
     let root: URL
@@ -134,7 +133,7 @@ private func expectCompleteFolderPathText(in header: FileGroupHeader) throws {
 }
 
 extension AppKitWindowTests {
-@Suite("Native Folder Path grouping (UNRUN)", .timeLimit(.minutes(1))) @MainActor
+@Suite("Native Folder Path grouping", .timeLimit(.minutes(1))) @MainActor
 struct FolderPathGroupingTests {
     @Test(arguments: [FileBrowser.ViewMode.icons, .list, .tiles])
     func regroupingKeepsSelectionItemOrderDragIndexesAndFocus(_ mode: FileBrowser.ViewMode) throws {
@@ -273,29 +272,27 @@ struct FolderPathGroupingTests {
         browser.selectionChanged = { _ in selectionChanges += 1 }
         let layout = try #require(browser.collection.collectionViewLayout as? NSCollectionViewFlowLayout)
         let groups = FileGrouping.folderPath.sections(in: entries)
+        let sizingHeader = FileGroupHeader(frame: .zero)
         var heights: [CGFloat: CGFloat] = [:]
         for width in [720.0, 360.0, 480.0, 720.0] {
-            var proposed = browser.collection.bounds
-            proposed.size.width = width == proposed.width ? width - 1 : width
-            #expect(layout.shouldInvalidateLayout(forBoundsChange: proposed))
-            let context = try #require(layout.invalidationContext(forBoundsChange: proposed) as? NSCollectionViewFlowLayoutInvalidationContext)
-            #expect(context.invalidateFlowLayoutDelegateMetrics)
             window.setContentSize(NSSize(width: width, height: 1400))
             try #require(window.contentView).layoutSubtreeIfNeeded()
             browser.collection.layoutSubtreeIfNeeded()
+            #expect(abs(browser.collection.bounds.width - width) < 0.5)
             for (section, group) in groups.enumerated() {
                 let index = IndexPath(item: 0, section: section)
                 let attributes = try #require(layout.layoutAttributesForSupplementaryView(ofKind: NSCollectionView.elementKindSectionHeader, at: index))
                 #expect(abs(attributes.frame.width - browser.collection.bounds.width) < 0.5)
-                let size = browser.collectionView(browser.collection, layout: layout, referenceSizeForHeaderInSection: section)
-                #expect(abs(attributes.frame.height - size.height) < 0.5)
+                sizingHeader.configure(title: group.title, count: group.indexes.count, subtitle: group.subtitle)
+                let expectedHeight = sizingHeader.requiredHeight(forWidth: browser.collection.bounds.width)
+                #expect(abs(attributes.frame.height - expectedHeight) < 0.5)
                 let header = try #require(browser.collection.supplementaryView(forElementKind: NSCollectionView.elementKindSectionHeader, at: index) as? FileGroupHeader)
                 #expect(header.window === window && header.frame == attributes.frame)
                 try expectCompleteFolderPathText(in: header)
                 #expect(header.subtitleLabel.stringValue == group.subtitle)
                 if section == 0 {
-                    if let previous = heights[width] { #expect(previous == size.height) }
-                    heights[width] = size.height
+                    if let previous = heights[width] { #expect(previous == attributes.frame.height) }
+                    heights[width] = attributes.frame.height
                 }
             }
             #expect(browser.entries == entries && browser.selected.map(\.id) == [entries[1].id])

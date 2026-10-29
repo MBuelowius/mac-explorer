@@ -2,8 +2,7 @@ import Foundation
 import Testing
 @testable import ExplorerCore
 
-// UNRUN: the manager owns build and test execution for this slice.
-@Suite("Folder Path grouping (UNRUN)")
+@Suite("Folder Path grouping")
 struct FolderPathGroupingTests {
     @Test func sameBasenameParentsStayDistinctAndEachRecursiveResultBelongsOnce() throws {
         let fixture = try Fixture(); defer { fixture.cleanup() }

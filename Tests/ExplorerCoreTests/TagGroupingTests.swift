@@ -115,7 +115,7 @@ func tagGroupingRetainsIndependentItemSortAndFolderPriority(_ sort: SortField, _
 }
 
 @Test func tagGroupingAppendsACodableChoiceWithoutChangingDateUnits() throws {
-    #expect(FileGrouping.allCases.map(\.rawValue) == ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags"])
+    #expect(FileGrouping.allCases.map(\.rawValue) == ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags", "folderPath"])
     #expect(try JSONDecoder().decode(FileGrouping.self, from: JSONEncoder().encode(FileGrouping.tags)) == .tags)
     #expect(!FileGrouping.tags.isDate)
     #expect(FileGrouping.dateCreated.isDate)

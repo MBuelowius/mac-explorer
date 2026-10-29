@@ -94,7 +94,7 @@ struct TagGroupingTests {
             let primaryOptions = controller.options, companionOptions = pane.options
             let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
-            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created", "Tag"])
+            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created", "Tag", "Folder Path"])
             #expect(fields.compactMap { $0.representedObject as? String } == FileGrouping.allCases.map(\.rawValue))
             let tag = try #require(fields.first { $0.representedObject as? String == "tags" })
             #expect(tag.target === controller)
