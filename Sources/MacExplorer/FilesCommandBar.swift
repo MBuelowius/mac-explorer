@@ -31,9 +31,10 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         let id: CommandID
         let button: NSButton
         let menu: NSMenu?
-        let width: CGFloat
+        let image: NSImage?
         var visible = true
 
+        var width: CGFloat { max(32, ceil(button.fittingSize.width)) }
         var title: String { id.title }
         var context: Bool { id.context }
     }
@@ -41,9 +42,11 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
     private static let orderKey = "fileCommandOrder"
     private static let hiddenKey = "hiddenFileCommandIDs"
     private static let legacyHiddenKey = "hiddenFileCommands"
+    private static let presentationKey = "fileCommandPresentation"
     private let defaults: UserDefaults
     private var commands: [Command] = []
     private var hiddenCommands = Set<CommandID>()
+    private var presentationSettings: [String: Any] = [:]
     private var lastState = (location: false, selection: 0, paste: false, busy: false)
     private let contextBackdrop = ChromeGlassBackdrop(cornerRadius: 12)
     private let baseBackdrop = ChromeGlassBackdrop(cornerRadius: 12)
@@ -51,7 +54,6 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
     private let overflowButton = NSButton()
     private weak var actionTarget: AnyObject?
     private var overflowIndices: [Int] = []
-    private let buttonWidth: CGFloat = 32
     private let gap: CGFloat = 4
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 40) }
@@ -134,12 +136,12 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             button.target = actionTarget
             button.action = action.map(NSSelectorFromString)
         }
-        commands.append(Command(id: id, button: button, menu: menu, width: id == .new ? 72 : buttonWidth))
+        commands.append(Command(id: id, button: button, menu: menu, image: button.image))
         (id.context ? contextBackdrop : baseBackdrop).contentView.addSubview(button)
     }
 
     func update(hasLocation: Bool, selectionCount: Int, canPaste: Bool, isOperating: Bool) {
-        synchronizeCustomization()
+        let customizationUpdated = synchronizeCustomization()
         lastState = (hasLocation, selectionCount, canPaste, isOperating)
         for index in commands.indices {
             let id = commands[index].id
@@ -162,6 +164,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
+        if customizationUpdated { window?.recalculateKeyViewLoop() }
     }
 
     func showCustomizationMenu(relativeTo anchor: NSView) {
@@ -174,6 +177,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         }
         let menu = NSMenu(title: "Visible Commands")
         menu.autoenablesItems = false
+        menu.delegate = self
         var previousContext: Bool?
         for command in commands where command.id != .more {
             if let previousContext, previousContext != command.context { menu.addItem(.separator()) }
@@ -183,6 +187,15 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             item.representedObject = command.id.rawValue
             item.state = hiddenCommands.contains(command.id) ? .off : .on
         }
+        menu.addItem(.separator())
+        let presentation = NSMenu(title: "Presentation")
+        for command in commands {
+            let item = presentation.addItem(withTitle: command.title, action: nil, keyEquivalent: "")
+            let options = NSMenu(title: command.title)
+            addPresentationItems(for: command.id, to: options)
+            item.submenu = options
+        }
+        menu.addItem(withTitle: "Presentation", action: nil, keyEquivalent: "").submenu = presentation
         menu.addItem(.separator())
         menu.addItem(withTitle: "Restore Default Commands", action: #selector(resetCommands(_:)), keyEquivalent: "").target = self
         return menu
@@ -195,12 +208,20 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         customizationChanged()
     }
     @objc private func resetCommands(_ sender: Any?) {
+        synchronizeCustomization()
         hiddenCommands = []
+        for id in CommandID.allCases { setPresentation(for: id, showIcon: true, showLabel: id == .new) }
         applyOrder(CommandID.allCases)
         customizationChanged()
     }
 
     private func loadCustomization() {
+        presentationSettings = defaults.dictionary(forKey: Self.presentationKey) ?? [:]
+        for id in CommandID.allCases {
+            let value = presentation(for: id)
+            setPresentation(for: id, showIcon: value.showIcon, showLabel: value.showLabel)
+        }
+        applyPresentation()
         let order = (defaults.array(forKey: Self.orderKey) ?? []).compactMap { value in
             (value as? String).flatMap(CommandID.init(rawValue:))
         }
@@ -221,9 +242,36 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
     private func synchronizeCustomization() -> Bool {
         let order = defaults.stringArray(forKey: Self.orderKey)
         let hidden = defaults.stringArray(forKey: Self.hiddenKey)
-        guard order != commands.map({ $0.id.rawValue }) || hidden.map(Set.init) != Set(hiddenCommands.map(\.rawValue)) else { return false }
+        let presentation = defaults.dictionary(forKey: Self.presentationKey) ?? [:]
+        guard order != commands.map({ $0.id.rawValue }) || hidden.map(Set.init) != Set(hiddenCommands.map(\.rawValue))
+                || !(presentation as NSDictionary).isEqual(to: presentationSettings) else { return false }
         loadCustomization()
         return true
+    }
+
+    private func presentation(for id: CommandID) -> (showIcon: Bool, showLabel: Bool) {
+        let entry = presentationSettings[id.rawValue] as? [String: Any] ?? [:]
+        let showIcon = entry["showIcon"] as? Bool ?? true
+        let showLabel = entry["showLabel"] as? Bool ?? (id == .new)
+        // Upstream omits both-off commands; native commands retain a visible target.
+        return showIcon || showLabel ? (showIcon, showLabel) : (true, id == .new)
+    }
+
+    private func setPresentation(for id: CommandID, showIcon: Bool, showLabel: Bool) {
+        var entry = presentationSettings[id.rawValue] as? [String: Any] ?? [:]
+        entry["showIcon"] = showIcon
+        entry["showLabel"] = showLabel
+        presentationSettings[id.rawValue] = entry
+    }
+
+    private func applyPresentation() {
+        for command in commands {
+            let value = presentation(for: command.id)
+            command.button.title = value.showLabel ? command.title : ""
+            command.button.image = value.showIcon ? command.image : nil
+            command.button.imagePosition = !value.showIcon ? .noImage : value.showLabel ? .imageLeading : .imageOnly
+            command.button.invalidateIntrinsicContentSize()
+        }
     }
 
     private func applyOrder(_ order: [CommandID]) {
@@ -241,10 +289,13 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
     private func saveCustomization() {
         defaults.set(commands.map { $0.id.rawValue }, forKey: Self.orderKey)
         defaults.set(hiddenCommands.map(\.rawValue).sorted(), forKey: Self.hiddenKey)
+        defaults.set(presentationSettings, forKey: Self.presentationKey)
         defaults.removeObject(forKey: Self.legacyHiddenKey)
     }
 
     private func customizationChanged() {
+        applyPresentation()
+        for index in commands.indices { commands[index].button.menu = makeCommandContextMenu(at: index) }
         saveCustomization()
         update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
         window?.recalculateKeyViewLoop()
@@ -255,6 +306,9 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         let menu = NSMenu(title: command.title)
         menu.autoenablesItems = false
         menu.addItem(withTitle: "Customize Toolbar…", action: #selector(customize(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        addPresentationItems(for: command.id, to: menu)
+        menu.addItem(.separator())
         let remove = menu.addItem(withTitle: "Remove", action: #selector(removeCommand(_:)), keyEquivalent: "")
         remove.target = self
         remove.representedObject = command.id.rawValue
@@ -269,6 +323,50 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             item.isEnabled = commands.indices.contains(neighbor) && commands[neighbor].context == command.context
         }
         return menu
+    }
+
+    private func addPresentationItems(for id: CommandID, to menu: NSMenu) {
+        menu.autoenablesItems = false
+        menu.delegate = self
+        for (tag, title) in ["Show Icon", "Show Label"].enumerated() {
+            let item = menu.addItem(withTitle: title, action: #selector(togglePresentation(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id.rawValue
+            item.tag = tag
+        }
+        refreshCustomizationItems(in: menu)
+    }
+
+    private func refreshCustomizationItems(in menu: NSMenu) {
+        for item in menu.items {
+            guard let raw = item.representedObject as? String, let id = CommandID(rawValue: raw) else { continue }
+            if item.action == #selector(togglePresentation(_:)) {
+                let value = presentation(for: id)
+                let shown = item.tag == 0 ? value.showIcon : value.showLabel
+                let otherShown = item.tag == 0 ? value.showLabel : value.showIcon
+                item.state = shown ? .on : .off
+                item.isEnabled = !shown || otherShown
+            } else if item.action == #selector(toggleCommand(_:)) {
+                item.state = hiddenCommands.contains(id) ? .off : .on
+            } else if item.action == #selector(moveCommand(_:)), let index = commands.firstIndex(where: { $0.id == id }) {
+                let neighbor = index + item.tag
+                item.isEnabled = commands.indices.contains(neighbor) && commands[neighbor].context == id.context
+            }
+        }
+    }
+
+    @objc private func togglePresentation(_ sender: NSMenuItem) {
+        if synchronizeCustomization() {
+            update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
+            window?.recalculateKeyViewLoop()
+        }
+        guard let raw = sender.representedObject as? String, let id = CommandID(rawValue: raw),
+              sender.tag == 0 || sender.tag == 1 else { return }
+        var value = presentation(for: id)
+        if sender.tag == 0 { value.showIcon.toggle() } else { value.showLabel.toggle() }
+        guard value.showIcon || value.showLabel else { return }
+        setPresentation(for: id, showIcon: value.showIcon, showLabel: value.showLabel)
+        customizationChanged()
     }
 
     @objc private func removeCommand(_ sender: NSMenuItem) {
@@ -293,9 +391,11 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
 
     override func layout() {
         super.layout()
+        let widths = commands.map(\.width)
+        let overflowButtonWidth = max(32, ceil(overflowButton.fittingSize.width))
         let available = max(0, bounds.width - 16)
         let visible = commands.indices.filter { commands[$0].visible }
-        let fullWidth = visible.reduce(CGFloat.zero) { $0 + commands[$1].width } + CGFloat(max(0, visible.count - 1)) * gap + 12
+        let fullWidth = visible.reduce(CGFloat.zero) { $0 + widths[$1] } + CGFloat(max(0, visible.count - 1)) * gap + 12
         let needsOverflow = fullWidth > available
         // Keep More reachable first, then retain base commands before context commands.
         // Retention priority never changes the configured order within either group.
@@ -304,9 +404,9 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             + visible.filter { commands[$0].context }
         var retained = Set<Int>()
         var used: CGFloat = 0
-        let budget = needsOverflow ? max(0, available - buttonWidth - gap - 12) : available
+        let budget = needsOverflow ? max(0, available - overflowButtonWidth - gap - 12) : available
         for index in priority {
-            let width = commands[index].width + (retained.isEmpty ? 0 : gap)
+            let width = widths[index] + (retained.isEmpty ? 0 : gap)
             if !needsOverflow || used + width <= budget {
                 retained.insert(index)
                 used += width
@@ -319,21 +419,21 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         let y = max(0, (bounds.height - 28) / 2)
         var leftX: CGFloat = 8
         let leftFrames = left.map { index in
-            let frame = NSRect(x: leftX, y: y, width: commands[index].width, height: 28)
+            let frame = NSRect(x: leftX, y: y, width: widths[index], height: 28)
             leftX = frame.maxX + gap
             return frame
         }
         overflowButton.isHidden = overflowIndices.isEmpty
-        let overflowWidth: CGFloat = overflowIndices.isEmpty ? 0 : buttonWidth + gap
-        let rightWidth = right.reduce(CGFloat.zero) { $0 + commands[$1].width } + CGFloat(max(0, right.count - 1)) * gap
+        let overflowWidth: CGFloat = overflowIndices.isEmpty ? 0 : overflowButtonWidth + gap
+        let rightWidth = right.reduce(CGFloat.zero) { $0 + widths[$1] } + CGFloat(max(0, right.count - 1)) * gap
         var rightX = bounds.width - 8 - overflowWidth - rightWidth
         let rightFrames = right.map { index in
-            let frame = NSRect(x: rightX, y: y, width: commands[index].width, height: 28)
+            let frame = NSRect(x: rightX, y: y, width: widths[index], height: 28)
             rightX = frame.maxX + gap
             return frame
         }
-        let overflowFrame = NSRect(x: max(0, bounds.width - 8 - buttonWidth), y: y,
-                                   width: min(buttonWidth, bounds.width), height: min(28, bounds.height))
+        let overflowFrame = NSRect(x: max(0, bounds.width - 8 - overflowButtonWidth), y: y,
+                                   width: min(overflowButtonWidth, bounds.width), height: min(28, bounds.height))
         layoutBackdrop(contextBackdrop, around: leftFrames)
         layoutBackdrop(baseBackdrop, around: rightFrames + (overflowButton.isHidden ? [] : [overflowFrame]))
         let overlap = contextBackdrop.frame.intersection(baseBackdrop.frame)
@@ -397,8 +497,11 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === overflowMenu else { return }
-        validateOverflowActions()
+        if synchronizeCustomization() {
+            update(hasLocation: lastState.location, selectionCount: lastState.selection, canPaste: lastState.paste, isOperating: lastState.busy)
+            window?.recalculateKeyViewLoop()
+        }
+        if menu === overflowMenu { validateOverflowActions() } else { refreshCustomizationItems(in: menu) }
     }
 
     private func validateOverflowActions() {
@@ -427,7 +530,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
 
     @objc private func showOverflow(_ sender: NSButton) {
         rebuildOverflow()
-        validateOverflowActions()
+        menuNeedsUpdate(overflowMenu)
         overflowMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
     }
 }

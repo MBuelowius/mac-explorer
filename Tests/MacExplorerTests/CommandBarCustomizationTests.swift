@@ -173,7 +173,7 @@ struct CommandBarCustomizationTests {
             let bar = makeCommandBar(defaults: defaults, target: target)
             let copy = try commandButton("copy", in: bar)
             let copyMenu = try #require(copy.menu)
-            #expect(copyMenu.items.map(\.title) == ["Customize Toolbar…", "Remove", "", "Move Earlier", "Move Later"])
+            #expect(copyMenu.items.map(\.title) == ["Customize Toolbar…", "", "Show Icon", "Show Label", "", "Remove", "", "Move Earlier", "Move Later"])
             #expect(copyMenu.items.first?.target === bar)
             try invokeCommandMenu("Move Earlier", in: copyMenu)
             let cut = try commandButton("cut", in: bar)
@@ -310,10 +310,15 @@ struct CommandBarCustomizationTests {
             try invokeCommandMenu("Sort Choice", in: overflowSort)
             #expect(target.copies == 1)
 
-            bar.frame.size.width = 320
+            let baseIDs = ["selection", "sort", "filter", "layout", "preview", "dual-pane", "more"]
+            let baseWidth = try baseIDs.reduce(CGFloat.zero) { width, id in
+                width + max(32, ceil(try commandButton(id, in: bar).fittingSize.width))
+            }
+            let overflowWidth = max(32, ceil(try commandButton("command-overflow", in: bar).fittingSize.width))
+            bar.frame.size.width = 16 + 12 + baseWidth + overflowWidth + CGFloat(baseIDs.count) * 4
             bar.needsLayout = true
             bar.layoutSubtreeIfNeeded()
-            for id in ["selection", "sort", "filter", "layout", "preview", "dual-pane", "more"] {
+            for id in baseIDs {
                 #expect(try !commandButton(id, in: bar).isHidden)
             }
             #expect(try commandButton("new", in: bar).isHidden)
@@ -323,6 +328,277 @@ struct CommandBarCustomizationTests {
             #expect(try !commandButton("more", in: bar).isHidden)
             #expect(try !commandButton("command-overflow", in: bar).isHidden)
             #expect(try commandButton("selection", in: bar).isHidden)
+        }
+    }
+
+    @Test func presentationDefaultsKeepNativeTitlesSymbolsAndAccessibleNames() throws {
+        try withCommandBarDefaults { defaults, _ in
+            let bar = makeCommandBar(defaults: defaults, target: CommandBarActionRecorder())
+            let saved = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            for id in FilesCommandBar.CommandID.allCases {
+                let button = try commandButton(id.rawValue, in: bar)
+                let entry = try #require(saved[id.rawValue] as? [String: Bool])
+                #expect(entry == ["showIcon": true, "showLabel": id == .new])
+                #expect(button.title == (id == .new ? "New" : ""))
+                #expect(button.image != nil)
+                #expect(button.imagePosition == (id == .new ? .imageLeading : .imageOnly))
+                #expect(button.accessibilityLabel() == id.title)
+                #expect(button.toolTip == id.title)
+                #expect(button.focusRingType == .exterior)
+                #expect(button.frame.width >= 32)
+                let menu = try #require(button.menu)
+                #expect(menu.items.first { $0.title == "Show Icon" }?.state == .on)
+                #expect(menu.items.first { $0.title == "Show Icon" }?.isEnabled == (id == .new))
+                #expect(menu.items.first { $0.title == "Show Label" }?.state == (id == .new ? .on : .off))
+            }
+        }
+    }
+
+    @Test func presentationTogglesRetainFixedIdentityAndGuardTheLastVisibleOption() throws {
+        try withCommandBarDefaults { defaults, _ in
+            let target = CommandBarActionRecorder()
+            let bar = makeCommandBar(defaults: defaults, target: target)
+            let copy = try commandButton("copy", in: bar)
+            let image = try #require(copy.image)
+            let menu = try #require(copy.menu)
+            let icon = try #require(menu.items.first { $0.title == "Show Icon" })
+            #expect(!icon.isEnabled)
+            _ = bar.perform(try #require(icon.action), with: icon)
+            #expect(copy.image === image)
+            #expect(copy.title.isEmpty)
+
+            try invokeCommandMenu("Show Label", in: menu)
+            #expect(copy.title == "Copy")
+            #expect(copy.imagePosition == .imageLeading)
+            try invokeCommandMenu("Show Icon", in: menu)
+            #expect(copy.image == nil)
+            #expect(copy.imagePosition == .noImage)
+            #expect(copy.title == "Copy")
+            #expect(copy.accessibilityLabel() == "Copy")
+            #expect(copy.toolTip == "Copy")
+            #expect(copy.target === target)
+            #expect(copy.action == #selector(CommandBarActionRecorder.copy(_:)))
+
+            bar.menuNeedsUpdate(menu)
+            let label = try #require(menu.items.first { $0.title == "Show Label" })
+            #expect(label.state == .on)
+            #expect(!label.isEnabled)
+            _ = bar.perform(try #require(label.action), with: label)
+            #expect(copy.title == "Copy")
+            #expect(copy.image == nil)
+            try invokeCommandMenu("Show Icon", in: menu)
+            try invokeCommandMenu("Show Label", in: menu)
+            #expect(copy.image === image)
+            #expect(copy.title.isEmpty)
+            #expect(copy.imagePosition == .imageOnly)
+            copy.performClick(nil)
+            #expect(target.copies == 1)
+
+            let moreMenu = try #require(commandButton("more", in: bar).menu)
+            try invokeCommandMenu("Show Label", in: moreMenu)
+            try invokeCommandMenu("Show Icon", in: moreMenu)
+            #expect(moreMenu.items.first { $0.title == "Remove" }?.isEnabled == false)
+            #expect(try commandButton("more", in: bar).title == "More")
+            #expect(try !commandButton("more", in: bar).isHidden)
+        }
+    }
+
+    @Test func customizationSubmenusExposePresentationForHiddenAndDisabledCommands() throws {
+        try withCommandBarDefaults { defaults, _ in
+            let bar = makeCommandBar(defaults: defaults, target: CommandBarActionRecorder(), width: 40)
+            try invokeCommandMenu("Remove", in: try #require(commandButton("copy", in: bar).menu))
+            bar.update(hasLocation: false, selectionCount: 0, canPaste: false, isOperating: true)
+            let menu = bar.makeCustomizationMenu()
+            let presentation = try #require(menu.items.first { $0.title == "Presentation" }?.submenu)
+            #expect(presentation.items.map(\.title) == FilesCommandBar.CommandID.allCases.map(\.title))
+            let copyOptions = try #require(presentation.items.first { $0.title == "Copy" }?.submenu)
+            #expect(copyOptions.items.map(\.title) == ["Show Icon", "Show Label"])
+            try invokeCommandMenu("Show Label", in: copyOptions)
+            try invokeCommandMenu("Show Icon", in: copyOptions)
+            #expect(try commandButton("copy", in: bar).title == "Copy")
+            #expect(try commandButton("copy", in: bar).isHidden)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["copy"])
+            let selectionOptions = try #require(presentation.items.first { $0.title == "Selection" }?.submenu)
+            try invokeCommandMenu("Show Label", in: selectionOptions)
+            #expect(try !commandButton("selection", in: bar).isEnabled)
+            #expect(bar.overflowMenu.items.first { $0.title == "Selection" }?.isEnabled == false)
+        }
+    }
+
+    @Test func presentationReloadRepairsBlankTargetsAndPreservesUnknownSettings() throws {
+        try withCommandBarDefaults { defaults, suite in
+            let future: [String: Any] = ["showIcon": false, "showLabel": false, "payload": ["version": 2]]
+            defaults.set([
+                "copy": ["showIcon": false, "showLabel": false, "futureOption": "keep"] as [String: Any],
+                "new": ["showIcon": false, "showLabel": false],
+                "preview": ["showIcon": "invalid", "showLabel": true] as [String: Any],
+                "dual-pane": ["showIcon": false, "showLabel": true],
+                "future-command": future,
+                "opaque-future-setting": ["retain", "verbatim"]
+            ] as [String: Any], forKey: "fileCommandPresentation")
+            defaults.set("other-window-value", forKey: "unrelatedSetting")
+            let target = CommandBarActionRecorder()
+            let bar = makeCommandBar(defaults: defaults, target: target)
+            let saved = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            let copy = try #require(saved["copy"] as? [String: Any])
+            #expect(copy["showIcon"] as? Bool == true)
+            #expect(copy["showLabel"] as? Bool == false)
+            #expect(copy["futureOption"] as? String == "keep")
+            #expect(saved["new"] as? [String: Bool] == ["showIcon": true, "showLabel": true])
+            #expect(saved["preview"] as? [String: Bool] == ["showIcon": true, "showLabel": true])
+            #expect((try #require(saved["future-command"] as? [String: Any]) as NSDictionary).isEqual(to: future))
+            #expect(saved["opaque-future-setting"] as? [String] == ["retain", "verbatim"])
+            #expect(defaults.string(forKey: "unrelatedSetting") == "other-window-value")
+            #expect(try commandButton("new", in: bar).title == "New")
+            #expect(try commandButton("copy", in: bar).image != nil)
+            #expect(try commandButton("dual-pane", in: bar).title == "Dual Pane")
+            #expect(try commandButton("dual-pane", in: bar).image == nil)
+            let reloaded = makeCommandBar(defaults: try #require(UserDefaults(suiteName: suite)), target: target)
+            #expect(try commandButton("dual-pane", in: reloaded).imagePosition == .noImage)
+            #expect(try commandButton("dual-pane", in: reloaded).accessibilityLabel() == "Dual Pane")
+            #expect(!commandBarButtons(in: reloaded).contains { $0.identifier?.rawValue == "future-command" })
+        }
+    }
+
+    @Test func malformedPresentationContainerUsesNativeDefaults() throws {
+        try withCommandBarDefaults { defaults, _ in
+            defaults.set(["copy", "preview"], forKey: "fileCommandPresentation")
+            let bar = makeCommandBar(defaults: defaults, target: CommandBarActionRecorder())
+            #expect(try commandButton("new", in: bar).title == "New")
+            #expect(try commandButton("copy", in: bar).title == "")
+            #expect(try commandButton("copy", in: bar).image != nil)
+            #expect(defaults.dictionary(forKey: "fileCommandPresentation")?.count == defaultOrder.count)
+        }
+    }
+
+    @Test func staleWindowActionsMergePresentationWithOrderVisibilityAndUnknownFields() throws {
+        try withCommandBarDefaults { defaults, suite in
+            let target = CommandBarActionRecorder()
+            let first = makeCommandBar(defaults: defaults, target: target)
+            let second = makeCommandBar(defaults: try #require(UserDefaults(suiteName: suite)), target: target)
+            let staleCopy = try #require(commandButton("copy", in: second).menu)
+            let staleIcon = try #require(staleCopy.items.first { $0.title == "Show Icon" })
+            let stalePreview = try #require(commandButton("preview", in: first).menu)
+            try invokeCommandMenu("Show Label", in: try #require(commandButton("copy", in: first).menu))
+            let staleLabel = try #require(commandButton("copy", in: first).menu?.items.first { $0.title == "Show Label" })
+            try invokeCommandMenu("Show Label", in: try #require(commandButton("dual-pane", in: first).menu))
+            try invokeCommandMenu("Show Icon", in: try #require(commandButton("dual-pane", in: first).menu))
+            try invokeCommandMenu("Move Earlier", in: try #require(commandButton("copy", in: first).menu))
+            try invokeCommandMenu("Remove", in: try #require(commandButton("preview", in: first).menu))
+            let order = try #require(defaults.stringArray(forKey: "fileCommandOrder"))
+            var settings = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            var copy = try #require(settings["copy"] as? [String: Any])
+            copy["futureField"] = "retain"
+            settings["copy"] = copy
+            settings["future-command"] = ["futureField": 3]
+            defaults.set(settings, forKey: "fileCommandPresentation")
+            _ = second.perform(try #require(staleIcon.action), with: staleIcon)
+            #expect(try commandButton("copy", in: second).title == "Copy")
+            #expect(try commandButton("copy", in: second).image == nil)
+            #expect(try commandButton("dual-pane", in: second).image == nil)
+            #expect(try commandButton("dual-pane", in: second).title == "Dual Pane")
+            #expect(try commandButton("preview", in: second).isHidden)
+            #expect(defaults.stringArray(forKey: "fileCommandOrder") == order)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == ["preview"])
+            _ = first.perform(try #require(staleLabel.action), with: staleLabel)
+            #expect(try commandButton("copy", in: first).title == "Copy")
+            #expect(try commandButton("copy", in: first).image == nil)
+            try invokeCommandMenu("Move Earlier", in: stalePreview)
+            first.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
+            #expect(try commandButton("copy", in: first).image == nil)
+            #expect(try commandButton("copy", in: first).title == "Copy")
+            let saved = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            #expect((saved["copy"] as? [String: Any])?["futureField"] as? String == "retain")
+            #expect(saved["future-command"] as? [String: Int] == ["futureField": 3])
+            let reloaded = makeCommandBar(defaults: defaults, target: target)
+            #expect(try commandButton("copy", in: reloaded).imagePosition == .noImage)
+            #expect(try commandButton("preview", in: reloaded).isHidden)
+        }
+    }
+
+    @Test func resetFromStaleWindowRestoresKnownDefaultsAndKeepsUnknownPresentation() throws {
+        try withCommandBarDefaults { defaults, suite in
+            let target = CommandBarActionRecorder()
+            let first = makeCommandBar(defaults: defaults, target: target)
+            let second = makeCommandBar(defaults: try #require(UserDefaults(suiteName: suite)), target: target)
+            let staleReset = second.makeCustomizationMenu()
+            let reset = try #require(staleReset.items.first { $0.title == "Restore Default Commands" })
+            try invokeCommandMenu("Show Label", in: try #require(commandButton("new", in: first).menu))
+            try invokeCommandMenu("Show Label", in: try #require(commandButton("preview", in: first).menu))
+            try invokeCommandMenu("Show Icon", in: try #require(commandButton("preview", in: first).menu))
+            try invokeCommandMenu("Move Earlier", in: try #require(commandButton("copy", in: first).menu))
+            try invokeCommandMenu("Remove", in: try #require(commandButton("copy", in: first).menu))
+            var settings = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            settings["future-command"] = ["opaque": true]
+            var preview = try #require(settings["preview"] as? [String: Any])
+            preview["futureField"] = "retain"
+            settings["preview"] = preview
+            defaults.set(settings, forKey: "fileCommandPresentation")
+            _ = second.perform(try #require(reset.action), with: reset)
+            #expect(defaults.stringArray(forKey: "fileCommandOrder") == defaultOrder)
+            #expect(defaults.stringArray(forKey: "hiddenFileCommandIDs") == [])
+            let reloaded = makeCommandBar(defaults: defaults, target: target)
+            for id in FilesCommandBar.CommandID.allCases {
+                let button = try commandButton(id.rawValue, in: reloaded)
+                #expect(!button.isHidden)
+                #expect(button.image != nil)
+                #expect(button.title == (id == .new ? "New" : ""))
+            }
+            let saved = try #require(defaults.dictionary(forKey: "fileCommandPresentation"))
+            #expect(saved["future-command"] as? [String: Bool] == ["opaque": true])
+            #expect((saved["preview"] as? [String: Any])?["futureField"] as? String == "retain")
+        }
+    }
+
+    @Test func fittingWidthsAndOverflowRetainReadableTitlesConfiguredIconsAndDisabledState() throws {
+        try withCommandBarDefaults { defaults, _ in
+            let target = CommandBarActionRecorder()
+            let bar = makeCommandBar(defaults: defaults, target: target)
+            let dualPane = try commandButton("dual-pane", in: bar)
+            let iconWidth = dualPane.frame.width
+            let baseIDs = ["selection", "sort", "filter", "layout", "preview", "dual-pane", "more"]
+            let baseIconWidth = try baseIDs.reduce(CGFloat.zero) { width, id in
+                width + max(32, ceil(try commandButton(id, in: bar).fittingSize.width))
+            }
+            let overflowWidth = max(32, ceil(try commandButton("command-overflow", in: bar).fittingSize.width))
+            let baseOnlyWidth = 16 + 12 + baseIconWidth + overflowWidth + CGFloat(baseIDs.count) * 4
+            try invokeCommandMenu("Show Label", in: try #require(dualPane.menu))
+            #expect(dualPane.frame.width > iconWidth)
+            #expect(dualPane.frame.width >= ceil(dualPane.fittingSize.width))
+            bar.frame.size.width = baseOnlyWidth
+            bar.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
+            #expect(dualPane.isHidden)
+            #expect(bar.overflowMenu.items.first { $0.representedObject as? String == "dual-pane" }?.title == "Dual Pane")
+            #expect(try !commandButton("more", in: bar).isHidden)
+            bar.frame.size.width = 1200
+            bar.update(hasLocation: true, selectionCount: 1, canPaste: true, isOperating: false)
+            try invokeCommandMenu("Show Label", in: try #require(commandButton("copy", in: bar).menu))
+            try invokeCommandMenu("Show Icon", in: try #require(commandButton("copy", in: bar).menu))
+            try invokeCommandMenu("Remove", in: try #require(commandButton("trash", in: bar).menu))
+            for button in commandBarButtons(in: bar) where !button.isHidden {
+                #expect(button.frame.width >= max(32, ceil(button.fittingSize.width)))
+            }
+            let wideOrder = bar.makeCustomizationMenu().items.compactMap { $0.representedObject as? String }
+            bar.frame.size.width = 40
+            bar.update(hasLocation: true, selectionCount: 1, canPaste: false, isOperating: true)
+            bar.menuNeedsUpdate(bar.overflowMenu)
+            let overflowIDs = bar.overflowMenu.items.compactMap { $0.representedObject as? String }
+            #expect(overflowIDs == wideOrder.filter { $0 != "trash" } + ["more"])
+            let copy = try #require(bar.overflowMenu.items.first { $0.representedObject as? String == "copy" })
+            #expect(copy.title == "Copy")
+            #expect(copy.image == nil)
+            #expect(copy.isEnabled)
+            let overflowDualPane = try #require(bar.overflowMenu.items.first { $0.representedObject as? String == "dual-pane" })
+            #expect(overflowDualPane.title == "Dual Pane")
+            #expect(overflowDualPane.image === dualPane.image)
+            for id in ["new", "cut", "paste", "rename"] {
+                #expect(bar.overflowMenu.items.first { $0.representedObject as? String == id }?.isEnabled == false)
+            }
+            target.rejectCopy = true
+            bar.menuNeedsUpdate(bar.overflowMenu)
+            #expect(copy.isEnabled == false)
+            #expect(try commandButton("copy", in: bar).accessibilityLabel() == "Copy")
+            #expect(try commandButton("command-overflow", in: bar).accessibilityLabel() == "More Commands")
         }
     }
 }
