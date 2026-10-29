@@ -259,8 +259,10 @@ struct GroupingDirectionTests {
             controller.rememberFolderLayout()
             #expect(values.groupDirection(for: fixture.root) == .descending)
             controller.navigate(other)
-            #expect(controller.browser.groupDirection == .ascending)
-            #expect(controller.browser.iconGrouping == .name)
+            // Destination preferences apply only after a listing is accepted.
+            #expect(controller.browser.groupDirection == .descending)
+            #expect(controller.browser.iconGrouping == .size)
+            #expect(controller.history.current == fixture.root.standardizedFileURL)
             controller.showHome()
             controller.history.visit(fixture.root)
             controller.browser.groupDirection = .descending
