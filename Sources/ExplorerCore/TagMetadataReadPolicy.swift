@@ -1,6 +1,7 @@
+import Darwin
 import Foundation
 
-// Public URL metadata only. A local volume does not prove that every file provider is local.
+// Public path and URL metadata only. A local volume does not prove every file provider is local.
 // https://developer.apple.com/documentation/foundation/urlresourcekey/isubiquitousitemkey
 // https://developer.apple.com/documentation/foundation/urlresourcekey/tagnameskey
 struct TagMetadataReadPolicy: Sendable {
@@ -16,10 +17,16 @@ struct TagMetadataReadPolicy: Sendable {
         case excluded(TagMetadataQuery.Exclusion)
     }
 
+    struct Root: Sendable {
+        let logicalURL: URL
+        let physicalURL: URL
+    }
+
     let location: @Sendable (URL) async throws -> Location
+    let physicalURL: @Sendable (URL) async throws -> URL
     let tagNames: @Sendable (URL) async throws -> [String]?
 
-    func validateRoot(_ url: URL) async throws {
+    func validateRoot(_ url: URL) async throws -> Root {
         let values: Location
         do {
             values = try await location(url)
@@ -37,9 +44,19 @@ struct TagMetadataReadPolicy: Sendable {
               values.isUbiquitous == false, values.isSymbolicLink == false else {
             throw TagMetadataQuery.Failure.unavailableRootMetadata(url)
         }
+        do {
+            try Task.checkCancellation()
+            // Capture this anchor once. Resolving the root again during candidate inspection
+            // could silently adopt a replacement symlink's target as a new search scope.
+            return Root(logicalURL: url, physicalURL: try await physicalURL(url))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw TagMetadataQuery.Failure.unavailableRootMetadata(url)
+        }
     }
 
-    func candidate(_ url: URL, isCancelled: @Sendable () -> Bool) async throws -> Candidate {
+    func candidate(_ url: URL, in roots: [Root], isCancelled: @Sendable () -> Bool) async throws -> Candidate {
         try Task.checkCancellation()
         if isCancelled() { throw CancellationError() }
         let values = try await location(url)
@@ -51,16 +68,31 @@ struct TagMetadataReadPolicy: Sendable {
         if values.isSymbolicLink == true { return .excluded(.symbolicLink) }
         guard values.isUbiquitous == false, values.isLocalVolume == true,
               values.isSymbolicLink == false else { return .excluded(.unavailableMetadata) }
-        guard let names = try await tagNames(url) else { return .excluded(.unavailableMetadata) }
+        let resolved = try await physicalURL(url)
+        try Task.checkCancellation()
+        if isCancelled() { throw CancellationError() }
+        guard roots.contains(where: {
+            Self.contains(url, in: $0.logicalURL) && Self.contains(resolved, in: $0.physicalURL)
+        }) else { return .excluded(.outsideRoots) }
+        // Use the checked physical path for tags, but leave the result's logical URL intact.
+        // Locality, resolution and tag access are separate path calls: a rename/symlink/mount
+        // change between them is still possible. This is not atomic filesystem authorization.
+        guard let names = try await tagNames(resolved) else { return .excluded(.unavailableMetadata) }
         try Task.checkCancellation()
         if isCancelled() { throw CancellationError() }
         return .tags(names)
     }
 
-    static let native = TagMetadataReadPolicy(location: readLocation, tagNames: readTagNames)
+    static func contains(_ url: URL, in root: URL) -> Bool {
+        let path = root.path
+        let rootPath = path != "/" && path.hasSuffix("/") ? String(path.dropLast()) : path
+        return url.path == rootPath || url.path.hasPrefix(rootPath == "/" ? "/" : rootPath + "/")
+    }
 
-    // Keep synchronous Foundation resource reads off the query's main run loop. Cancellation
-    // prevents the next read; it cannot interrupt a resourceValues call already inside macOS.
+    static let native = TagMetadataReadPolicy(location: readLocation, physicalURL: resolvePath, tagNames: readTagNames)
+
+    // Keep synchronous path/resource reads off the query's main run loop. Cancellation
+    // prevents the next read; it cannot interrupt an OS metadata call already in progress.
     @concurrent private static func readLocation(_ url: URL) async throws -> Location {
         try Task.checkCancellation()
         var fresh = url
@@ -71,6 +103,18 @@ struct TagMetadataReadPolicy: Sendable {
         try Task.checkCancellation()
         return Location(isDirectory: values.isDirectory, isLocalVolume: values.volumeIsLocal,
                         isUbiquitous: values.isUbiquitousItem, isSymbolicLink: values.isSymbolicLink)
+    }
+
+    @concurrent private static func resolvePath(_ url: URL) async throws -> URL {
+        try Task.checkCancellation()
+        // Unlike resolvingSymlinksInPath(), public POSIX realpath fails when any component
+        // cannot be resolved, instead of leaving an unresolved symlink in the checked path.
+        guard let resolved = url.path.withCString({ realpath($0, nil) }) else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { free(resolved) }
+        try Task.checkCancellation()
+        return URL(fileURLWithPath: String(cString: resolved), isDirectory: url.hasDirectoryPath)
     }
 
     @concurrent private static func readTagNames(_ url: URL) async throws -> [String]? {

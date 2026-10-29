@@ -3,8 +3,9 @@ import Synchronization
 
 /// A single-use, scoped Spotlight candidate query followed by exact Finder tag-name checks.
 ///
-/// Call `results` from the window owner's task; cancelling that task or calling `cancel()`
-/// stops the query and rejects pending/late results. No file contents or downloads are used.
+/// Retain this owner while awaiting the task returned by `start`. Releasing the owner,
+/// cancelling that task or calling `cancel()` stops the query and rejects pending/late results.
+/// No file contents or downloads are used.
 /// Roots must be explicit local directories with readable public locality metadata; recognized
 /// ubiquitous roots and symbolic-link roots are rejected. Other file providers are not all detectable.
 ///
@@ -56,7 +57,7 @@ import Synchronization
         public let snapshotResultCount: Int
         public let duplicateURLCount: Int
         /// Counts candidates admitted to the locality/tag metadata policy, including skips/errors.
-        /// One slot can perform a locality read and, only when accepted, a tag-name read.
+        /// One slot can perform locality/path checks and, only when accepted, a tag-name read.
         public let candidateMetadataReadCount: Int
         /// Known candidates left uninspected in this snapshot. More may exist outside the snapshot.
         public let unreadSnapshotCandidateCount: Int
@@ -68,6 +69,41 @@ import Synchronization
         }
     }
 
+    private let request: TagMetadataRequest
+
+    public init() {
+        request = TagMetadataRequest(source: SpotlightTagCandidates(), policy: .native)
+    }
+
+    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
+        request = TagMetadataRequest(source: source, policy: policy)
+    }
+
+    /// The positive cap bounds candidate inspections, not gathering or snapshot size.
+    /// Progress below the cap waits for initial gathering to finish; a snapshot at/above
+    /// the cap ends gathering early and is partial. Tags match exactly, without trimming,
+    /// case folding or wildcard interpretation. Other task cancellation is not inherited;
+    /// cancel the returned task or this owner when its window operation is cancelled.
+    /// The returned task retains request state, independently of this lifetime owner.
+    public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) throws -> Task<Result, any Error> {
+        try request.start(namedTag: namedTag, in: directoryRoots, maximumCandidateReads: maximumCandidateReads)
+    }
+
+    public func cancel() { request.cancel() }
+
+    // A caller testing cancellation can join the current OS metadata work after releasing its
+    // injected boundary, without making cancellation wait for an uninterruptible OS call.
+    var pendingMetadataWork: Task<Void, Never>? { request.worker }
+
+    isolated deinit { request.cancel() }
+}
+
+@MainActor private final class TagMetadataRequest {
+    typealias Failure = TagMetadataQuery.Failure
+    typealias Result = TagMetadataQuery.Result
+    typealias Completion = TagMetadataQuery.Completion
+    typealias Exclusion = TagMetadataQuery.Exclusion
+
     private enum Phase: Equatable { case idle, validating, gathering, reading, finished }
     private var phase = Phase.idle
     private let source: any TagMetadataCandidateSource
@@ -76,29 +112,19 @@ import Synchronization
     private var sourceNeedsStop = false
     private var takingSnapshot = false
     private var finishedDuringSnapshot = false
-    private var worker: Task<Void, Never>?
+    private(set) var worker: Task<Void, Never>?
     private var continuation: CheckedContinuation<Result, any Error>?
     private var roots: [URL] = []
+    private var validatedRoots: [TagMetadataReadPolicy.Root] = []
     private var tagName = ""
     private var limit = 0
-
-    public init() {
-        source = SpotlightTagCandidates()
-        policy = .native
-    }
 
     init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
         self.source = source
         self.policy = policy
     }
 
-    /// The positive cap is required. A caller may choose 10,000 as its initial policy.
-    /// It bounds candidate resource inspections, not Spotlight's internal gathering or snapshot size:
-    /// Spotlight can gather more candidates between notifications. Progress below the cap waits for
-    /// initial gathering to finish; a snapshot at/above the cap ends gathering early and is partial.
-    /// Tag names are compared without trimming, case folding or wildcard interpretation.
-    public func results(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) async throws -> Result {
-        try Task.checkCancellation()
+    func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) throws -> Task<Result, any Error> {
         if cancellation.isCancelled { throw CancellationError() }
         guard phase == .idle else { throw Failure.alreadyUsed }
         guard !directoryRoots.isEmpty else { throw Failure.emptyRoots }
@@ -113,6 +139,12 @@ import Synchronization
         tagName = namedTag
         limit = maximumCandidateReads
         phase = .validating
+        return Task { try await waitForResult() }
+    }
+
+    private func waitForResult() async throws -> Result {
+        try Task.checkCancellation()
+        if cancellation.isCancelled { throw CancellationError() }
         let cancellation = cancellation
         let result = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -120,12 +152,13 @@ import Synchronization
                 let roots = roots, policy = policy
                 worker = Task { [weak self] in
                     do {
+                        var validatedRoots: [TagMetadataReadPolicy.Root] = []
                         for root in roots {
                             try cancellation.check()
-                            try await policy.validateRoot(root)
+                            validatedRoots.append(try await policy.validateRoot(root))
                         }
                         try cancellation.check()
-                        self?.startGathering()
+                        self?.startGathering(validatedRoots: validatedRoots)
                     } catch {
                         self?.finish(.failure(error))
                     }
@@ -140,14 +173,15 @@ import Synchronization
         return result
     }
 
-    public func cancel() {
+    func cancel() {
         cancellation.cancel()
         finish(.failure(CancellationError()))
     }
 
-    private func startGathering() {
+    private func startGathering(validatedRoots: [TagMetadataReadPolicy.Root]) {
         guard phase == .validating else { return }
         guard !cancellation.isCancelled else { cancel(); return }
+        self.validatedRoots = validatedRoots
         phase = .gathering
         sourceNeedsStop = true
         if !source.start(in: roots, receive: { [weak self] event in self?.receive(event) }) {
@@ -185,11 +219,9 @@ import Synchronization
             guard let url = Self.localFileURL(value) else {
                 exclusions[.invalidResultURL, default: 0] += 1; continue
             }
-            guard roots.contains(where: { root in
-                let path = root.path
-                let rootPath = path != "/" && path.hasSuffix("/") ? String(path.dropLast()) : path
-                return url.path == rootPath || url.path.hasPrefix(rootPath == "/" ? "/" : rootPath + "/")
-            }) else { exclusions[.outsideRoots, default: 0] += 1; continue }
+            guard roots.contains(where: { TagMetadataReadPolicy.contains(url, in: $0) }) else {
+                exclusions[.outsideRoots, default: 0] += 1; continue
+            }
             if !candidates.insert(url).inserted { duplicates += 1 }
         }
         guard finishedGathering || candidates.count >= limit else { return }
@@ -205,7 +237,7 @@ import Synchronization
         let selected = Array(ordered.prefix(limit))
         let completion: Completion = finishedGathering && ordered.count <= limit
             ? .finishedGathering : .candidateLimitReached
-        let policy = policy, tagName = tagName
+        let policy = policy, tagName = tagName, validatedRoots = validatedRoots
         let initialExclusions = exclusions
         worker = Task { [weak self] in
             do {
@@ -216,7 +248,8 @@ import Synchronization
                     // Reserve a cap slot before any resource read for the next candidate.
                     reads += 1
                     do {
-                        let candidate = try await policy.candidate(url, isCancelled: { cancellation.isCancelled })
+                        let candidate = try await policy.candidate(url, in: validatedRoots,
+                                                                   isCancelled: { cancellation.isCancelled })
                         try cancellation.check()
                         switch candidate {
                         case .tags(let names):
