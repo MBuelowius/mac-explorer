@@ -746,7 +746,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     private func rebuildIconSections() {
         iconSections = iconGrouping.sections(in: entries, direction: groupDirection, dateUnit: groupDateUnit)
-        (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: 32)
+        (collection.collectionViewLayout as? NSCollectionViewFlowLayout)?.headerReferenceSize = iconGrouping == .none ? .zero : NSSize(width: 1, height: iconGrouping == .folderPath ? 48 : 32)
     }
 
     private func entryIndex(at indexPath: IndexPath) -> Int? {
@@ -766,7 +766,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> NSView {
         let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: .init("FileGroupHeader"), for: indexPath) as! FileGroupHeader
         let section = iconSections[indexPath.section]
-        header.configure(title: section.title, count: section.indexes.count)
+        header.configure(title: section.title, count: section.indexes.count, subtitle: section.subtitle)
         return header
     }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {

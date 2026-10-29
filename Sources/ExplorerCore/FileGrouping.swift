@@ -3,11 +3,13 @@ import Foundation
 public struct FileGroup: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
+    public let subtitle: String?
     public let indexes: [Int]
 
-    init(title: String, indexes: [Int], id: String? = nil) {
+    init(title: String, indexes: [Int], id: String? = nil, subtitle: String? = nil) {
         self.id = id ?? title
         self.title = title
+        self.subtitle = subtitle
         self.indexes = indexes
     }
 }
@@ -17,7 +19,7 @@ public enum FileGroupDirection: String, CaseIterable, Codable, Sendable {
 }
 
 public enum FileGrouping: String, CaseIterable, Codable, Sendable {
-    case none, kind, dateModified, name, size, dateCreated, tags
+    case none, kind, dateModified, name, size, dateCreated, tags, folderPath
 
     public var isDate: Bool { self == .dateModified || self == .dateCreated }
 
@@ -29,8 +31,11 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
         var dateRanks: [String: Int] = [:]
         var groups: [String: [Int]] = [:]
         var titlesByKey: [String: String] = [:]
+        var subtitlesByKey: [String: String] = [:]
         for (index, entry) in entries.enumerated() {
             let title: String
+            // File standardization can consult symlinks and erase /private aliases; grouping is lexical.
+            let parent = self == .folderPath ? entry.url.absoluteURL.standardized.deletingLastPathComponent() : nil
             switch self {
             case .none: title = ""
             case .kind: title = entry.kind
@@ -43,14 +48,23 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             case .tags:
                 // Files uses the first stored UID. Finder exposes ordered names, so equal names coalesce.
                 title = entry.tags.first?.name ?? NSLocalizedString("Untagged", comment: "Group for items without Finder tags")
+            case .folderPath:
+                // Files gates this to Library/Search; native collections also allow single-folder groups.
+                title = parent!.path == "/" ? "/" : parent!.lastPathComponent
             case .dateModified, .dateCreated:
                 let date = self == .dateCreated ? entry.created : entry.modified
                 let label = dateGrouping!.label(for: date, unit: dateUnit)
                 title = label.title
                 dateRanks[title] = label.rank
             }
-            // A real tag named Untagged must remain distinct from the localized no-tag header.
-            let key = self == .tags ? entry.tags.first.map { "tag:\($0.name)" } ?? "untagged" : title
+            let key: String
+            if let parent {
+                key = "folderPath:\(parent.path)"
+                subtitlesByKey[key] = parent.path
+            } else {
+                // A real tag named Untagged must remain distinct from the localized no-tag header.
+                key = self == .tags ? entry.tags.first.map { "tag:\($0.name)" } ?? "untagged" : title
+            }
             if groups[key] == nil { titlesByKey[key] = title }
             groups[key, default: []].append(index)
         }
@@ -77,10 +91,17 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
                 if comparison == .orderedSame { return left == right ? $0 < $1 : left < right }
                 return comparison == .orderedAscending
             }
+        case .folderPath:
+            keys = groups.keys.sorted {
+                let comparison = titlesByKey[$0]!.localizedStandardCompare(titlesByKey[$1]!)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+                let pathComparison = subtitlesByKey[$0]!.localizedStandardCompare(subtitlesByKey[$1]!)
+                return pathComparison == .orderedSame ? $0.compare($1, options: .literal) == .orderedAscending : pathComparison == .orderedAscending
+            }
         default: keys = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
         let orderedKeys = direction == .ascending || self == .size ? keys : Array(keys.reversed())
-        return orderedKeys.map { FileGroup(title: titlesByKey[$0]!, indexes: groups[$0]!, id: $0) }
+        return orderedKeys.map { FileGroup(title: titlesByKey[$0]!, indexes: groups[$0]!, id: $0, subtitle: subtitlesByKey[$0]) }
     }
 
     // Files 37506839, GroupingHelper.cs:132-169 uses strict comparisons and these range labels.

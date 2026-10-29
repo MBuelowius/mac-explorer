@@ -29,6 +29,7 @@ extension FileGrouping {
         case .name: "Name"
         case .size: "Size"
         case .tags: "Tag"
+        case .folderPath: "Folder Path"
         }
     }
 }
