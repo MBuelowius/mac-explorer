@@ -303,6 +303,46 @@ struct FolderPathGroupingTests {
         #expect(selectionChanges == 0)
     }
 
+    @Test func normalCompanionRowsStayVisibleWhenPanesRearrange() async throws {
+        let fixture = try FolderPathGroupingFixture(); defer { try? fixture.cleanup() }
+        let allEntries = try fixture.entries()
+        let entries = [allEntries[0], allEntries[1], allEntries[3]]
+        let saved = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path,
+                             companionViewMode: "list", companionIconGrouping: "name", paneVertical: false)
+        try await withFolderPathGroupingWindow(saved: saved) { controller, _ in
+            let pane = try #require(controller.companion)
+            let window = try #require(controller.window)
+            window.setContentSize(NSSize(width: 1100, height: 900))
+            pane.browser.viewMode = .list
+            pane.browser.iconGrouping = .name
+            pane.browser.display(entries, directory: fixture.root)
+            let collection = pane.browser.collection
+            let layout = try #require(collection.collectionViewLayout)
+            let groups = FileGrouping.name.sections(in: entries)
+            for sideBySide in [false, true, false, true] {
+                if sideBySide { controller.arrangePanesVertically(nil) }
+                else { controller.arrangePanesHorizontally(nil) }
+                try #require(window.contentView).layoutSubtreeIfNeeded()
+                collection.layoutSubtreeIfNeeded()
+                for (section, group) in groups.enumerated() {
+                    for itemIndex in group.indexes.indices {
+                        let path = IndexPath(item: itemIndex, section: section)
+                        let item = try #require(collection.item(at: path))
+                        let label = try #require(item.textField)
+                        let icon = try #require(item.imageView)
+                        let attributes = try #require(layout.layoutAttributesForItem(at: path))
+                        #expect(item.view.frame == attributes.frame)
+                        #expect(item.view.frame.maxX <= collection.bounds.width + 0.5)
+                        #expect(!label.visibleRect.isEmpty)
+                        #expect(!icon.visibleRect.isEmpty)
+                        #expect(label.convert(label.bounds, to: collection).intersects(collection.visibleRect))
+                    }
+                }
+                #expect(pane.browser.entries == entries && pane.browser.iconGrouping == .name)
+            }
+        }
+    }
+
     @Test func existingGroupHeadersKeepTheirHeightAfterFolderPathGrouping() throws {
         _ = NSApplication.shared
         let fixture = try FolderPathGroupingFixture(); defer { try? fixture.cleanup() }

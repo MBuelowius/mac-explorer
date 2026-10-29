@@ -71,8 +71,7 @@ final class FileIcons: NSCollectionView {
         let previousWidth = bounds.width
         super.setFrameSize(newSize)
         guard bounds.width != previousWidth,
-              let layout = collectionViewLayout as? GroupHeaderFlowLayout,
-              layout.wrapsPathHeaders else { return }
+              let layout = collectionViewLayout as? GroupHeaderFlowLayout else { return }
         // Flow layout can query sizes before super updates the collection's width.
         let context = NSCollectionViewFlowLayoutInvalidationContext()
         context.invalidateFlowLayoutDelegateMetrics = true
