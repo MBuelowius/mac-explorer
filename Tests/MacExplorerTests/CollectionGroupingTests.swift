@@ -168,8 +168,8 @@ struct CollectionGroupingTests {
             controller.companion = secondary
             let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
-            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created"])
-            #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size", "dateCreated"])
+            #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created", "Tag"])
+            #expect(fields.compactMap { $0.representedObject as? String } == ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags"])
             let name = try #require(menu.items.first { $0.representedObject as? String == "name" })
             menu.performActionForItem(at: menu.index(of: name))
             #expect(controller.browser.iconGrouping == .name)

@@ -90,8 +90,8 @@ struct CreationGroupingTests {
             let companionOptions = pane.options
             let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
-            let titles = ["None", "Kind", "Date Modified", "Name", "Size", "Date Created"]
-            let raws = ["none", "kind", "dateModified", "name", "size", "dateCreated"]
+            let titles = ["None", "Kind", "Date Modified", "Name", "Size", "Date Created", "Tag"]
+            let raws = ["none", "kind", "dateModified", "name", "size", "dateCreated", "tags"]
             #expect(fields.map(\.title) == titles)
             #expect(fields.compactMap { $0.representedObject as? String } == raws)
             #expect(fields.allSatisfy { $0.target === controller })
