@@ -764,7 +764,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         for entry in commandBrowser.selected.prefix(10) { presentProperties(entry.url) }
     }
     private func presentProperties(_ url: URL) {
-        let controller = propertiesWindows[url] ?? FilePropertiesWindowController(url: url) { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
+        let controller: FilePropertiesWindowController
+        if let existing = propertiesWindows[url], existing.window?.isVisible == true {
+            controller = existing
+        } else {
+            controller = FilePropertiesWindowController(url: url) { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
+        }
         propertiesWindows[url] = controller
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
     }

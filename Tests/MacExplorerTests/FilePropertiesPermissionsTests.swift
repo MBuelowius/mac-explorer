@@ -88,6 +88,64 @@ private final class PropertiesPermissionFixture {
 extension AppKitWindowTests {
 @Suite @MainActor
 struct FilePropertiesPermissionsTests {
+    @Test func closedPropertiesReopensWithFreshSnapshotWhileVisibleWindowIsReused() throws {
+        let fixture = try PropertiesPermissionFixture(); defer { fixture.cleanup() }
+        let keys = ["tabs", "favorites", "recent", "recentFolders", "home.widgets.hidden", "sidebar.sections.hidden", "showPreviewPane"]
+        let preferences = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        for key in ["favorites", "recent", "recentFolders"] { UserDefaults.standard.set([String](), forKey: key) }
+        UserDefaults.standard.set(["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"], forKey: "home.widgets.hidden")
+        UserDefaults.standard.set(["Useful Locations", "Cloud Drives", "Locations", "Tags"], forKey: "sidebar.sections.hidden")
+        UserDefaults.standard.set(false, forKey: "showPreviewPane")
+        let suite = "PropertiesReopening-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: "alwaysOpenDualPane")
+        let previousDelegate = NSApplication.shared.delegate
+        let application = ExplorerApp()
+        NSApplication.shared.delegate = application
+        let controller = ExplorerWindow(layoutDefaults: defaults, standardLocations: { [] })
+        controller.window?.animationBehavior = .none
+        application.controllers = [controller]
+        var opened: [FilePropertiesWindowController] = []
+        defer {
+            for properties in opened { properties.close() }
+            controller.address.cancelPendingWork()
+            controller.close()
+            application.controllers.removeAll()
+            NSApplication.shared.delegate = previousDelegate
+            withExtendedLifetime(application) {}
+            for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
+            defaults.removePersistentDomain(forName: suite)
+        }
+        controller.filePreview.onShowProperties?(fixture.url)
+        let first = try #require(NSApplication.shared.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first { $0.properties.url == fixture.url && $0.window?.isVisible == true })
+        opened.append(first)
+        first.window?.animationBehavior = .none
+        let firstTabs = try #require(propertiesPermissionViews(in: first.properties.view).compactMap { $0 as? NSTabView }.first)
+        firstTabs.selectTabViewItem(withIdentifier: "Security")
+        let firstMode = try #require(propertiesPermissionViews(in: first.properties.view).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "POSIX permissions in octal" })
+        #expect(firstMode.stringValue == "600")
+        controller.filePreview.onShowProperties?(fixture.url)
+        #expect(NSApplication.shared.windows.filter { ($0.windowController as? FilePropertiesWindowController)?.properties.url == fixture.url && $0.isVisible }.count == 1)
+
+        let aside = fixture.root.appendingPathComponent("original")
+        try FileManager.default.moveItem(at: fixture.url, to: aside)
+        try #require(FileManager.default.createFile(atPath: fixture.url.path, contents: nil, attributes: [.posixPermissions: 0o600]))
+        try #require(chmod(fixture.url.path, 0o600) == 0)
+        first.close()
+        controller.filePreview.onShowProperties?(fixture.url)
+        let second = try #require(NSApplication.shared.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first { $0.properties.url == fixture.url && $0.window?.isVisible == true })
+        opened.append(second)
+        #expect(second !== first)
+        let tabs = try #require(propertiesPermissionViews(in: second.properties.view).compactMap { $0 as? NSTabView }.first)
+        tabs.selectTabViewItem(withIdentifier: "Security")
+        let views = propertiesPermissionViews(in: second.properties.view)
+        let read = try #require(views.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Group read permission" })
+        read.performClick(nil)
+        try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Apply Permissions" }).performClick(nil)
+        #expect(try FilePermissionSnapshot(url: fixture.url).mode == 0o640)
+        #expect(try FilePermissionSnapshot(url: aside).mode == 0o600)
+    }
+
     @Test func snapshotLoadedBeforeSameModeReplacementRefusesActualApplyControl() throws {
         let fixture = try PropertiesPermissionFixture(); defer { fixture.cleanup() }
         let octal = try fixture.octal()

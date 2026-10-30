@@ -336,9 +336,10 @@
       },
       "destinations": [
         "Sources/ExplorerCore/FilePermissionSnapshot.swift",
-        "Sources/MacExplorer/FileProperties.swift"
+        "Sources/MacExplorer/FileProperties.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
       ],
-      "adaptation": "The retained SecurityPage XAML and nonvendored C# access-control routing inform a native POSIX mode editor, not a Windows ACL editor. Security loading captures device, inode, file type, mode, owner and group. A metadata-only O_EVTONLY descriptor with O_NOFOLLOW, O_NONBLOCK and O_CLOEXEC is compared with the displayed snapshot immediately before descriptor-based fchmod; postcommit metadata supplies the next snapshot. Same-mode pathname replacements are refused and rejected state is not adopted for a second Apply. Only low read/write/execute bits can be requested; existing special bits are included in the syscall without replacing an ACL. Readback verifies identity, ownership and low bits, not unchanged special bits or ACL contents under concurrency. Metadata checks and mutation are not atomic against concurrent edits. No explicit file-data read or pathname mutation fallback is used. Inaccessible owned 000 files remain unsupported when a safe descriptor cannot be opened; OS hydration or cloud-provider behavior is not guaranteed."
+      "adaptation": "The retained SecurityPage XAML and nonvendored C# access-control routing inform a native POSIX mode editor, not a Windows ACL editor. Security loading captures device, inode, file type, mode, owner and group. A metadata-only O_EVTONLY descriptor with O_NOFOLLOW, O_NONBLOCK and O_CLOEXEC is compared with the displayed snapshot immediately before descriptor-based fchmod; postcommit metadata supplies the next snapshot. Same-mode pathname replacements are refused and rejected state is not adopted for a second Apply. A visible Properties window retains its snapshot; explicitly reopening a closed window creates a fresh controller and snapshot. Only low read/write/execute bits can be requested; existing special bits are included in the syscall without replacing an ACL. Readback verifies identity, ownership and low bits, not unchanged special bits or ACL contents under concurrency. Metadata checks and mutation are not atomic against concurrent edits. No explicit file-data read or pathname mutation fallback is used. Inaccessible owned 000 files remain unsupported when a safe descriptor cannot be opened; OS hydration or cloud-provider behavior is not guaranteed."
     }
   ]
 }
