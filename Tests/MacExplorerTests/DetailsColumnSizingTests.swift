@@ -70,6 +70,40 @@ struct DetailsColumnSizingTests {
         }
     }
 
+    @Test func refreshedSymlinkUsesItsCurrentGitStatusBeforeFitting() async throws {
+        try await withDetailsWidthFixture { fixture in
+            let first = fixture.root.appendingPathComponent("First.txt")
+            let second = fixture.root.appendingPathComponent("Second.txt")
+            let link = fixture.root.appendingPathComponent("Link.txt")
+            try Data([65]).write(to: first)
+            try Data([66]).write(to: second)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
+            let browser = FileBrowser()
+            browser.home.standardLocations = { [] }
+            browser.loadViewIfNeeded()
+            defer { browser.suspendFolderSurface() }
+            let git = GitSnapshot(root: fixture.root, metadata: fixture.root.appendingPathComponent(".git"),
+                branch: "main", author: nil, message: nil, committed: nil,
+                changes: [first.path: GitChange(index: "A", worktree: " "),
+                          second.path: GitChange(index: " ", worktree: "M")])
+            browser.entries = [try FileEntry(url: link)]
+            browser.updateGit(git)
+            let firstStatus = browser.detailsPresentation().text(browser.entries[0], column: .git)
+            #expect(firstStatus == git.status(for: link))
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: second)
+            browser.entries = [try FileEntry(url: link)]
+            browser.updateGit(git)
+            let refreshed = browser.detailsPresentation()
+            let currentStatus = git.status(for: link)
+            #expect(currentStatus != firstStatus)
+            #expect(refreshed.text(browser.entries[0], column: .git) == currentStatus)
+            let column = try #require(browser.table.tableColumn(withIdentifier: .init("git")))
+            let cell = try #require(browser.tableView(browser.table, viewFor: column, row: 0) as? NSTableCellView)
+            #expect(cell.textField?.stringValue == currentStatus)
+        }
+    }
+
     @Test func fitMeasuresEveryRowYieldsAt128AndSkipsSaturatedColumns() async {
         var counts: [String: Int] = [:]
         var batches: [Int] = []
@@ -133,7 +167,9 @@ struct DetailsColumnSizingTests {
             #expect(browser.desiredDetailsWidths["name"] == 410)
             #expect(name.maxWidth > 1000)
             if let scroll = browser.table.enclosingScrollView {
-                #expect(name.width == max(150, scroll.contentSize.width))
+                let index = browser.table.tableColumns.firstIndex(of: name)!
+                // Full-width tables include native row padding in the rendered column rectangle.
+                #expect(browser.table.rect(ofColumn: index).width == max(150, scroll.contentSize.width))
             }
             browser.editDetailsColumn(.tags, visible: false)
             browser.updateGit(nil)

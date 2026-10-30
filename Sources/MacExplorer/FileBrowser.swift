@@ -905,13 +905,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         if restoreFocus { view.window?.makeFirstResponder(preferredFirstResponder) }
     }
     func updateGit(_ snapshot: GitSnapshot?) {
-        let changed = git?.root != snapshot?.root || git?.changes != snapshot?.changes
+        let snapshotChanged = git?.root != snapshot?.root || git?.changes != snapshot?.changes
+        let previousStatuses = detailsGitStatuses
         git = snapshot
-        if changed {
-            invalidateDetailsSizing()
-            detailsGitStatuses = [:]
-            cacheDetailsGitStatuses()
-        }
+        // An unchanged snapshot can resolve the same symlink path to a different target.
+        detailsGitStatuses = [:]
+        cacheDetailsGitStatuses()
+        let changed = snapshotChanged || previousStatuses != detailsGitStatuses
+        if changed { invalidateDetailsSizing() }
         guard isViewLoaded else { return }
         if changed { projectDetailsColumns() }
         if changed, !showingHome {

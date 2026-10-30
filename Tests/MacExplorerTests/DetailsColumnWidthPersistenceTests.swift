@@ -7,26 +7,41 @@ import Testing
 final class ControlledWidthListing {
     @MainActor
     final class Request {
-        let url: URL
-        let receive: @Sendable (DirectorySnapshot) async -> Void
-        var completion: CheckedContinuation<Void, any Error>?
-
-        init(url: URL, receive: @escaping @Sendable (DirectorySnapshot) async -> Void,
-             completion: CheckedContinuation<Void, any Error>) {
-            self.url = url
-            self.receive = receive
-            self.completion = completion
+        enum Delivery {
+            case snapshot(DirectorySnapshot, CheckedContinuation<Void, Never>)
+            case finish((any Error)?)
         }
 
+        let url: URL
+        private var deliveries: [Delivery] = []
+        private var waiter: CheckedContinuation<Delivery, Never>?
+        private var finished = false
+
+        init(url: URL) { self.url = url }
+
         func deliver(_ entries: [FileEntry] = [], finished: Bool = false) async {
-            await receive(DirectorySnapshot(entries: entries, finished: finished, skipped: 0))
+            guard !self.finished else { return }
+            await withCheckedContinuation { continuation in
+                enqueue(.snapshot(DirectorySnapshot(entries: entries, finished: finished, skipped: 0), continuation))
+            }
         }
 
         func finish(_ error: (any Error)? = nil) {
-            guard let completion else { return }
-            self.completion = nil
-            if let error { completion.resume(throwing: error) }
-            else { completion.resume() }
+            guard !finished else { return }
+            finished = true
+            enqueue(.finish(error))
+        }
+
+        func nextDelivery() async -> Delivery {
+            if !deliveries.isEmpty { return deliveries.removeFirst() }
+            return await withCheckedContinuation { waiter = $0 }
+        }
+
+        private func enqueue(_ delivery: Delivery) {
+            if let waiter {
+                self.waiter = nil
+                waiter.resume(returning: delivery)
+            } else { deliveries.append(delivery) }
         }
     }
 
@@ -40,13 +55,22 @@ final class ControlledWidthListing {
 
     private func read(_ url: URL, receive: @escaping @Sendable (DirectorySnapshot) async -> Void) async throws {
         guard !cancelled else { throw CancellationError() }
-        try await withCheckedThrowingContinuation { completion in
-            let request = Request(url: url, receive: receive, completion: completion)
-            requests.append(request)
-            if let waiter {
-                self.waiter = nil
-                waiter.resume(returning: request)
-            } else { queued.append(request) }
+        let request = Request(url: url)
+        requests.append(request)
+        if let waiter {
+            self.waiter = nil
+            waiter.resume(returning: request)
+        } else { queued.append(request) }
+        // Delivery must inherit the reader task's cancellation state.
+        while true {
+            switch await request.nextDelivery() {
+            case let .snapshot(snapshot, completion):
+                await receive(snapshot)
+                completion.resume()
+            case let .finish(error):
+                if let error { throw error }
+                return
+            }
         }
     }
 
