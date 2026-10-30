@@ -327,6 +327,50 @@ struct DetailsColumnVisibilityTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func attachedHeaderContextMenuKeepsItsOriginWhileTheOtherPaneIsActive(_ secondary: Bool) async throws {
+        try await withDetailsVisibilityFixture { fixture in
+            let a = fixture.root.appendingPathComponent("A")
+            let b = fixture.root.appendingPathComponent("B")
+            let primaryEntries = try fixture.entries(in: a)
+            let companionEntries = try fixture.entries(in: b)
+            fixture.defaults.set(true, forKey: "rememberFolderLayout")
+            let controller = fixture.window()
+            controller.navigate(a)
+            controller.openCompanion(b)
+            controller.companion?.address.readFolders = { _, _ in [] }
+            await fixture.settle()
+            let pane = try #require(controller.companion)
+            controller.browser.select(urls: [primaryEntries[0].url])
+            pane.browser.select(urls: [companionEntries[0].url])
+            controller.secondaryIsActive = !secondary
+            let browser = secondary ? pane.browser : controller.browser
+            let otherBrowser = secondary ? controller.browser : pane.browser
+            let header = try #require(browser.table.headerView)
+            let window = try #require(header.window)
+            let primaryIdentity = controller.navigationIdentity
+            let companionIdentity = pane.navigationIdentity
+            let primarySelection = controller.browser.selected
+            let companionSelection = pane.browser.selected
+            let event = try #require(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: header.convert(NSPoint(x: 8, y: 4), to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 0))
+            let menu = try #require(header.menu(for: event))
+            #expect(!menu.items.contains { $0.title == "Name" })
+            try invokeVisibilityItem(menu, "Date Created")
+            assertVisible(browser, "created", true)
+            assertVisible(otherBrowser, "created", false)
+            #expect(fixture.columns(secondary ? b : a)["created"] as? Bool == true)
+            #expect(fixture.columns(secondary ? a : b).isEmpty)
+            #expect(!fixture.defaults.bool(forKey: "column.created"))
+            #expect(controller.navigationIdentity == primaryIdentity)
+            #expect(pane.navigationIdentity == companionIdentity)
+            #expect(controller.browser.selected == primarySelection)
+            #expect(pane.browser.selected == companionSelection)
+        }
+    }
+
     @Test func homeAndScopedRoutesHaveNoHeaderMenuAndRejectCapturedActions() async throws {
         try await withDetailsVisibilityFixture { fixture in
             let a = try fixture.folder("A")
