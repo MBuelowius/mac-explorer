@@ -599,24 +599,28 @@ struct DetailsAutoFitTests {
         }
     }
 
-    @Test func pendingBrowserIsNotRetainedByClockOrCapturedOwner() async throws {
+    @Test(arguments: [false, true])
+    func pendingBrowserIsNotRetainedByClockOrCapturedOwner(automaticEnabled: Bool) async throws {
         try await withAutomaticFitFixture { fixture, _ in
             let folder = fixture.root.appendingPathComponent("Released")
             let rows = try fixture.entries(in: folder)
             let clock = DetailsFitClock()
-            var browser: FileBrowser? = FileBrowser()
-            browser?.home.standardLocations = { [] }
-            browser?.loadViewIfNeeded()
-            browser?.detailsAutoFit = DetailsAutoFit(clock: clock)
             var saves = 0
-            browser?.detailsWidthEditContext = { DetailsWidthEditContext(isCurrent: { true }, save: { _ in saves += 1 }) }
-            browser?.acceptDetailsColumns(folder: folder, explicit: nil, defaults: ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
-            browser?.acceptAutomaticDetailsFitListing()
-            browser?.display(rows, directory: folder)
-            browser?.setAutomaticallyFitsDetailsColumns(true)
-            #expect(clock.pendingCount == 1)
-            weak var released = browser
-            browser = nil
+            weak var released: FileBrowser?
+            // AppKit's autoreleased view setup must drain before checking controller ownership.
+            autoreleasepool {
+                let browser = FileBrowser()
+                released = browser
+                browser.home.standardLocations = { [] }
+                browser.loadViewIfNeeded()
+                browser.detailsAutoFit = DetailsAutoFit(clock: clock)
+                browser.detailsWidthEditContext = { DetailsWidthEditContext(isCurrent: { true }, save: { _ in saves += 1 }) }
+                browser.acceptDetailsColumns(folder: folder, explicit: nil, defaults: ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
+                browser.acceptAutomaticDetailsFitListing()
+                browser.display(rows, directory: folder)
+                browser.setAutomaticallyFitsDetailsColumns(automaticEnabled)
+                #expect(clock.pendingCount == (automaticEnabled ? 1 : 0))
+            }
             #expect(released == nil)
             #expect(clock.pendingCount == 0)
             clock.callbacks.forEach { $0() }
