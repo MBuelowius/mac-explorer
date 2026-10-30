@@ -224,6 +224,45 @@ func scopedTagQueryDistinguishesCapFromFinishedAtExactLimit(finished: Bool) asyn
     }
 }
 
+@Test @MainActor func scopedTagQueryRejectsNULRootsBeforeMetadataOrGathering() async throws {
+    let invalid = [try #require(URL(string: "file:///not-read/Root%00suffix")),
+                   URL(fileURLWithPath: "/not-read/Root\0suffix", isDirectory: true)]
+    for root in invalid {
+        let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+        let query = TagMetadataQuery(source: source, policy: metadata.policy())
+        defer { query.cancel() }
+        do {
+            let task = try query.start(namedTag: "Tag", in: [root], maximumCandidateReads: 1)
+            Issue.record("A root containing NUL was accepted")
+            query.cancel()
+            _ = await task.result
+        } catch { #expect(error as? TagMetadataQuery.Failure == .invalidRoot(root)) }
+        #expect(source.starts == 0 && source.observerCount == 0)
+        #expect(metadata.state.withLock { $0.locationReads.isEmpty && $0.physicalReads.isEmpty && $0.tagReads.isEmpty })
+    }
+}
+
+@Test @MainActor func scopedTagQueryRejectsNULCandidateAndPreservesLiteralPercent00() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let invalid = try #require(URL(string: "file:///tag-query-fixture/Root%00suffix"))
+    let literal = tagQueryRoot.appendingPathComponent("Root%00suffix", isDirectory: false)
+    source.values = [invalid, literal]
+    metadata.state.withLock { $0.names[literal] = ["Tag"] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 10)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.urls == [literal])
+    #expect(result.exclusions[.invalidResultURL] == 1 && result.duplicateURLCount == 0)
+    #expect(result.candidateMetadataReadCount == 1)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, literal])
+    #expect(metadata.state.withLock { $0.physicalReads } == [tagQueryRoot, literal])
+    #expect(metadata.state.withLock { $0.tagReads } == [literal])
+    #expect(source.stops == 1 && source.observerCount == 0)
+}
+
 @Test @MainActor func scopedTagQueryKeepsFinishDeliveredWhileTakingSnapshot() async throws {
     let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
     let url = tagQueryRoot.appendingPathComponent("final-batch", isDirectory: false)

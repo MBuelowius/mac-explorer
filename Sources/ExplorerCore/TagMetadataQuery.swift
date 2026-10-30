@@ -309,7 +309,8 @@ import Synchronization
     private static func localFileURL(_ url: URL, isDirectory: Bool = false) -> URL? {
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               url.user == nil, url.password == nil, url.port == nil,
-              url.query == nil, url.fragment == nil, url.path.hasPrefix("/") else { return nil }
+              url.query == nil, url.fragment == nil, url.path.hasPrefix("/"),
+              !url.path(percentEncoded: false).contains("\0") else { return nil }
         // An explicit directory hint avoids the initializer's implicit filesystem I/O.
         // URL.standardized removes dot segments without resolving filesystem symlinks.
         return URL(fileURLWithPath: url.path, isDirectory: isDirectory).standardized

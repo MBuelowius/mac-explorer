@@ -47,6 +47,7 @@ public struct ScopedTagResults: Equatable, Sendable {
         guard !roots.isEmpty else { throw ValidationError.emptyRoots }
         for root in roots {
             guard root.isFileURL, root.path.hasPrefix("/"),
+                  !root.path(percentEncoded: false).contains("\0"),
                   root.host == nil || root.host == "" || root.host == "localhost",
                   root.user == nil, root.password == nil, root.port == nil,
                   root.query == nil, root.fragment == nil else {

@@ -77,6 +77,31 @@ struct ScopedTagResultsTests {
         }
     }
 
+    @Test func rejectsNULRootWithoutReplacingRequest() throws {
+        let invalid = [try #require(URL(string: "file:///not-read/Root%00suffix")),
+                       URL(fileURLWithPath: "/not-read/Root\0suffix", isDirectory: true)]
+        for root in invalid {
+            var state = ScopedTagResults()
+            let request = try state.begin(tag: "Work", roots: [scopedRoot])
+            state.succeed(scopedResult(), for: request.id)
+            state.select([scopedFirst], for: request.id)
+            let before = state
+            #expect(throws: ScopedTagResults.ValidationError.invalidRoot(root)) {
+                try state.begin(tag: "Other", roots: [root])
+            }
+            #expect(state == before)
+        }
+    }
+
+    @Test func preservesLiteralPercent00Root() throws {
+        let root = URL(fileURLWithPath: "/not-read/Root%00suffix", isDirectory: true)
+        var state = ScopedTagResults()
+        let request = try state.begin(tag: "Work", roots: [root])
+        #expect(root.path(percentEncoded: false) == "/not-read/Root%00suffix/")
+        #expect(request.roots == [root])
+        #expect(state.phase == .loading)
+    }
+
     @Test func validationDoesNotRequireExistenceOrDirectoryMetadata() throws {
         var state = ScopedTagResults()
         let root = URL(fileURLWithPath: "/not-created-scoped-tag-fixture/no-directory-hint", isDirectory: false)
