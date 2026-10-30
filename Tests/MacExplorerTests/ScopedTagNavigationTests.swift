@@ -715,7 +715,7 @@ struct ScopedTagNavigationTests {
             let controllers = application.controllers
             try #require(controllers.count == tabs.count)
 
-            func expectSelectedWindowsVisible() throws {
+            @MainActor func expectSelectedWindowsVisible() throws {
                 #expect(application.controllers.map(\.id) == controllers.map(\.id))
                 #expect(controllers.map(\.group) == groups)
                 #expect(application.selectedTabs[a] == controllers[0].id)
@@ -754,7 +754,7 @@ struct ScopedTagNavigationTests {
             for source in fixture.sources { await source.waitUntilStarted() }
             #expect(searches.allSatisfy { $0.state.phase == .loading && $0.state.result == nil })
 
-            func expectRestoredRoutesAndTitles() throws {
+            @MainActor func expectRestoredRoutesAndTitles() throws {
                 let saved = application.sessionTabs(keyWindow: nil, mainWindow: nil)
                 #expect(saved.map(\.path) == tabs.map(\.path))
                 #expect(saved.map(\.companionPath) == tabs.map(\.companionPath))
