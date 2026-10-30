@@ -2,6 +2,8 @@ import AppKit
 import ExplorerCore
 import Darwin
 
+typealias DirectoryReadOperation = @Sendable (URL, BrowseOptions, @escaping @Sendable (DirectorySnapshot) async -> Void) async throws -> Void
+
 @MainActor
 final class PaneSearchField: NSSearchField {
     var activate: (() -> Void)?
@@ -25,10 +27,13 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     var options = BrowseOptions()
     var tagSelectionActive = false
     var restoreGrouping: ((URL) -> Void)?
+    var columnSettings: (() -> ExplorerSettingsValues)?
     let address = AddressBar()
     private let search = PaneSearchField()
     private let layouts = NSPopUpButton()
-    private let reader = DirectoryReader()
+    var readDirectory: DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
+        try await reader.read(url, options: options, receive: receive)
+    }
     private(set) var task: Task<Void, Never>?
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
@@ -40,9 +45,11 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return (watcherLocation, watcherGeneration, installedWatcherCallback)
     }
     private var generation = UUID()
+    private var acceptedListingGeneration: UUID?
     private(set) var history = NavigationHistory()
     private var hasLocation = false
     var location: URL? { history.current }
+    var canEditDetailsColumns: Bool { !isClosed && !stopped && location != nil }
     var route: NavigationHistory.Location { history.location }
     var canGoBack: Bool { history.canGoBack }
     var canGoForward: Bool { history.canGoForward }
@@ -203,6 +210,9 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         else { scopedTagSearch.stop() }
         address.cancelPendingWork()
         let token = beginListingRequest(for: url)
+        let restoreColumns = location?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
+        let stagedColumns = columnSettings?().detailsColumnOverride(for: url)
+        let stagedRemember = columnSettings?().rememberFolderLayout
         var requestedOptions = options
         if !refresh {
             requestedOptions.query = ""
@@ -213,11 +223,19 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         }
         let requested = requestedOptions
         browser.status.stringValue = "Loading…"
-        task = Task { [weak self, reader] in
+        let readDirectory = readDirectory
+        task = Task { [weak self] in
             do {
-                try await reader.read(url, options: requested) { snapshot in
+                try await readDirectory(url, requested) { snapshot in
                     await MainActor.run {
-                        guard let self, self.generation == token else { return }
+                        guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
+                        let firstSnapshot = self.acceptedListingGeneration != token
+                        self.acceptedListingGeneration = token
+                        if firstSnapshot, restoreColumns, let settings = self.columnSettings?() {
+                            // The remember switch may have changed while this request was pending.
+                            let columns = settings.rememberFolderLayout == stagedRemember ? stagedColumns : settings.detailsColumnOverride(for: url)
+                            self.browser.acceptDetailsColumns(folder: url, explicit: columns, defaults: settings.defaultDetailsColumns)
+                        }
                         if self.location?.standardizedFileURL != url.standardizedFileURL { self.restoreGrouping?(url) }
                         if !self.hasLocation {
                             self.history = NavigationHistory(initialLocation: .folder(url))

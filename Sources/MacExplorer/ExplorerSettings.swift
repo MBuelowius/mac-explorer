@@ -1,6 +1,7 @@
 import AppKit
 import ExplorerCore
 import UniformTypeIdentifiers
+import CoreFoundation
 
 extension SortField {
     var title: String {
@@ -58,6 +59,38 @@ struct ExplorerSettingsValues {
     var confirmClosingMultipleTabs: Bool { defaults.object(forKey: "confirmClosingMultipleTabs") as? Bool ?? true }
     var showTabActions: Bool { defaults.object(forKey: "showTabActions") as? Bool ?? true }
     var rememberFolderLayout: Bool { defaults.bool(forKey: "rememberFolderLayout") }
+    var defaultDetailsColumns: [String: Bool] {
+        Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map {
+            ($0.rawValue, Self.columnBool(defaults.object(forKey: "column.\($0.rawValue)")) ?? $0.defaultVisible)
+        })
+    }
+
+    private static func columnBool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    func detailsColumnOverride(for folder: URL) -> [String: Bool]? {
+        guard rememberFolderLayout,
+              let saved = defaults.dictionary(forKey: "folderLayouts")?[folder.standardizedFileURL.path] as? [String: Any],
+              let columns = saved["detailsColumnVisibility"] as? [String: Any] else { return nil }
+        return columns.reduce(into: [:]) { result, pair in
+            if DetailsColumn(rawValue: pair.key) != nil, let value = Self.columnBool(pair.value) { result[pair.key] = value }
+        }
+    }
+
+    func saveDetailsColumns(_ desired: [String: Bool], folder: URL) {
+        guard rememberFolderLayout else { return }
+        var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
+        let path = folder.standardizedFileURL.path
+        var saved = folders[path] as? [String: Any] ?? [:]
+        var columns = saved["detailsColumnVisibility"] as? [String: Any] ?? [:]
+        for id in DetailsColumn.allCases { columns[id.rawValue] = desired[id.rawValue] ?? id.defaultVisible }
+        saved["detailsColumnVisibility"] = columns
+        folders[path] = saved
+        defaults.set(folders, forKey: "folderLayouts")
+    }
+
     func grouping(for folder: URL?, fallback: FileGrouping = .none) -> FileGrouping {
         let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] : nil
         return FileGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? fallback.rawValue) ?? .none
@@ -127,12 +160,12 @@ struct ExplorerSettingsValues {
             if key == nil || key == "showDetailsPane" { controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane") }
         }
         for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
-            for column in browser.table.tableColumns where column.identifier.rawValue != "name" {
-                if key == nil || key == "column.\(column.identifier.rawValue)" {
-                    let visible = defaults.object(forKey: "column.\(column.identifier.rawValue)") as? Bool
-                        ?? !["git", "created"].contains(column.identifier.rawValue)
-                    browser.setDetailsColumnVisibility(column, isVisible: visible)
-                }
+            if key == "rememberFolderLayout", let folder = browser.acceptedColumnFolder {
+                browser.acceptDetailsColumns(folder: folder, explicit: detailsColumnOverride(for: folder), defaults: defaultDetailsColumns)
+            } else if key == nil {
+                browser.updateInheritedDetailsColumns(defaultDetailsColumns)
+            } else if let key, key.hasPrefix("column."), let column = DetailsColumn(rawValue: String(key.dropFirst("column.".count))) {
+                browser.updateInheritedDetailsColumns(defaultDetailsColumns, column: column)
             }
         }
         if key == nil || key == "folderBackgrounds" {
@@ -152,8 +185,10 @@ struct ExplorerSettingsValues {
     @MainActor func saveLayout(from controller: ExplorerWindow) {
         guard rememberFolderLayout, let path = controller.history.current?.standardizedFileURL.path else { return }
         var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
-        folders[path] = ["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue, "groupDirection": controller.browser.groupDirection.rawValue, "groupDateUnit": controller.browser.groupDateUnit.rawValue,
-                         "sort": controller.options.sort.rawValue, "ascending": controller.options.ascending]
+        var saved = folders[path] as? [String: Any] ?? [:]
+        saved.merge(["view": controller.browser.viewMode.rawValue, "group": controller.browser.iconGrouping.rawValue, "groupDirection": controller.browser.groupDirection.rawValue, "groupDateUnit": controller.browser.groupDateUnit.rawValue,
+                     "sort": controller.options.sort.rawValue, "ascending": controller.options.ascending]) { _, current in current }
+        folders[path] = saved
         defaults.set(folders, forKey: "folderLayouts")
     }
 
@@ -549,7 +584,7 @@ final class ExplorerSettings: NSWindowController {
         columnGrid.rowSpacing = 8
         columnGrid.columnSpacing = 32
         columnGrid.xPlacement = .leading
-        let columns = group("Details columns", [
+        let columns = group("Default columns", [
             note("Choose the columns shown in Details view. Name is always visible."), columnGrid
         ])
         let visibility = group("Visibility", [

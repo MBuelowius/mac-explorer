@@ -1,6 +1,25 @@
 import AppKit
 import ExplorerCore
 
+enum DetailsColumn: String, CaseIterable {
+    case modified, created, kind, size, tags, git
+
+    var defaultVisible: Bool { self != .created && self != .git }
+}
+
+@MainActor
+private final class DetailsHeader: NSTableHeaderView {
+    var columnMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { columnMenu?() }
+}
+
+@MainActor
+private final class DetailsColumnAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func invoke(_ sender: NSMenuItem) { run() }
+}
+
 @MainActor
 private final class BrowserSurface: NSView {
     var didLayout: (() -> Void)?
@@ -204,7 +223,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private let gallerySplit = NSSplitView()
     private let galleryPreview = FileGalleryPreview(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
     private var detailsHeader: NSTableHeaderView?
-    private var detailColumnVisibility: [NSUserInterfaceItemIdentifier: Bool] = [:]
+    private(set) var desiredDetailsColumns = Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map { ($0.rawValue, $0.defaultVisible) })
+    private(set) var detailsColumnsAreExplicit = false
+    private(set) var acceptedColumnFolder: URL?
+    var detailsColumnMenu: (() -> NSMenu?)?
     private var statusToSlider: NSLayoutConstraint!
     private var statusToActivity: NSLayoutConstraint!
 
@@ -502,28 +524,80 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             message.centerXAnchor.constraint(equalTo: view.centerXAnchor), message.centerYAnchor.constraint(equalTo: home.view.centerYAnchor),
             message.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -48)
         ])
-        detailsHeader = table.headerView
+        let header = DetailsHeader(frame: table.headerView?.frame ?? .zero)
+        header.columnMenu = { [weak self] in self?.detailsColumnMenu?() }
+        table.headerView = header
+        detailsHeader = header
+        // Standalone browsers retain the existing global-default behavior.
+        updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: .standard).defaultDetailsColumns)
         applyViewMode(previous: .details)
     }
 
     func setDetailsColumnVisibility(_ column: NSTableColumn, isVisible: Bool) {
-        if [.gallery, .list, .columns].contains(viewMode) {
-            // Keep the Details preference while this mode only displays the Name column.
-            detailColumnVisibility[column.identifier] = !isVisible
-            column.isHidden = true
-        } else {
-            column.isHidden = !isVisible
+        if DetailsColumn(rawValue: column.identifier.rawValue) != nil {
+            desiredDetailsColumns[column.identifier.rawValue] = isVisible
         }
+        projectDetailsColumns()
+    }
+
+    func acceptDetailsColumns(folder: URL, explicit: [String: Bool]?, defaults: [String: Bool]) {
+        acceptedColumnFolder = folder.standardizedFileURL
+        detailsColumnsAreExplicit = explicit != nil
+        desiredDetailsColumns = defaults.merging(explicit ?? [:]) { _, value in value }
+        projectDetailsColumns()
+    }
+
+    func updateInheritedDetailsColumns(_ defaults: [String: Bool], column: DetailsColumn? = nil) {
+        guard !detailsColumnsAreExplicit else { return }
+        if let column { desiredDetailsColumns[column.rawValue] = defaults[column.rawValue] ?? column.defaultVisible }
+        else { desiredDetailsColumns = defaults }
+        projectDetailsColumns()
+    }
+
+    func editDetailsColumn(_ id: DetailsColumn, visible: Bool) {
+        detailsColumnsAreExplicit = true
+        desiredDetailsColumns[id.rawValue] = visible
+        projectDetailsColumns()
+    }
+
+    private func projectDetailsColumns() {
+        guard isViewLoaded else { return }
+        let reduced = [.gallery, .list, .columns].contains(viewMode)
+        for column in table.tableColumns {
+            let id = column.identifier.rawValue
+            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil))
+        }
+    }
+
+    func makeDetailsColumnMenu(isCurrent: @escaping () -> Bool,
+                               change: @escaping (DetailsColumn, Bool) -> Void,
+                               setDefault: @escaping () -> Void) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, state: NSControl.StateValue = .off, run: @escaping () -> Void) {
+            let action = DetailsColumnAction { if isCurrent() { run() } }
+            let item = NSMenuItem(title: title, action: #selector(DetailsColumnAction.invoke(_:)), keyEquivalent: "")
+            item.state = state
+            item.target = action
+            item.representedObject = action
+            menu.addItem(item)
+        }
+        for id in DetailsColumn.allCases where id != .git || git != nil {
+            guard let column = table.tableColumn(withIdentifier: .init(id.rawValue)) else { continue }
+            let visible = desiredDetailsColumns[id.rawValue] == true
+            add(column.title, state: visible ? .on : .off) { [weak self] in
+                guard id != .git || self?.git != nil else { return }
+                change(id, !visible)
+            }
+        }
+        menu.addItem(.separator())
+        add("Set Current Columns as Default", run: setDefault)
+        return menu
     }
 
     private func applyViewMode(previous: ViewMode) {
         let hadFocus = view.window?.firstResponder === table || view.window?.firstResponder === collection
-        if [.gallery, .list, .columns].contains(viewMode), ![.gallery, .list, .columns].contains(previous) {
-            detailColumnVisibility = Dictionary(uniqueKeysWithValues: table.tableColumns.map { ($0.identifier, $0.isHidden) })
-            for column in table.tableColumns where column.identifier.rawValue != "name" { column.isHidden = true }
-        } else if [.gallery, .list, .columns].contains(previous), ![.gallery, .list, .columns].contains(viewMode) {
-            for column in table.tableColumns { column.isHidden = detailColumnVisibility[column.identifier] ?? column.isHidden }
-        }
+        projectDetailsColumns()
         columnSelection = nil
         if viewMode != .gallery { galleryPreview.removeFromSuperview() }
         if viewMode == .columns {
@@ -613,11 +687,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let changed = git?.root != snapshot?.root || git?.changes != snapshot?.changes
         git = snapshot
         guard isViewLoaded else { return }
-        if [.gallery, .list, .columns].contains(viewMode) {
-            detailColumnVisibility[.init("git")] = snapshot == nil
-        } else {
-            table.tableColumn(withIdentifier: .init("git"))?.isHidden = snapshot == nil
-        }
+        projectDetailsColumns()
         if changed, !showingHome {
             if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "git" }) { table.reloadData(forRowIndexes: IndexSet(entries.indices), columnIndexes: IndexSet(integer: column)) }
             collection.reloadData()

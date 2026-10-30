@@ -75,7 +75,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     var group = UUID()
     let id = UUID()
     var options = BrowseOptions()
-    private let reader = DirectoryReader()
+    var readDirectory: DirectoryReadOperation
     private(set) var listingTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var generation = UUID()
@@ -109,8 +109,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
          standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
          scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
          scopedTagDirectoryPicker: @escaping ScopedTagSearchController.DirectoryPicker = ScopedTagSearchController.pickDirectories,
-         finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }) {
+         finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
+         readDirectory: @escaping DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
+             try await reader.read(url, options: options, receive: receive)
+         }) {
         self.layoutDefaults = layoutDefaults
+        self.readDirectory = readDirectory
         self.standardLocations = standardLocations
         self.scopedTagQueryFactory = scopedTagQueryFactory
         self.scopedTagDirectoryPicker = scopedTagDirectoryPicker
@@ -379,6 +383,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             browser.groupDateUnit = .restoring(saved.groupDateUnit)
         }
         let settings = ExplorerSettingsValues(defaults: layoutDefaults)
+        browser.detailsColumnMenu = { [weak self] in self?.detailsColumnMenu() }
         settings.apply(to: self, includeLayout: saved == nil)
         applyPresentationSettings(settings)
         if let size = saved?.iconSize { browser.iconSize = CGFloat(size) }
@@ -538,6 +543,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             requestedLayout = folderLayout(for: url)
         } else { requestedLayout = nil }
         let token = beginListingRequest(for: url)
+        let restoreColumns = history.current?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
+        let columnSettings = ExplorerSettingsValues(defaults: layoutDefaults)
+        let stagedColumns = columnSettings.detailsColumnOverride(for: url)
+        let stagedRemember = columnSettings.rememberFolderLayout
         var requestedOptions = options
         if let requestedLayout {
             requestedOptions.sort = requestedLayout.sort
@@ -553,13 +562,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         loading = true
         browser.status.stringValue = "Loading \(url.lastPathComponent)…"
         let requested = requestedOptions
-        listingTask = Task { [weak self, reader] in
+        let readDirectory = readDirectory
+        listingTask = Task { [weak self] in
             do {
-                try await reader.read(url, options: requested) { snapshot in
+                try await readDirectory(url, requested) { snapshot in
                     await MainActor.run {
                         guard let self, self.generation == token, !Task.isCancelled else { return }
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
+                        if firstSnapshot, restoreColumns {
+                            let settings = ExplorerSettingsValues(defaults: self.layoutDefaults)
+                            let columns = settings.rememberFolderLayout == stagedRemember ? stagedColumns : settings.detailsColumnOverride(for: url)
+                            self.browser.acceptDetailsColumns(folder: url, explicit: columns, defaults: settings.defaultDetailsColumns)
+                        }
                         if firstSnapshot, self.history.current != url.standardizedFileURL || !refresh {
                             if let proposedHistory { self.history = proposedHistory }
                             else { self.history.visit(url) }
@@ -927,6 +942,37 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         values[folder.standardizedFileURL.path] = enabled
         UserDefaults.standard.set(values, forKey: "adaptiveFolderLayouts")
     }
+
+    func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
+        let primary = pane == nil
+        let owner = pane?.browser ?? browser
+        let location = pane?.location ?? (primary ? history.current : nil)
+        guard !isClosed, let folder = location?.standardizedFileURL,
+              owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended,
+              primary || (companion === pane && pane?.canEditDetailsColumns == true) else { return nil }
+        let identity = pane?.navigationIdentity ?? navigationIdentity
+        let isCurrent = { [weak self, weak pane, weak owner] in
+            guard let self, let owner, !self.isClosed,
+                  owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended else { return false }
+            if primary {
+                return self.browser === owner && self.navigationIdentity == identity && self.history.current?.standardizedFileURL == folder
+            }
+            guard let pane, self.companion === pane, pane.canEditDetailsColumns else { return false }
+            return pane.browser === owner && pane.navigationIdentity == identity && pane.location?.standardizedFileURL == folder
+        }
+        return owner.makeDetailsColumnMenu(isCurrent: isCurrent, change: { [weak self, weak owner] id, visible in
+            guard let self, let owner else { return }
+            owner.editDetailsColumn(id, visible: visible)
+            ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
+        }, setDefault: { [weak self, weak owner] in
+            guard let self, let owner else { return }
+            let desired = owner.desiredDetailsColumns
+            for id in DetailsColumn.allCases { self.layoutDefaults.set(desired[id.rawValue] ?? id.defaultVisible, forKey: "column.\(id.rawValue)") }
+            let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
+            for id in DetailsColumn.allCases { self.application.applySettings(values, changedKey: "column.\(id.rawValue)") }
+        })
+    }
+
     func rememberFolderLayout() {
         let values = ExplorerSettingsValues(defaults: layoutDefaults)
         values.saveLayout(from: self)
@@ -934,7 +980,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         var layouts = layoutDefaults.dictionary(forKey: "folderLayouts") ?? [:]
         if let path = history.current?.standardizedFileURL.path, var value = layouts[path] as? [String: Any] { value["size"] = Double(browser.iconSize); layouts[path] = value }
         if let companion, let path = companion.location?.standardizedFileURL.path {
-            layouts[path] = ["view": companion.browser.viewMode.rawValue, "group": companion.browser.iconGrouping.rawValue, "groupDirection": companion.browser.groupDirection.rawValue, "groupDateUnit": companion.browser.groupDateUnit.rawValue, "sort": companion.options.sort.rawValue, "ascending": companion.options.ascending, "size": Double(companion.browser.iconSize)]
+            var saved = layouts[path] as? [String: Any] ?? [:]
+            saved.merge(["view": companion.browser.viewMode.rawValue, "group": companion.browser.iconGrouping.rawValue, "groupDirection": companion.browser.groupDirection.rawValue, "groupDateUnit": companion.browser.groupDateUnit.rawValue, "sort": companion.options.sort.rawValue, "ascending": companion.options.ascending, "size": Double(companion.browser.iconSize)]) { _, current in current }
+            layouts[path] = saved
         }
         layoutDefaults.set(layouts, forKey: "folderLayouts")
     }
@@ -1055,13 +1103,21 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         openCompanion(.folder(location), restoring: savedOptions)
     }
 
-    func openCompanion(_ destination: NavigationHistory.Location, restoring savedOptions: BrowseOptions? = nil) {
+    func openCompanion(_ destination: NavigationHistory.Location, restoring savedOptions: BrowseOptions? = nil,
+                       readDirectory: DirectoryReadOperation? = nil) {
         leaveCompactOverlay()
         if let companion {
             companion.closePane()
             if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
         }
         let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch)
+        if let readDirectory { pane.readDirectory = readDirectory }
+        pane.columnSettings = { [weak self] in ExplorerSettingsValues(defaults: self?.layoutDefaults ?? .standard) }
+        pane.browser.updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).defaultDetailsColumns)
+        pane.browser.detailsColumnMenu = { [weak self, weak pane] in
+            guard let pane else { return nil }
+            return self?.detailsColumnMenu(for: pane)
+        }
         if let savedOptions {
             pane.options = savedOptions
             pane.tagSelectionActive = savedOptions.tag != nil
