@@ -16,10 +16,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private let standardLocations: @MainActor () -> [(String, URL)]
     var scopedTagDirectoryPicker: ScopedTagSearchController.DirectoryPicker
     var fileCommandSheet: (NSAlert, NSWindow, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void = { alert, window, completion in
-        alert.beginSheetModal(for: window, completionHandler: completion)
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { completion(response) }
+        }
     }
     var fileApplicationPicker: (NSOpenPanel, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { panel, window, completion in
-        panel.beginSheetModal(for: window) { completion($0, panel.url) }
+        panel.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { completion(response, panel.url) }
+        }
     }
     private let finderDispatch: ([URL]) -> Void
     private(set) var navigationIdentity = UUID()
@@ -1548,7 +1552,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if source !== self { source.window?.performClose(nil) }
         window?.makeKeyAndOrderFront(nil); application.saveSession()
     }
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { fileCommandsAllowed }
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        MainActor.assumeIsolated { fileCommandsAllowed }
+    }
     nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated { if fileCommandsAllowed { panel.dataSource = self; panel.delegate = self } }
     }

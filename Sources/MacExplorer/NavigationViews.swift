@@ -239,7 +239,10 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         return node.section || node.url != nil && (!node.loaded || !node.children.isEmpty)
     }
     func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { (item as! FolderNode).section }
-    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { !(item as! FolderNode).section }
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let node = item as? FolderNode else { return false }
+        return !node.section && ((node.tag == nil && !node.allTags) || canFilterTag?() == true)
+    }
 
     func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
         let node = item as! FolderNode
@@ -338,11 +341,6 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
             selectedLocation = node.url
             navigate?(node.url)
         }
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-        guard let node = item as? FolderNode else { return false }
-        return !node.section && ((node.tag == nil && !node.allTags) || canFilterTag?() == true)
     }
 
     func cancelPendingNavigation() {

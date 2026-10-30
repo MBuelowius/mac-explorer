@@ -152,7 +152,7 @@ import Testing
     #expect(NavigationHistory.Location.scopedTag(scope) != .home)
 }
 
-@Test(arguments: ["https://example.invalid/root", "file://remote.invalid/root", "file:///root?q=1", "file:///root#part"])
+@Test(arguments: ["https://example.invalid/root", "file://remote.invalid/root", "file:///root?q=1", "file:///root#part", "file:///root%00suffix"])
 func scopedTagLocationRejectsTheWholeScopeWhenAnyRootIsInvalid(_ invalid: String) throws {
     let bad = try #require(URL(string: invalid))
     #expect(throws: ScopedTagResults.ValidationError.self) {
@@ -178,11 +178,14 @@ func scopedHistoryRoundTripsBothPaneSeedsWithoutTreatingScopeAsHome(_ companion:
     #expect(history.entries(in: .back).map(\.location) == [seed])
     history.visit(folder)
     #expect(history.entries(in: .back).first?.location == .scopedTag(scope))
-    #expect(history.go(.back, distance: 1))
+    let backToScope = history.go(.back, distance: 1)
+    #expect(backToScope)
     #expect(history.location == virtual.location)
-    #expect(history.go(.back, distance: 1))
+    let backToSeed = history.go(.back, distance: 1)
+    #expect(backToSeed)
     #expect(history.location == seed)
-    #expect(history.go(.forward, distance: 1))
+    let forwardToScope = history.go(.forward, distance: 1)
+    #expect(forwardToScope)
     #expect(history.location == .scopedTag(scope))
     #expect(history.entries(in: .forward).first?.location == .folder(folder))
 }

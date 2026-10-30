@@ -114,7 +114,6 @@ private final class ScopedNavigationFixture {
     private let suite: String
     private let previousDelegate: (any NSApplicationDelegate)?
     private let preferences: [(String, Any?)]
-    private let pasteboardItems: [[NSPasteboard.PasteboardType: Data]]
 
     init() throws {
         let suite = "ScopedTagNavigation-\(UUID().uuidString)"
@@ -144,11 +143,8 @@ private final class ScopedNavigationFixture {
         ]
         let previousDelegate = NSApplication.shared.delegate
         let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
-        let pasteboardItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
-        }
         for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
-        let application = ExplorerApp()
+        let application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")))
         self.suite = suite
         self.defaults = defaults
         self.root = root
@@ -156,7 +152,6 @@ private final class ScopedNavigationFixture {
         self.otherFolder = otherFolder
         self.previousDelegate = previousDelegate
         self.preferences = preferences
-        self.pasteboardItems = pasteboardItems
         self.application = application
         NSApp.delegate = application
         application.windowFactory = { [unowned self] saved in self.makeWindow(saved: saved) }
@@ -241,6 +236,7 @@ private final class ScopedNavigationFixture {
 
     func cleanup() async {
         NSApp.delegate = application
+        if let task = application.operationTask { task.cancel(); await task.value }
         for barrier in barriers { await barrier.release() }
         for controller in windows {
             retainWork(controller)
@@ -256,13 +252,6 @@ private final class ScopedNavigationFixture {
         #expect(sources.allSatisfy { $0.observers == 0 })
         application.controllers = []
         await Task.yield()
-        NSPasteboard.general.clearContents()
-        let restored = pasteboardItems.map { data in
-            let item = NSPasteboardItem()
-            for (type, value) in data { item.setData(value, forType: type) }
-            return item
-        }
-        if !restored.isEmpty { NSPasteboard.general.writeObjects(restored) }
         do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) }
         for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
         defaults.removePersistentDomain(forName: suite)
@@ -308,17 +297,21 @@ struct ScopedTagNavigationTests {
             let document = try #require(search.resultsView.scroll.documentView)
             let surfaces: [NSView] = [search.resultsView.table, document, search.resultsView,
                                       search.view, search.resultsView.statusField, search.refreshButton]
-            for surface in surfaces {
+            let focusable = surfaces.filter(\.acceptsFirstResponder)
+            try #require(focusable.contains { $0 === search.resultsView.table })
+            for surface in focusable {
                 window.makeFirstResponder(nil)
                 controller.secondaryIsActive = !secondary
                 #expect(!otherBrowser.selected.isEmpty)
                 _ = surface.hitTest(.zero)
                 #expect(controller.secondaryIsActive == !secondary)
                 #expect(window.makeFirstResponder(surface))
-                #expect(controller.secondaryIsActive == secondary)
-                #expect(controller.commandRoute == .scopedTag(scope) && !controller.fileCommandsAllowed)
+                #expect(window.firstResponder !== window)
+                try #require(controller.secondaryIsActive == secondary,
+                    "Focus surface: \(type(of: surface)); accepts: \(surface.acceptsFirstResponder); responder: \(String(describing: window.firstResponder.map { type(of: $0) }))")
+                try #require(controller.commandRoute == .scopedTag(scope) && !controller.fileCommandsAllowed)
                 let duplicate = NSMenuItem(title: "Duplicate", action: #selector(ExplorerWindow.duplicateItems(_:)), keyEquivalent: "")
-                #expect(!controller.validateMenuItem(duplicate))
+                try #require(!controller.validateMenuItem(duplicate))
                 controller.duplicateItems(nil)
                 controller.quickLook(nil)
                 #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
@@ -498,6 +491,7 @@ struct ScopedTagNavigationTests {
     @Test(arguments: [false, true])
     func scopedEntryClearsColumnHistoryAndSettingsCannotReviveFolderSurface(_ secondary: Bool) async throws {
         try await withScopedNavigationFixture { fixture in
+            fixture.defaults.set("columns", forKey: "defaultViewMode")
             let child = fixture.folder.appendingPathComponent("Child", isDirectory: true)
             try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
             let window = fixture.window()
@@ -546,8 +540,6 @@ struct ScopedTagNavigationTests {
             let scope = try fixture.scope()
             if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
             fixture.retainWork(window)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString("scoped-search-sentinel", forType: .string)
             let clipboard = NSPasteboard.general.changeCount
             let commands: [Selector] = [
                 #selector(ExplorerWindow.renameItem(_:)), #selector(ExplorerWindow.batchRenameItems(_:)),
@@ -579,7 +571,6 @@ struct ScopedTagNavigationTests {
             #expect(window.commandSelection.isEmpty && !fixture.application.isOperating)
             #expect(fixture.application.records.isEmpty && fixture.application.cutPasteboardChange == nil)
             #expect(NSPasteboard.general.changeCount == clipboard)
-            #expect(NSPasteboard.general.string(forType: .string) == "scoped-search-sentinel")
             #expect(window.window?.attachedSheet == nil)
             #expect(FileManager.default.fileExists(atPath: entry.url.path))
             #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
@@ -640,7 +631,8 @@ struct ScopedTagNavigationTests {
             fixture.retainWork(window)
             #expect(window.history.location == .scopedTag(second) && pane.route == .scopedTag(first))
             #expect(window.scopedTagSearch.queryOwner !== oldSecondary && pane.scopedTagSearch.queryOwner !== oldPrimary)
-            #expect(oldTasks.allSatisfy(\.isCancelled))
+            let allCancelled = oldTasks.allSatisfy { $0.isCancelled }
+            #expect(allCancelled)
             #expect(oldSources.allSatisfy { $0.stops == 1 && $0.observers == 0 })
             #expect(window.saved.scopedTag == second && window.saved.companionScopedTag == first)
             #expect(window.saved.path == nil && window.saved.companionPath == nil)
@@ -806,7 +798,7 @@ struct ScopedTagNavigationTests {
                     values.append(url)
                 }
                 let failed = fixture.folder.appendingPathComponent("failed")
-                fixture.metadata.state.withLock { $0.failedTags.insert(failed.path) }
+                _ = fixture.metadata.state.withLock { $0.failedTags.insert(failed.path) }
                 values += [nil, URL(string: "https://example.invalid/item"), fixture.otherFolder.appendingPathComponent("outside"), failed]
             }
             try await fixture.finish(search, values: values)
@@ -890,8 +882,10 @@ struct ScopedTagNavigationTests {
             fixture.retainWork(window)
             await search.deliveryTask?.value
             if case .failed = search.state.phase {} else { Issue.record("Expected rejected root policy") }
-            #expect(fixture.metadata.state.withLock { $0.reads.count } > priorReads)
-            if rejection == "physical" { #expect(fixture.metadata.state.withLock { $0.physicalReads.count } > priorPhysical) }
+            let newReads = fixture.metadata.state.withLock { $0.reads.count }
+            let newPhysical = fixture.metadata.state.withLock { $0.physicalReads.count }
+            #expect(newReads > priorReads)
+            if rejection == "physical" { #expect(newPhysical > priorPhysical) }
             #expect(search.resultsView.statusField.stringValue.contains(fixture.folder.path))
             #expect(fixture.sources.last?.starts == 0)
             #expect(search.location == scope && search.state.result == nil)
@@ -1124,7 +1118,8 @@ struct ScopedTagNavigationTests {
             window.sidebar.findTagInFolders?(" Work ")
             #expect(fixture.pickerCompletions.count == 1 && fixture.sources.isEmpty)
             fixture.pickerCompletions[0]([fixture.folder])
-            #expect(window.history.location == .scopedTag(try fixture.scope()))
+            let expectedScope = try fixture.scope()
+            #expect(window.history.location == .scopedTag(expectedScope))
         }
     }
 

@@ -11,7 +11,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
     var cutPasteboardChange: Int?
-    private var operationTask: Task<Void, Never>?
+    private(set) var operationTask: Task<Void, Never>?
     var isOperating: Bool { operationTask != nil }
     private(set) var records: [OperationRecord] = []
     private var activityPanel: ActivityPanel?
@@ -61,9 +61,13 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return FileManager.default.displayName(atPath: url.path)
     }
 
-    override init() {
+    override convenience init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacExplorer")
-        operations = FileOperations(journal: support.appendingPathComponent("operations.json"))
+        self.init(operations: FileOperations(journal: support.appendingPathComponent("operations.json")))
+    }
+
+    init(operations: FileOperations) {
+        self.operations = operations
         super.init()
     }
 
