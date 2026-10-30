@@ -20,7 +20,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
     private var comparisonSelection: UUID?
     private var comparisonPanel: NSOpenPanel?
     private var originalTags: [FileTag] = []
-    private var originalMode: Int = 0
+    private var permissionSnapshot: FilePermissionSnapshot?
     private var sizeWork: Task<Int64, Error>?
     private var sizePresentation: Task<Void, Never>?
 
@@ -76,17 +76,22 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
             button("Apply Tags", #selector(applyTags))
             page("Security")
             heading("Permissions")
-            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-            value("Owner", attributes[.ownerAccountName] as? String ?? "Unknown")
-            value("Group", attributes[.groupOwnerAccountName] as? String ?? "Unknown")
-            originalMode = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
-            permissions.stringValue = String(format: "%03o", originalMode & 0o777)
+            do {
+                let snapshot = try FilePermissionSnapshot(url: url)
+                permissionSnapshot = snapshot
+                value("Owner", getpwuid(snapshot.ownerID).map { String(cString: $0.pointee.pw_name) } ?? String(snapshot.ownerID))
+                value("Group", getgrgid(snapshot.groupID).map { String(cString: $0.pointee.gr_name) } ?? String(snapshot.groupID))
+                permissions.stringValue = String(format: "%03o", snapshot.mode & 0o777)
+            } catch {
+                permissions.stringValue = "Unavailable"
+                status.stringValue = error.localizedDescription
+            }
             permissions.setAccessibilityLabel("POSIX permissions in octal")
-            permissionGrid(enabled: !entry.isSymbolicLink)
+            permissionGrid(enabled: permissionSnapshot != nil)
             value("Mode", "Only the read, write and execute bits change when you apply. ACLs and special mode bits are preserved.")
             add(permissions)
             let apply = button("Apply Permissions", #selector(applyPermissions))
-            apply.isEnabled = !entry.isSymbolicLink
+            apply.isEnabled = permissionSnapshot != nil
             if entry.isSymbolicLink { value("Permissions", "Symbolic link permissions cannot be edited here.") }
             page("Details")
             heading("File System")
@@ -193,7 +198,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
                 let mask = bit << shift
                 let check = NSButton(checkboxWithTitle: "", target: self, action: #selector(permissionChanged))
                 check.setAccessibilityLabel("\(name) \(title.lowercased()) permission")
-                check.state = originalMode & mask != 0 ? .on : .off
+                check.state = (permissionSnapshot?.mode ?? 0) & mask != 0 ? .on : .off
                 check.isEnabled = enabled
                 permissionChecks.append((check, mask)); cells.append(check)
             }
@@ -255,26 +260,19 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         } catch { status.stringValue = error.localizedDescription }
     }
     @objc private func applyPermissions() {
+        guard let snapshot = permissionSnapshot else {
+            status.stringValue = "Permissions are unavailable. Reopen Properties to check the current permissions."; return
+        }
         let text = permissions.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count == 3, text.allSatisfy({ "01234567".contains($0) }), let mode = Int(text, radix: 8) else {
             status.stringValue = "Enter exactly three octal digits (000–777)."; return
         }
         do {
-            let current = try url.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard current.isSymbolicLink != true else { throw ExplorerError.changedSinceOperation }
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            let currentMode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
-            guard currentMode == originalMode else { throw ExplorerError.changedSinceOperation }
-            let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-            guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            defer { close(descriptor) }
-            var snapshot = stat()
-            guard fstat(descriptor, &snapshot) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            guard Int(snapshot.st_mode & 0o7777) == originalMode,
-                  (attrs[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(snapshot.st_ino) else { throw ExplorerError.changedSinceOperation }
-            let updated = (currentMode & ~0o777) | mode
-            guard fchmod(descriptor, mode_t(updated)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            originalMode = updated; status.stringValue = "Permissions saved."
+            let updated = try snapshot.applying(mode: mode)
+            permissionSnapshot = updated
+            permissions.stringValue = String(format: "%03o", updated.mode & 0o777)
+            for (check, mask) in permissionChecks { check.state = updated.mode & mask != 0 ? .on : .off }
+            status.stringValue = "Permissions saved."
         } catch { status.stringValue = error.localizedDescription }
     }
     @objc private func calculateSize() {
