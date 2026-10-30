@@ -580,6 +580,33 @@ struct DetailsColumnVisibilityTests {
         }
     }
 
+    @Test func restoredCompanionUsesEveryHiddenGlobalColumnBeforeSettingsOpen() async throws {
+        try await withDetailsVisibilityFixture { fixture in
+            let a = try fixture.folder("A")
+            let b = try fixture.folder("B")
+            fixture.defaults.set(true, forKey: "rememberFolderLayout")
+            fixture.defaults.set(true, forKey: "column.created")
+            for id in ["kind", "size", "tags"] { fixture.defaults.set(false, forKey: "column.\(id)") }
+            let seed = fixture.window()
+            seed.navigate(a)
+            seed.openCompanion(b)
+            seed.companion?.address.readFolders = { _, _ in [] }
+            await fixture.settle()
+            let restored = fixture.window(saved: seed.saved)
+            restored.companion?.address.readFolders = { _, _ in [] }
+            await fixture.settle()
+            let pane = try #require(restored.companion)
+            for browser in [restored.browser, pane.browser] {
+                #expect(!browser.detailsColumnsAreExplicit)
+                #expect(browser.desiredDetailsColumns == ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
+                assertVisible(browser, "name", true)
+                assertVisible(browser, "created", true)
+                for id in ["kind", "size", "tags"] { assertVisible(browser, id, false) }
+            }
+            #expect(fixture.columns(a).isEmpty && fixture.columns(b).isEmpty)
+        }
+    }
+
     @Test func malformedValuesFallBackIndividuallyAndExplicitWritesPreserveUnknownMetadata() async throws {
         try await withDetailsVisibilityFixture { fixture in
             let a = try fixture.folder("A")

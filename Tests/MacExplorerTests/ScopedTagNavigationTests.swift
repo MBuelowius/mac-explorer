@@ -137,7 +137,7 @@ private final class ScopedNavigationFixture {
             "defaultViewMode": "details", "defaultIconGrouping": "none", "defaultGroupDateUnit": "year",
             "defaultSortField": "name", "defaultSortAscending": true, "showHiddenFiles": false, "foldersFirst": true,
             "showPreviewPane": false, "showSidebar": true, "showDetailsPane": false, "alwaysOpenDualPane": false,
-            "hideExtensions": false, "fileCommandOrder": [String](), "hiddenFileCommandIDs": [String](),
+            "hideExtensions": false, "column.git": true, "fileCommandOrder": [String](), "hiddenFileCommandIDs": [String](),
             "hiddenFileCommands": [String](), "fileCommandPresentation": [String: [String: Bool]](),
             "switchToNewTab": true, "confirmClosingMultipleTabs": false
         ]
