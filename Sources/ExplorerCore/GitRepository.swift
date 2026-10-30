@@ -31,22 +31,31 @@ public struct GitSnapshot: Sendable {
 }
 
 public actor GitRepository {
-    public init() {}
-    public func inspect(_ folder: URL) throws -> GitSnapshot? {
+    private let makeProcess: @Sendable ([String]) -> any GitInspectionChild
+
+    public init() { makeProcess = { GitInspectionProcess(arguments: $0) } }
+    init(makeProcess: @escaping @Sendable ([String]) -> any GitInspectionChild) {
+        self.makeProcess = makeProcess
+    }
+
+    public func inspect(_ folder: URL) async throws -> GitSnapshot? {
+        try Task.checkCancellation()
         var candidate = folder.resolvingSymlinksInPath()
         while !FileManager.default.fileExists(atPath: candidate.appendingPathComponent(".git").path) {
+            try Task.checkCancellation()
             guard candidate.path != "/" else { return nil }
             candidate = candidate.deletingLastPathComponent()
         }
-        let root = URL(fileURLWithPath: try Self.run(["rev-parse", "--show-toplevel"], at: folder).trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath()
-        let metadata = URL(fileURLWithPath: try Self.run(["rev-parse", "--absolute-git-dir"], at: root).trimmingCharacters(in: .whitespacesAndNewlines))
-        var branch = try Self.run(["branch", "--show-current"], at: root).trimmingCharacters(in: .whitespacesAndNewlines)
-        if branch.isEmpty { branch = "Detached · " + (try Self.run(["rev-parse", "--short", "HEAD"], at: root)).trimmingCharacters(in: .whitespacesAndNewlines) }
-        let status = try Self.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], at: root)
-        let head = try Self.run(["rev-parse", "--verify", "--quiet", "HEAD"], at: root, expectedStatuses: [0, 1])
-        let log = head.isEmpty ? nil : try Self.run(["log", "-1", "--format=%an%x00%s%x00%aI"], at: root)
+        let root = URL(fileURLWithPath: try await run(["rev-parse", "--show-toplevel"], at: folder).trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath()
+        let metadata = URL(fileURLWithPath: try await run(["rev-parse", "--absolute-git-dir"], at: root).trimmingCharacters(in: .whitespacesAndNewlines))
+        var branch = try await run(["branch", "--show-current"], at: root).trimmingCharacters(in: .whitespacesAndNewlines)
+        if branch.isEmpty { branch = "Detached · " + (try await run(["rev-parse", "--short", "HEAD"], at: root)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        let status = try await run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], at: root)
+        let head = try await run(["rev-parse", "--verify", "--quiet", "HEAD"], at: root, expectedStatuses: [0, 1])
+        let log = head.isEmpty ? nil : try await run(["log", "-1", "--format=%an%x00%s%x00%aI"], at: root)
         let parts = log?.split(separator: "\0", omittingEmptySubsequences: false).map(String.init) ?? []
         let date = parts.count == 3 ? ISO8601DateFormatter().date(from: parts[2].trimmingCharacters(in: .whitespacesAndNewlines)) : nil
+        try Task.checkCancellation()
         return GitSnapshot(root: root, metadata: metadata, branch: branch, author: parts.count == 3 ? parts[0] : nil, message: parts.count == 3 ? parts[1] : nil, committed: date, changes: Self.parseStatus(status, root: root))
     }
     static func parseStatus(_ text: String, root: URL) -> [String: GitChange] {
@@ -63,20 +72,109 @@ public actor GitRepository {
         }
         return changes
     }
-    private static func run(_ arguments: [String], at folder: URL, expectedStatuses: Set<Int32> = [0]) throws -> String {
+    private func run(_ arguments: [String], at folder: URL, expectedStatuses: Set<Int32> = [0]) async throws -> String {
         try Task.checkCancellation()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path] + arguments
-        let pipe = Pipe()
+        let process = makeProcess(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path] + arguments)
+        let output = try await GitInspectionCommand(process: process).output()
+        let text = String(decoding: output.data, as: UTF8.self)
+        try Task.checkCancellation()
+        guard expectedStatuses.contains(output.status) else { throw NSError(domain: "Git", code: Int(output.status), userInfo: [NSLocalizedDescriptionKey: text.trimmingCharacters(in: .whitespacesAndNewlines)]) }
+        return text
+    }
+}
+
+struct GitInspectionOutput: Sendable {
+    let data: Data
+    let status: Int32
+}
+
+// Launch/collection have one worker owner; only termination may run concurrently.
+// A successful launch must be collected and reaped, including on a read error.
+protocol GitInspectionChild: AnyObject, Sendable {
+    func launch() throws
+    func collect() throws -> GitInspectionOutput
+    func terminate()
+}
+
+final class GitInspectionProcess: GitInspectionChild, @unchecked Sendable {
+    private let process = Process()
+    private let pipe = Pipe()
+
+    init(arguments: [String], executableURL: URL = URL(fileURLWithPath: "/usr/bin/git"), standardInput: Pipe? = nil) {
+        process.executableURL = executableURL
+        process.arguments = arguments
         process.standardOutput = pipe
         process.standardError = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if let standardInput { process.standardInput = standardInput }
+    }
+
+    func launch() throws { try process.run() }
+
+    func collect() throws -> GitInspectionOutput {
+        let data: Data
+        do {
+            data = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        } catch {
+            // A failed reader cannot drain more output; stop the owned writer before reaping.
+            terminate()
+            process.waitUntilExit()
+            throw error
+        }
         process.waitUntilExit()
-        try Task.checkCancellation()
-        let text = String(decoding: data, as: UTF8.self)
-        guard expectedStatuses.contains(process.terminationStatus) else { throw NSError(domain: "Git", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: text.trimmingCharacters(in: .whitespacesAndNewlines)]) }
-        return text
+        return GitInspectionOutput(data: data, status: process.terminationStatus)
+    }
+
+    func terminate() {
+        if process.isRunning { process.terminate() }
+    }
+}
+
+final class GitInspectionCommand: @unchecked Sendable {
+    private enum Phase { case pending, launching, running, finished }
+    private let lock = NSLock()
+    private let process: any GitInspectionChild
+    private var phase = Phase.pending
+    private var cancelled = false
+
+    init(process: any GitInspectionChild) { self.process = process }
+
+    func output() async throws -> GitInspectionOutput {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            let result: Result<GitInspectionOutput, any Error> = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: Result { try self.execute() })
+                }
+            }
+            // Cancellation also takes precedence over launch/read errors delivered by the worker.
+            try Task.checkCancellation()
+            return try result.get()
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    private func execute() throws -> GitInspectionOutput {
+        try lock.withLock {
+            if cancelled { throw CancellationError() }
+            phase = .launching
+        }
+        defer { lock.withLock { phase = .finished } }
+        try process.launch()
+        lock.withLock {
+            phase = .running
+            // A cancellation during run() cannot terminate an unlaunched Process.
+            if cancelled { process.terminate() }
+        }
+        return try process.collect()
+    }
+
+    private func cancel() {
+        lock.withLock {
+            guard phase != .finished else { return }
+            cancelled = true
+            // Keep completion and termination ordered for this exact Process instance.
+            if phase == .running { process.terminate() }
+        }
     }
 }
