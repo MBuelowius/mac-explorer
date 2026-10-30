@@ -2,6 +2,12 @@ import AppKit
 import ExplorerCore
 import Darwin
 
+@MainActor
+private final class PropertiesPageStack: NSStackView {
+    // A short scroll document must share the clip view's top origin.
+    override var isFlipped: Bool { true }
+}
+
 // Native translation of Files Community properties pages (MIT); macOS fields replace Windows-only settings.
 @MainActor
 final class FileProperties: NSViewController, NSTextFieldDelegate {
@@ -137,7 +143,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
     private func page(_ title: String) {
         let item = NSTabViewItem(identifier: title); item.label = title
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true
-        stack = NSStackView()
+        stack = PropertiesPageStack()
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
