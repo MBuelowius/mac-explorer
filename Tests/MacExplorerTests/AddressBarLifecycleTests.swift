@@ -714,6 +714,17 @@ struct AddressBarLifecycleTests {
             #expect((owner.pane?.task ?? owner.controller?.listingTask)?.isCancelled == true)
             #expect(owner.browser.status.stringValue == stoppedStatus)
 
+            if let controller = owner.controller {
+                // Closing a window is permanent; only a stopped, retained pane can restart.
+                controller.refresh(nil)
+                #expect(controller.isClosed)
+                #expect(controller.watcherInstallation == nil)
+                #expect(controller.listingTask?.isCancelled == true)
+                #expect(controller.history == history)
+                #expect(owner.browser.selected == selected)
+                return
+            }
+
             // A same-location refresh must reinstall even though history does not change.
             if let pane = owner.pane { pane.refresh() }
             else { owner.controller!.refresh(nil) }
@@ -765,6 +776,16 @@ struct AddressBarLifecycleTests {
             #expect(owner.browser.status.stringValue == status)
             #expect(owner.browser.entries == entries)
             #expect(owner.address.current == folder)
+
+            if let controller = owner.controller {
+                controller.refresh(nil)
+                #expect(controller.isClosed)
+                #expect(controller.watcherInstallation == nil)
+                #expect(controller.listingTask?.isCancelled == true)
+                #expect(owner.browser.status.stringValue == status)
+                #expect(owner.browser.entries == entries)
+                return
+            }
 
             if let pane = owner.pane { pane.refresh() }
             else { owner.controller!.refresh(nil) }
