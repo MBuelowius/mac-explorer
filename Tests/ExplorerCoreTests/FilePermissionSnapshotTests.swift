@@ -36,7 +36,7 @@ private func permissionMetadata(_ url: URL) throws -> stat {
 
 private func permissionACLText(_ url: URL) throws -> String {
     guard let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    defer { acl_free(acl) }
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
     guard let text = acl_to_text(acl, nil) else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     defer { acl_free(text) }
     return String(cString: text)
@@ -139,7 +139,7 @@ struct FilePermissionSnapshotTests {
         let url = try fixture.item("item")
         var acl = acl_init(1)
         try #require(acl != nil)
-        defer { if let acl { acl_free(acl) } }
+        defer { if let acl { acl_free(UnsafeMutableRawPointer(acl)) } }
         var entry: acl_entry_t?
         try #require(acl_create_entry(&acl, &entry) == 0)
         let ace = try #require(entry)
@@ -183,6 +183,8 @@ struct FilePermissionSnapshotTests {
             let url = try #require(URL(string: address))
             #expect(throws: ExplorerError.self) { try FilePermissionSnapshot(url: url) }
         }
+        let literalPercent = try fixture.item("literal%00suffix")
+        #expect(try FilePermissionSnapshot(url: literalPercent).inode == permissionMetadata(literalPercent).st_ino)
         let missing = fixture.root.appendingPathComponent("missing")
         #expect(throws: POSIXError(.ENOENT)) { try FilePermissionSnapshot(url: missing) }
         let pipe = fixture.root.appendingPathComponent("pipe")

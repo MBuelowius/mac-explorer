@@ -30,7 +30,7 @@ public struct FilePermissionSnapshot: Equatable, Sendable {
 
     public init(url: URL) throws {
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
-              url.path.hasPrefix("/"), !url.path.contains("\0") else { throw ExplorerError.invalidAddress }
+              url.path.hasPrefix("/"), !url.path(percentEncoded: false).contains("\0") else { throw ExplorerError.invalidAddress }
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try self.init(url: url, metadata: metadata)
