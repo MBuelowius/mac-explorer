@@ -2,6 +2,20 @@ import AppKit
 import ExplorerCore
 
 @MainActor
+private final class ScopedTagButton: NSButton {
+    var activate: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { activate?() }
+        return accepted
+    }
+    override func mouseDown(with event: NSEvent) {
+        activate?()
+        super.mouseDown(with: event)
+    }
+}
+
+@MainActor
 final class ScopedTagSearchController: NSViewController {
     typealias QueryFactory = @MainActor () -> TagMetadataQuery
     typealias DirectoryPicker = @MainActor (NSWindow, @escaping @MainActor ([URL]?) -> Void) -> Void
@@ -18,9 +32,12 @@ final class ScopedTagSearchController: NSViewController {
     }
 
     let resultsView = ScopedTagResultsView(frame: .zero)
-    let refreshButton = NSButton(title: "Refresh", target: nil, action: nil)
-    let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    let revealButton = NSButton(title: "Reveal in Folder", target: nil, action: nil)
+    private let refreshControl = ScopedTagButton(title: "Refresh", target: nil, action: nil)
+    private let cancelControl = ScopedTagButton(title: "Cancel", target: nil, action: nil)
+    private let revealControl = ScopedTagButton(title: "Reveal in Folder", target: nil, action: nil)
+    var refreshButton: NSButton { refreshControl }
+    var cancelButton: NSButton { cancelControl }
+    var revealButton: NSButton { revealControl }
     private let queryFactory: QueryFactory
     private(set) var state = ScopedTagResults()
     private(set) var location: ScopedTagLocation?
@@ -49,15 +66,20 @@ final class ScopedTagSearchController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView()
-        for button in [refreshButton, cancelButton, revealButton] {
+        let surface = ScopedTagActivationView()
+        surface.activate = { [weak self] in self?.activateCurrentRoute() }
+        view = surface
+        resultsView.activate = { [weak self] in self?.activateCurrentRoute() }
+        for button in [refreshControl, cancelControl, revealControl] {
+            button.activate = { [weak self] in self?.activateCurrentRoute() }
             button.bezelStyle = .push
             button.target = self
         }
         refreshButton.action = #selector(refreshSearch)
         cancelButton.action = #selector(cancelSearch)
         revealButton.action = #selector(revealSelection)
-        let limits = NSTextField(wrappingLabelWithString: "Checks at most 5,000 indexed candidates per search.")
+        let limits = ScopedTagActivationTextField(wrappingLabelWithString: "Checks at most 5,000 indexed candidates per search.")
+        limits.activate = { [weak self] in self?.activateCurrentRoute() }
         limits.toolTip = "This inspection limit does not bound Spotlight gathering or snapshot memory."
         limits.font = .systemFont(ofSize: 11)
         limits.textColor = .secondaryLabelColor
@@ -84,6 +106,11 @@ final class ScopedTagSearchController: NSViewController {
             self.display()
         }
         display()
+    }
+
+    private func activateCurrentRoute() {
+        guard let location, isCurrentRoute?(location) == true else { return }
+        activate?()
     }
 
     func start(_ location: ScopedTagLocation) {

@@ -2,8 +2,51 @@ import AppKit
 import ExplorerCore
 
 @MainActor
-private final class ScopedTagDocument: NSView {
+class ScopedTagActivationView: NSView {
+    var activate: (() -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { activate?() }
+        return accepted
+    }
+    override func mouseDown(with event: NSEvent) {
+        activate?()
+        window?.makeFirstResponder(self)
+    }
+}
+
+@MainActor
+private final class ScopedTagDocument: ScopedTagActivationView {
     override var isFlipped: Bool { true }
+}
+
+@MainActor
+final class ScopedTagActivationTextField: NSTextField {
+    var activate: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { activate?() }
+        return accepted
+    }
+    override func mouseDown(with event: NSEvent) {
+        activate?()
+        super.mouseDown(with: event)
+    }
+}
+
+@MainActor
+private final class ScopedTagTable: NSTableView {
+    var activate: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { activate?() }
+        return accepted
+    }
+    override func mouseDown(with event: NSEvent) {
+        activate?()
+        super.mouseDown(with: event)
+    }
 }
 
 @MainActor
@@ -74,16 +117,17 @@ private final class ScopedTagURLCell: NSTableCellView {
 
 /// Reusable native presentation. Rendering and selection never start queries or open URLs.
 @MainActor
-final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+final class ScopedTagResultsView: ScopedTagActivationView, NSTableViewDataSource, NSTableViewDelegate {
     private(set) var state = ScopedTagResults()
     var selectionChanged: ((ScopedTagResults.Request, Set<URL>) -> Void)?
 
-    let table = NSTableView()
+    private let resultTable = ScopedTagTable()
+    var table: NSTableView { resultTable }
     let scroll = NSScrollView()
-    let tagField = NSTextField(wrappingLabelWithString: "")
-    let rootsField = NSTextField(wrappingLabelWithString: "")
-    let statusField = NSTextField(wrappingLabelWithString: "")
-    let coverageField = NSTextField(wrappingLabelWithString: "")
+    let tagField = ScopedTagActivationTextField(wrappingLabelWithString: "")
+    let rootsField = ScopedTagActivationTextField(wrappingLabelWithString: "")
+    let statusField = ScopedTagActivationTextField(wrappingLabelWithString: "")
+    let coverageField = ScopedTagActivationTextField(wrappingLabelWithString: "")
     private let document = ScopedTagDocument()
     private var applyingState = false
     private var rowWidth: CGFloat = 0
@@ -93,6 +137,11 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        resultTable.activate = { [weak self] in self?.activate?() }
+        document.activate = { [weak self] in self?.activate?() }
+        for field in [tagField, rootsField, statusField, coverageField] {
+            field.activate = { [weak self] in self?.activate?() }
+        }
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = true
@@ -222,7 +271,7 @@ final class ScopedTagResultsView: NSView, NSTableViewDataSource, NSTableViewDele
             rowWidth = width
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<urls.count))
         }
-        let height = urls.isEmpty ? 0 : table.rect(ofRow: urls.count - 1).maxY
+        let height = urls.isEmpty ? max(44, scroll.contentSize.height - y - 12) : table.rect(ofRow: urls.count - 1).maxY
         table.frame = NSRect(x: 0, y: y, width: width, height: height)
         document.setFrameSize(NSSize(width: width, height: max(scroll.contentSize.height, y + height + 12)))
         table.needsLayout = true

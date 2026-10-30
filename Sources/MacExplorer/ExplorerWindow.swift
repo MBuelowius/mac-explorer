@@ -85,12 +85,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard let watcher, !watcher.isCancelled, let watcherLocation, let installedWatcherCallback else { return nil }
         return (watcherLocation, watcherGeneration, installedWatcherCallback)
     }
-    private let gitReader = GitRepository()
+    var gitReader: @Sendable (URL) async throws -> GitSnapshot? = { [repository = GitRepository()] in
+        try await repository.inspect($0)
+    }
     private(set) var gitTask: Task<Void, Never>?
     private var gitRequestIdentity = UUID()
     private var gitTimer: Timer?
     private var selectAfterListing: [URL] = []
-    private var gitSnapshot: GitSnapshot?
+    private(set) var gitSnapshot: GitSnapshot?
     private var quickLookURLs: [URL] = []
     private var skipped = 0
     private var loading = false
@@ -1367,12 +1369,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         gitTask = Task { [weak self, gitReader] in
             defer { if self?.gitRequestIdentity == identity { self?.gitTask = nil } }
             do {
-                let snapshot = try await gitReader.inspect(folder)
+                let snapshot = try await gitReader(folder)
                 guard !Task.isCancelled, let self, self.gitRequestIdentity == identity, self.history.current == folder else { return }
                 self.gitSnapshot = snapshot
                 self.address.updateGit(snapshot)
                 self.browser.updateGit(snapshot)
-                self.inspector.update(self.browser.selected, git: snapshot)
+                if !self.isClosed, !self.secondaryIsActive, self.history.location.scopedTag == nil {
+                    self.inspector.update(self.browser.selected, git: snapshot)
+                }
             } catch {
                 if !Task.isCancelled, let self, self.gitRequestIdentity == identity, self.history.current == folder { self.address.updateGit(nil, error: error.localizedDescription) }
             }

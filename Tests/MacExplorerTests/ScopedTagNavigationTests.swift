@@ -282,6 +282,120 @@ private func withScopedNavigationFixture(_ body: @MainActor (ScopedNavigationFix
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct ScopedTagNavigationTests {
+    @Test(arguments: [false, true], ["loading", "empty", "failed", "populated", "cancelled"])
+    func scopedFocusOwnsCommandsBeforeSelection(_ secondary: Bool, _ phase: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let controller = fixture.window()
+            controller.gitReader = { _ in nil }
+            await fixture.folderPanes(controller)
+            let companion = try #require(controller.companion)
+            let otherBrowser = secondary ? controller.browser : companion.browser
+            let retainedSelection = otherBrowser.selected
+            let scope = try fixture.scope()
+            fixture.openScope(controller, companion: secondary, scope: scope)
+            let search = try fixture.pane(controller, companion: secondary)
+            switch phase {
+            case "empty": try await fixture.finish(search, values: [])
+            case "populated": try await fixture.finish(search, values: [fixture.folder.appendingPathComponent("match")])
+            case "failed": search.unavailable(scope, reason: "Fixture failure")
+            case "cancelled": search.cancelSearch()
+            default: break
+            }
+            let window = try #require(controller.window)
+            window.contentView?.layoutSubtreeIfNeeded()
+            search.resultsView.layoutSubtreeIfNeeded()
+            #expect(search.resultsView.table.frame.height > 0)
+            let document = try #require(search.resultsView.scroll.documentView)
+            let surfaces: [NSView] = [search.resultsView.table, document, search.resultsView,
+                                      search.view, search.resultsView.statusField, search.refreshButton]
+            for surface in surfaces {
+                window.makeFirstResponder(nil)
+                controller.secondaryIsActive = !secondary
+                #expect(!otherBrowser.selected.isEmpty)
+                _ = surface.hitTest(.zero)
+                #expect(controller.secondaryIsActive == !secondary)
+                #expect(window.makeFirstResponder(surface))
+                #expect(controller.secondaryIsActive == secondary)
+                #expect(controller.commandRoute == .scopedTag(scope) && !controller.fileCommandsAllowed)
+                let duplicate = NSMenuItem(title: "Duplicate", action: #selector(ExplorerWindow.duplicateItems(_:)), keyEquivalent: "")
+                #expect(!controller.validateMenuItem(duplicate))
+                controller.duplicateItems(nil)
+                controller.quickLook(nil)
+                #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
+                #expect(otherBrowser.selected == retainedSelection)
+                #expect(Self.textFields(in: controller.inspector.view).map(\.stringValue).contains("Select an item"))
+                #expect(Self.textFields(in: controller.filePreview.view).map(\.stringValue).contains("Select a file to preview"))
+            }
+            // These background handlers do not enter AppKit's mouse tracking loop.
+            // Physical table/text/button clicking remains a manager native gate.
+            for surface in [document, search.resultsView, search.view] {
+                window.makeFirstResponder(nil)
+                controller.secondaryIsActive = !secondary
+                let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                surface.mouseDown(with: event)
+                #expect(controller.secondaryIsActive == secondary && !controller.fileCommandsAllowed)
+                controller.duplicateItems(nil)
+                #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
+                #expect(otherBrowser.selected == retainedSelection)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path).sorted() == ["one.txt", "two.txt"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.otherFolder.path).sorted() == ["one.txt", "two.txt"])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func primaryGitDeliveryRespectsCurrentSharedInspectorOwner(_ activateCompanionScope: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let controller = fixture.window()
+            controller.gitReader = { _ in nil }
+            await fixture.folderPanes(controller)
+            await controller.gitTask?.value
+            controller.secondaryIsActive = false
+            let selected = controller.browser.selected
+            let entry = try #require(selected.first)
+            let barrier = ScopedNavigationBarrier()
+            fixture.barriers.append(barrier)
+            let snapshot = GitSnapshot(root: fixture.folder, metadata: fixture.folder.appendingPathComponent(".git"),
+                branch: "held-primary-git", author: nil, message: "Fixture commit", committed: nil,
+                changes: [entry.url.path: GitChange(index: " ", worktree: "M")])
+            controller.gitReader = { _ in await barrier.pause(); return snapshot }
+            controller.refreshGit(nil)
+            let delivery = try #require(controller.gitTask)
+            fixture.retainWork(controller)
+            await barrier.waitUntilReached()
+            if activateCompanionScope {
+                fixture.openScope(controller, companion: true, scope: try fixture.scope())
+                #expect(Self.textFields(in: controller.inspector.view).map(\.stringValue).contains("Select an item"))
+            }
+            let icon = try #require(Self.imageViews(in: controller.inspector.view).first)
+            let imageBeforeDelivery = icon.image
+            await barrier.release()
+            await delivery.value
+            #expect(controller.gitSnapshot?.branch == snapshot.branch)
+            #expect(controller.browser.table.tableColumn(withIdentifier: .init("git"))?.isHidden == false)
+            #expect(controller.browser.selected == selected)
+            let fields = Self.textFields(in: controller.inspector.view).map(\.stringValue)
+            let quickLook = try #require(Self.buttons(in: controller.inspector.view).first { $0.title == "Quick Look" })
+            if activateCompanionScope {
+                #expect(fields.contains("Select an item") && !fields.contains(entry.name))
+                #expect(!fields.contains { $0.contains(snapshot.branch) })
+                #expect(!quickLook.isEnabled)
+                #expect(icon.image === imageBeforeDelivery)
+                #expect(controller.secondaryIsActive && controller.commandRoute.scopedTag != nil)
+                #expect(Self.textFields(in: controller.filePreview.view).map(\.stringValue).contains("Select a file to preview"))
+                if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared() {
+                    #expect(controller.numberOfPreviewItems(in: panel) == 0)
+                }
+            } else {
+                #expect(fields.contains(entry.name))
+                #expect(fields.contains { $0.contains(snapshot.branch) && $0.contains("Modified") })
+                #expect(quickLook.isEnabled)
+            }
+        }
+    }
+
     @Test(arguments: [false, true], ["pane", "refresh"])
     func revealRechecksPaneAndRequestAfterActivationBeforeFinderDispatch(_ secondary: Bool, _ change: String) async throws {
         try await withScopedNavigationFixture { fixture in
@@ -1012,6 +1126,10 @@ struct ScopedTagNavigationTests {
             fixture.pickerCompletions[0]([fixture.folder])
             #expect(window.history.location == .scopedTag(try fixture.scope()))
         }
+    }
+
+    private static func imageViews(in view: NSView) -> [NSImageView] {
+        (view as? NSImageView).map { [$0] } ?? view.subviews.flatMap { imageViews(in: $0) }
     }
 
     private static func textFields(in view: NSView) -> [NSTextField] {
