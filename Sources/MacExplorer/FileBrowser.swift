@@ -1,6 +1,20 @@
 import AppKit
 import ExplorerCore
 
+// Native adaptation of Files 37506839c60b405b5d6c4966052666842121bca9:
+// DetailsLayoutPage.xaml:943,1019; Constants.cs:70 (Files Community, MIT headers).
+// Dim glyphs rather than the label view so its selection background stays opaque.
+@MainActor
+enum CutPresentation {
+    static let opacity: CGFloat = 0.4
+
+    static func apply(_ item: NSCollectionViewItem, cut: Bool) {
+        item.imageView?.alphaValue = cut ? opacity : 1
+        item.textField?.textColor = (item.isSelected ? NSColor.alternateSelectedControlTextColor : .labelColor)
+            .withAlphaComponent(cut ? opacity : 1)
+    }
+}
+
 enum DetailsColumn: String, CaseIterable {
     case modified, created, kind, size, tags, git
 
@@ -63,11 +77,15 @@ private final class BrowserStatus: NSTextField {
 @MainActor
 final class FileCell: NSTableCellView {
     var metadata = false
+    var isCutSource = false { didSet { updateTextColor() } }
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            textField?.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor :
-                (metadata ? .secondaryLabelColor : .labelColor)
-        }
+        didSet { updateTextColor() }
+    }
+    private func updateTextColor() {
+        let color: NSColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor :
+            (metadata ? .secondaryLabelColor : .labelColor)
+        textField?.textColor = color.withAlphaComponent(isCutSource ? CutPresentation.opacity : 1)
+        imageView?.alphaValue = isCutSource ? CutPresentation.opacity : 1
     }
 }
 
@@ -220,6 +238,37 @@ final class FileListItem: NSCollectionViewItem {
 @MainActor
 final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDelegate,
     NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout, NSMenuDelegate {
+    private weak var cutClipboard: CutClipboard?
+    private var cutObservation: UUID?
+    private(set) var cutSourceURLs: Set<URL> = []
+
+    func observeCutSources(_ clipboard: CutClipboard) {
+        guard cutClipboard !== clipboard else { return }
+        if let cutObservation { cutClipboard?.removeSourceObserver(cutObservation) }
+        cutClipboard = clipboard
+        cutObservation = clipboard.observeSources(owner: self) { [weak self] urls in
+            self?.cutSourceURLs = Set(urls)
+            self?.refreshCutPresentation()
+        }
+        for column in columnHistory { column.browser.observeCutSources(clipboard) }
+    }
+
+    private func refreshCutPresentation() {
+        guard isViewLoaded else { return }
+        let rows = table.rows(in: table.visibleRect)
+        if rows.location != NSNotFound,
+           let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }) {
+            for row in rows.location..<NSMaxRange(rows) where entries.indices.contains(row) {
+                guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? FileCell else { continue }
+                cell.isCutSource = cutSourceURLs.contains(entries[row].url)
+            }
+        }
+        for path in collection.indexPathsForVisibleItems() {
+            guard let index = entryIndex(at: path), let item = collection.item(at: path) else { continue }
+            CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url))
+        }
+    }
+
     let table = FileList()
     let collection = FileIcons()
     let status: NSTextField = BrowserStatus(labelWithString: "Open a folder to begin")
@@ -586,6 +635,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         // Standalone browsers retain the existing global-default behavior.
         updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: .standard).defaultDetailsColumns)
         applyViewMode(previous: .details)
+        if cutClipboard == nil, let application = NSApp.delegate as? ExplorerApp { application.connectCutPresentation(self) }
     }
 
     func setDetailsColumnVisibility(_ column: NSTableColumn, isVisible: Bool) {
@@ -671,6 +721,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     isolated deinit {
+        if let cutObservation { cutClipboard?.removeSourceObserver(cutObservation) }
         detailsAutoFit.cancel()
         automaticDetailsFitTask?.cancel()
         detailsFitTask?.cancel()
@@ -1080,6 +1131,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
                 indexes.contains(index) ? IndexPath(item: item, section: section) : nil
             }
         })
+        refreshCutPresentation()
         updateGalleryPreview()
     }
 
@@ -1118,6 +1170,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     private func appendHistoryColumn(_ url: URL) {
         let column = FileBrowser()
+        if let cutClipboard { column.observeCutSources(cutClipboard) }
         addChild(column)
         _ = column.view
         column.viewMode = .list
@@ -1153,6 +1206,13 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        guard entries.indices.contains(row),
+              let column = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }),
+              let cell = rowView.view(atColumn: column) as? FileCell else { return }
+        cell.isCutSource = cutSourceURLs.contains(entries[row].url)
+    }
+
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let entry = entries[row]
         let field = column!.identifier.rawValue
@@ -1183,6 +1243,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             ])
         } else { label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8).isActive = true }
         NSLayoutConstraint.activate([label.centerYAnchor.constraint(equalTo: cell.centerYAnchor), label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8)])
+        cell.isCutSource = field == "name" && cutSourceURLs.contains(entry.url)
         return cell
     }
 
@@ -1266,12 +1327,17 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         (item as? FileIcon)?.configure(entry, size: iconSize)
         (item as? FileTile)?.configure(entry, size: iconSize)
         (item as? FileListItem)?.configure(entry, size: min(iconSize * 0.5, table.rowHeight - 4))
+        CutPresentation.apply(item, cut: cutSourceURLs.contains(entry.url))
         item.view.setAccessibilityLabel(entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions")))
         item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [git?.status(for: entry.url) ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
         return item
     }
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }
-    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection(); refreshCutPresentation() }
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection(); refreshCutPresentation() }
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
+        guard let index = entryIndex(at: indexPath) else { return }
+        CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url))
+    }
     private func updateIconSelection() {
         guard usesCollection, !updatingSelection else { return }
         columnSelection = nil

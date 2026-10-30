@@ -49,6 +49,30 @@ final class CutClipboard {
 
     private let contents: any CutClipboardContents
     private var session: Session?
+    private struct Observer {
+        weak var owner: AnyObject?
+        let changed: ([URL]) -> Void
+    }
+    private var observers: [UUID: Observer] = [:]
+    private var deliveredURLs: [URL] = []
+
+    func observeSources(owner: AnyObject, changed: @escaping ([URL]) -> Void) -> UUID {
+        reconcile()
+        let id = UUID()
+        observers[id] = Observer(owner: owner, changed: changed)
+        changed(session?.urls ?? [])
+        return id
+    }
+
+    func removeSourceObserver(_ id: UUID) { observers[id] = nil }
+
+    private func deliverSources() {
+        observers = observers.filter { $0.value.owner != nil }
+        let urls = session?.urls ?? []
+        guard urls != deliveredURLs else { return }
+        deliveredURLs = urls
+        for observer in Array(observers.values) where observer.owner != nil { observer.changed(urls) }
+    }
 
     init(pasteboard: NSPasteboard) {
         contents = CutPasteboardContents(pasteboard: pasteboard)
@@ -69,10 +93,12 @@ final class CutClipboard {
     }
 
     func reconcile() {
+        defer { deliverSources() }
         if let session, session.changeCount != contents.changeCount { self.session = nil }
     }
 
     func write(_ urls: [URL], cut: Bool) throws {
+        defer { deliverSources() }
         guard !urls.isEmpty else { return }
         session = nil
         let count = contents.changeCount
@@ -82,6 +108,7 @@ final class CutClipboard {
     }
 
     func capturePaste(forceMove: Bool = false) -> Paste? {
+        defer { deliverSources() }
         reconcile()
         let count = contents.changeCount
         let urls = contents.fileURLs
@@ -97,6 +124,7 @@ final class CutClipboard {
     }
 
     func complete(_ paste: Paste, items: [OperationItem]) throws {
+        defer { deliverSources() }
         guard paste.mode == .move, let captured = paste.session, isCurrent(paste) else { return }
         let completed = Set(items.filter { $0.outcome == .completed }.map(\.source))
         let remaining = captured.urls.filter { !completed.contains($0) }
