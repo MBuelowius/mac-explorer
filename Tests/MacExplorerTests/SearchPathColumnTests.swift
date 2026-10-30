@@ -86,7 +86,7 @@ struct SearchPathColumnTests {
             let browser = try #require(companion ? controller.companion?.browser : controller.browser)
             let pending = await source.next()
             #expect(!browser.acceptedSearchResults)
-            if companion { controller.companion?.options = BrowseOptions(); controller.companion?.search.stringValue = "unaccepted" }
+            if companion { controller.companion?.options = BrowseOptions() }
             else { controller.options = BrowseOptions(); controller.search.searchField.stringValue = "unaccepted" }
             await pending.deliver()
             #expect(browser.acceptedColumnFolder == folder)
@@ -178,11 +178,11 @@ struct SearchPathColumnTests {
                 } else {
                     if companion { controller.companion?.navigate(folder, refresh: true) } else { controller.navigate(folder, refresh: true) }
                     let latest = await source.next()
-                    await pending.deliver(finished: true)
-                    pending.finish()
                     await latest.deliver(finished: true)
                     latest.finish()
                     if companion { await controller.companion?.task?.value } else { await controller.listingTask?.value }
+                    await pending.deliver(finished: true)
+                    pending.finish()
                 }
                 await task?.value
                 #expect(browser.acceptedSearchResults)

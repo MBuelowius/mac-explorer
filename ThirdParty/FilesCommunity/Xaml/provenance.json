@@ -178,6 +178,32 @@
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Data/Models/ColumnsViewModel.cs",
+        "src/Files.App/Data/Items/DetailsLayoutColumnItem.cs",
+        "src/Files.App/Services/Settings/LayoutSettingsService.cs",
+        "src/Files.App/Helpers/Layout/LayoutPreferencesManager.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Data/Models/ColumnsViewModel.cs": "MIT",
+        "src/Files.App/Data/Items/DetailsLayoutColumnItem.cs": "MIT",
+        "src/Files.App/Services/Settings/LayoutSettingsService.cs": "MIT",
+        "src/Files.App/Helpers/Layout/LayoutPreferencesManager.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/DetailsColumnSizing.swift",
+        "Sources/MacExplorer/ExplorerSettings.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/CompanionPane.swift"
+      ],
+      "adaptation": "The retained Details XAML binds its Path cell to full ItemPath and routes its header to Path sorting. Pinned C# shows this column only for search results, with user visibility enabled and width200 by default, maximum500, and unavailable-column guards during default promotion. Native AppKit appends a stable path column, displays full entry.url.path in its cell, tooltip and accessibility label, and uses existing Full Path sorting and column sizing. An accepted nonempty folder query or recursive listing is the explicit native search-results adaptation; this does not add global indexed search coverage. Each pane accepts captured search context only after its matching first snapshot. Failed, cancelled and superseded requests retain the prior visible context; later partials retain live choices. Ordinary folders, Home, suspended virtual routes and reduced layouts hide Path while retaining desired preferences. Ordinary-context default promotion skips both latent Path visibility and width. Existing BrowseOptions and folder column dictionaries supply restoration without new session fields. No new filesystem reads are introduced for path text. Live Details XAML and code-behind retained pinned blobsfd03d250f6602af685ea7758678fc8730993eef1 and8bfe9654413dfc3766609e65a6d910c07c6b1998; the source pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
         "src/Files.App/Constants.cs",
         "src/Files.App/Data/Items/ListedItem.cs",
         "src/Files.App/Data/Models/ItemManipulationModel.cs",
