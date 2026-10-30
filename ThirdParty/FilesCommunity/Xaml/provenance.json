@@ -300,6 +300,28 @@
       },
       "destinations": ["Sources/MacExplorer/FilesCommandBar.swift"],
       "adaptation": "Native command order, visibility and per-command Show Icon/Show Label choices use stable IDs and existing AppKit groups. Native context menus apply preferences immediately, retain fixed command titles and SF Symbols, preserve edits from other windows and restore native defaults. A native last-representation guard keeps visible commands usable; upstream omits entries with both representations disabled. Fitting widths drive overflow, whose titles remain readable and whose configured image visibility uses the public macOS 27 API when available. The upstream command catalog and customization preview/session dialog remain outside this slice. Native commands use fixed labels and symbols. Nonvendored reference sources retain the license identifiers recorded in their own headers; the retained toolbar renderer remains MIT-licensed."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Settings/AppearancePage.xaml",
+        "src/Files.App/ViewModels/Settings/AppearanceViewModel.cs",
+        "src/Files.App/Services/Settings/AppearanceSettingsService.cs",
+        "src/Files.App/Services/App/AppThemeModeService.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/ViewModels/Settings/AppearanceViewModel.cs": "MIT",
+        "src/Files.App/Services/Settings/AppearanceSettingsService.cs": "MIT",
+        "src/Files.App/Views/Settings/AppearancePage.xaml": "MIT",
+        "src/Files.App/Services/App/AppThemeModeService.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerSettings.swift",
+        "Sources/MacExplorer/ExplorerApp.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
+      ],
+      "adaptation": "The native settings callback applies each edited key to its relevant presentation or listing state. Theme and unrelated settings do not restore saved layouts, reset per-pane icon sizes, or reload listings. Explicit icon-size changes still update every open pane; font, row metrics, preview visibility, backgrounds and layout controls retain their relevant update paths. A nil changed key keeps the full initialization/restoration snapshot path. This is an AppKit state-consistency correction informed by upstream theme binding and theme-service dispatch, not a claim of complete upstream appearance settings parity. The pin remains unchanged; live AppearanceViewModel at 6dace396d1733f611b6bf8dbdc6d2272d0adc04f retains the corresponding SelectedThemeIndex theme-only setter."
     }
   ]
 }
