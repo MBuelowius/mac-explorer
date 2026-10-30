@@ -60,6 +60,32 @@ struct ExplorerSettingsValues {
     var showTabActions: Bool { defaults.object(forKey: "showTabActions") as? Bool ?? true }
     var rememberFolderLayout: Bool { defaults.bool(forKey: "rememberFolderLayout") }
     var automaticallyFitsDetailsColumns: Bool { defaults.bool(forKey: "automaticallyFitsDetailsColumns") }
+    var defaultDetailsColumnWidths: [String: CGFloat] {
+        DetailsSizingColumn.defaults.merging(DetailsSizingColumn.decode(defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:])) { _, width in width }
+    }
+
+    func promoteDetailsDefaults(visibility: [String: Bool], widths: [String: CGFloat]) -> [String] {
+        var changedKeys: [String] = []
+        let previousVisibility = defaultDetailsColumns
+        for id in DetailsColumn.allCases {
+            let key = "column.\(id.rawValue)"
+            let visible = visibility[id.rawValue] ?? id.defaultVisible
+            if Self.columnBool(defaults.object(forKey: key)) != visible {
+                defaults.set(visible, forKey: key)
+                if previousVisibility[id.rawValue] != visible { changedKeys.append(key) }
+            }
+        }
+        var saved = defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:]
+        let previous = saved as NSDictionary
+        for (key, width) in DetailsSizingColumn.validated(widths) where key == "name" || visibility[key] == true {
+            saved[key] = Double(width)
+        }
+        if !previous.isEqual(to: saved) {
+            defaults.set(saved, forKey: DetailsSizingColumn.defaultsKey)
+            changedKeys.append(DetailsSizingColumn.defaultsKey)
+        }
+        return changedKeys
+    }
     var defaultDetailsColumns: [String: Bool] {
         Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map {
             ($0.rawValue, Self.columnBool(defaults.object(forKey: "column.\($0.rawValue)")) ?? $0.defaultVisible)
@@ -191,11 +217,14 @@ struct ExplorerSettingsValues {
             }
             if key == "rememberFolderLayout", let folder = browser.acceptedColumnFolder {
                 browser.acceptDetailsColumns(folder: folder, explicit: detailsColumnOverride(for: folder), defaults: defaultDetailsColumns)
-                browser.acceptDetailsWidths(detailsColumnWidths(for: folder))
+                browser.acceptDetailsWidths(detailsColumnWidths(for: folder), defaults: defaultDetailsColumnWidths)
             } else if key == nil {
                 browser.updateInheritedDetailsColumns(defaultDetailsColumns)
             } else if let key, key.hasPrefix("column."), let column = DetailsColumn(rawValue: String(key.dropFirst("column.".count))) {
                 browser.updateInheritedDetailsColumns(defaultDetailsColumns, column: column)
+            }
+            if key == nil || key == DetailsSizingColumn.defaultsKey {
+                browser.updateInheritedDetailsWidths(defaultDetailsColumnWidths)
             }
             if key == nil || key == "explorerTextSize" || key == "hideExtensions" || key == "compactRows" {
                 browser.invalidateDetailsSizing()

@@ -571,7 +571,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         if firstSnapshot, restoreColumns {
                             let settings = ExplorerSettingsValues(defaults: self.layoutDefaults)
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
-                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url))
+                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url), defaults: settings.defaultDetailsColumnWidths)
                         }
                         if firstSnapshot, self.history.current != url.standardizedFileURL || !refresh {
                             if let proposedHistory { self.history = proposedHistory }
@@ -974,16 +974,17 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
         let owner = pane?.browser ?? browser
         guard let context = detailsColumnContext(for: pane), let folder = owner.acceptedColumnFolder else { return nil }
+        let visibility = owner.desiredDetailsColumns
+        let widths = owner.desiredDetailsWidths
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner else { return }
             owner.editDetailsColumn(id, visible: visible)
             ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
-        }, setDefault: { [weak self, weak owner] in
-            guard let self, let owner else { return }
-            let desired = owner.desiredDetailsColumns
-            for id in DetailsColumn.allCases { self.layoutDefaults.set(desired[id.rawValue] ?? id.defaultVisible, forKey: "column.\(id.rawValue)") }
+        }, setDefault: { [weak self] in
+            guard let self, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
-            for id in DetailsColumn.allCases { self.application.applySettings(values, changedKey: "column.\(id.rawValue)") }
+            let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths)
+            for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })
     }
 

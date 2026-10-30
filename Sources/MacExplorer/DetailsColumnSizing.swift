@@ -5,6 +5,8 @@ import ExplorerCore
 enum DetailsSizingColumn: String, CaseIterable {
     case name, modified, created, kind, size, tags, git
 
+    static let defaultsKey = "defaultDetailsColumnWidths"
+
     // Files' pinned model supplies the maxima; native composite cells retain their defaults/minima.
     var minimum: CGFloat { self == .name ? 150 : 70 }
     var maximum: CGFloat { self == .name ? 1000 : 800 }
@@ -33,6 +35,14 @@ enum DetailsSizingColumn: String, CaseIterable {
                   CFGetTypeID(number) != CFBooleanGetTypeID(),
                   let width = id.validated(CGFloat(number.doubleValue)) else { return }
             widths[pair.key] = width
+        }
+    }
+
+    static func validated(_ values: [String: CGFloat]) -> [String: CGFloat] {
+        values.reduce(into: [:]) { widths, pair in
+            if let id = Self(rawValue: pair.key), let width = id.validated(pair.value) {
+                widths[pair.key] = width
+            }
         }
     }
 }

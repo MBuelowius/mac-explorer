@@ -236,6 +236,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var detailsColumnMenu: (() -> NSMenu?)?
     var detailsWidthEditContext: (() -> DetailsWidthEditContext?)?
     private(set) var desiredDetailsWidths = DetailsSizingColumn.defaults
+    private(set) var explicitDetailsWidthIDs: Set<String> = []
+    private var detailsWidthRevisions = Dictionary(uniqueKeysWithValues: DetailsSizingColumn.allCases.map { ($0.rawValue, UUID()) })
     private var widthSuppression = 0
     private var sizingRevision = UUID()
     private(set) var detailsModeIdentity = UUID()
@@ -254,6 +256,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let presentation: DetailsCellPresentation
         let columns: [DetailsSizingColumn]
         let headers: [String: CGFloat]
+        let widthRevisions: [String: UUID]
         let context: DetailsWidthEditContext
     }
     private var statusToSlider: NSLayoutConstraint!
@@ -673,18 +676,34 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         detailsFitTask?.cancel()
     }
 
-    func acceptDetailsWidths(_ widths: [String: CGFloat]) {
+    func acceptDetailsWidths(_ widths: [String: CGFloat], defaults: [String: CGFloat] = DetailsSizingColumn.defaults) {
         invalidateDetailsSizing()
-        desiredDetailsWidths = DetailsSizingColumn.defaults
-        for (key, width) in widths {
-            if let id = DetailsSizingColumn(rawValue: key), let width = id.validated(width) {
-                desiredDetailsWidths[key] = width
-            }
-        }
+        let overrides = DetailsSizingColumn.validated(widths)
+        explicitDetailsWidthIDs = Set(overrides.keys)
+        desiredDetailsWidths = DetailsSizingColumn.defaults.merging(DetailsSizingColumn.validated(defaults)) { _, width in width }
+            .merging(overrides) { _, width in width }
         projectDetailsWidths()
     }
 
-    private func projectDetailsWidths() {
+    func updateInheritedDetailsWidths(_ defaults: [String: CGFloat]) {
+        let inherited = DetailsSizingColumn.defaults.merging(DetailsSizingColumn.validated(defaults)) { _, width in width }
+        let resolved = desiredDetailsWidths.merging(inherited.filter { !explicitDetailsWidthIDs.contains($0.key) }) { _, width in width }
+        applyInheritedDetailsWidths(resolved)
+    }
+
+    private func applyInheritedDetailsWidths(_ widths: [String: CGFloat]) {
+        // A drag is explicit before mouse-up, but persistence still waits for the captured origin guard.
+        let trackingID = headerTracking?.candidate?.rawValue
+        let changed = Set(widths.keys.filter { $0 != trackingID && widths[$0] != desiredDetailsWidths[$0] })
+        guard !changed.isEmpty else { return }
+        for key in changed {
+            desiredDetailsWidths[key] = widths[key]
+            detailsWidthRevisions[key] = UUID()
+        }
+        projectDetailsWidths(columns: changed)
+    }
+
+    private func projectDetailsWidths(columns: Set<String>? = nil) {
         guard isViewLoaded else { return }
         widthSuppression += 1
         defer { widthSuppression -= 1 }
@@ -692,6 +711,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.columnAutoresizingStyle = reduced ? .uniformColumnAutoresizingStyle : .noColumnAutoresizing
         for column in table.tableColumns {
             guard let id = DetailsSizingColumn(rawValue: column.identifier.rawValue) else { continue }
+            if let columns, !columns.contains(id.rawValue) { continue }
             column.maxWidth = reduced && id == .name ? .greatestFiniteMagnitude : id.maximum
             column.resizingMask = reduced ? [.autoresizingMask, .userResizingMask] : .userResizingMask
             if !reduced { column.width = desiredDetailsWidths[id.rawValue] ?? id.defaultWidth }
@@ -759,13 +779,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     private func commitDetailsWidths(_ edits: [String: CGFloat], context: DetailsWidthEditContext) {
         guard viewMode == .details, context.isCurrent() else { return }
-        var validated: [String: CGFloat] = [:]
-        for (key, width) in edits {
-            if let id = DetailsSizingColumn(rawValue: key), let width = id.validated(width) { validated[key] = width }
-        }
+        let validated = DetailsSizingColumn.validated(edits)
         guard !validated.isEmpty else { return }
         invalidateDetailsSizing()
         desiredDetailsWidths.merge(validated) { _, new in new }
+        explicitDetailsWidthIDs.formUnion(validated.keys)
         projectDetailsWidths()
         context.save(validated)
     }
@@ -818,7 +836,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             ($0.rawValue, detailsHeaderWidth(table.tableColumn(withIdentifier: .init($0.rawValue))!))
         })
         return DetailsFitSnapshot(revision: sizingRevision, entries: entries, presentation: detailsPresentation(),
-                                  columns: visible, headers: headers, context: context)
+                                  columns: visible, headers: headers,
+                                  widthRevisions: detailsWidthRevisions.filter { key, _ in visible.contains { $0.rawValue == key } }, context: context)
     }
 
     private func fitDetailsColumns(_ snapshot: DetailsFitSnapshot, yield: @MainActor () async -> Void) async {
@@ -827,6 +846,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let isCurrent = { [weak self] in
             guard let self else { return false }
             return self.sizingRevision == snapshot.revision && self.viewMode == .details && context.isCurrent()
+                && snapshot.widthRevisions.allSatisfy({ self.detailsWidthRevisions[$0.key] == $0.value })
                 && NSFont.systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize) == presentation.font
                 && self.table.rowHeight == presentation.rowHeight && self.iconSize == presentation.iconSize
                 && UserDefaults.standard.bool(forKey: "hideExtensions") == presentation.hidesExtensions

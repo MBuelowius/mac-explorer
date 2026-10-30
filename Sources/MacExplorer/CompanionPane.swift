@@ -231,7 +231,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         self.acceptedListingGeneration = token
                         if firstSnapshot, restoreColumns, let settings = self.columnSettings?() {
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
-                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url))
+                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url), defaults: settings.defaultDetailsColumnWidths)
                         }
                         if self.location?.standardizedFileURL != url.standardizedFileURL { self.restoreGrouping?(url) }
                         if !self.hasLocation {
