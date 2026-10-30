@@ -40,6 +40,30 @@ private func withCutPresentation(_ body: (CutClipboard, PresentationContents, [F
 extension AppKitWindowTests {
 @Suite @MainActor
 struct CutPresentationTests {
+    @Test func standardPathAliasDimsTheSameListedSource() throws {
+        try withCutPresentation { clipboard, _, _ in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("CutAlias-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer {
+                do { try FileManager.default.removeItem(at: root) }
+                catch { Issue.record(error) }
+            }
+            let entry = try FileEntry(url: root)
+            let path = entry.url.path
+            let alias = URL(fileURLWithPath: path.hasPrefix("/private/var/") ? String(path.dropFirst(8)) : "/private" + path,
+                            isDirectory: true)
+            #expect(alias != entry.url)
+            #expect(alias.standardizedFileURL == entry.url.standardizedFileURL)
+            let browser = FileBrowser()
+            _ = browser.view
+            browser.observeCutSources(clipboard)
+            browser.display([entry])
+            try clipboard.write([alias], cut: true)
+            let cell = try #require(browser.tableView(browser.table, viewFor: browser.table.tableColumns[0], row: 0) as? FileCell)
+            #expect(cell.imageView?.alphaValue == 0.4 && cell.textField?.textColor?.alphaComponent == 0.4)
+        }
+    }
+
     @Test func reentrantOwnershipChangeLeavesEveryObserverOnTheNewestSnapshot() throws {
         try withCutPresentation { clipboard, _, entries in
             let owners = (0..<4).map { _ in NSObject() }

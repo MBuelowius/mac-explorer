@@ -247,7 +247,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         if let cutObservation { cutClipboard?.removeSourceObserver(cutObservation) }
         cutClipboard = clipboard
         cutObservation = clipboard.observeSources(owner: self) { [weak self] urls in
-            self?.cutSourceURLs = Set(urls)
+            self?.cutSourceURLs = Set(urls.map(\.standardizedFileURL))
             self?.refreshCutPresentation()
         }
         for column in columnHistory { column.browser.observeCutSources(clipboard) }
@@ -260,12 +260,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
            let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }) {
             for row in rows.location..<NSMaxRange(rows) where entries.indices.contains(row) {
                 guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? FileCell else { continue }
-                cell.isCutSource = cutSourceURLs.contains(entries[row].url)
+                cell.isCutSource = cutSourceURLs.contains(entries[row].url.standardizedFileURL)
             }
         }
         for path in collection.indexPathsForVisibleItems() {
             guard let index = entryIndex(at: path), let item = collection.item(at: path) else { continue }
-            CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url))
+            CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url.standardizedFileURL))
         }
     }
 
@@ -1210,7 +1210,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         guard entries.indices.contains(row),
               let column = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }),
               let cell = rowView.view(atColumn: column) as? FileCell else { return }
-        cell.isCutSource = cutSourceURLs.contains(entries[row].url)
+        cell.isCutSource = cutSourceURLs.contains(entries[row].url.standardizedFileURL)
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
@@ -1243,7 +1243,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             ])
         } else { label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8).isActive = true }
         NSLayoutConstraint.activate([label.centerYAnchor.constraint(equalTo: cell.centerYAnchor), label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8)])
-        cell.isCutSource = field == "name" && cutSourceURLs.contains(entry.url)
+        cell.isCutSource = field == "name" && cutSourceURLs.contains(entry.url.standardizedFileURL)
         return cell
     }
 
@@ -1327,7 +1327,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         (item as? FileIcon)?.configure(entry, size: iconSize)
         (item as? FileTile)?.configure(entry, size: iconSize)
         (item as? FileListItem)?.configure(entry, size: min(iconSize * 0.5, table.rowHeight - 4))
-        CutPresentation.apply(item, cut: cutSourceURLs.contains(entry.url))
+        CutPresentation.apply(item, cut: cutSourceURLs.contains(entry.url.standardizedFileURL))
         item.view.setAccessibilityLabel(entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions")))
         item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [git?.status(for: entry.url) ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
         return item
@@ -1336,7 +1336,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
         guard let index = entryIndex(at: indexPath) else { return }
-        CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url))
+        CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url.standardizedFileURL))
     }
     private func updateIconSelection() {
         guard usesCollection, !updatingSelection else { return }
