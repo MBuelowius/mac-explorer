@@ -299,9 +299,13 @@ struct ScopedTagNavigationTests {
                                       search.view, search.resultsView.statusField, search.refreshButton]
             let focusable = surfaces.filter(\.acceptsFirstResponder)
             try #require(focusable.contains { $0 === search.resultsView.table })
+            let content = try #require(window.contentView)
             for surface in focusable {
                 window.makeFirstResponder(nil)
                 controller.secondaryIsActive = !secondary
+                controller.validateCommands()
+                let folderSort = try #require(Self.buttons(in: content).first { $0.identifier?.rawValue == "sort" })
+                try #require(folderSort.isEnabled)
                 #expect(!otherBrowser.selected.isEmpty)
                 _ = surface.hitTest(.zero)
                 #expect(controller.secondaryIsActive == !secondary)
@@ -310,6 +314,8 @@ struct ScopedTagNavigationTests {
                 try #require(controller.secondaryIsActive == secondary,
                     "Focus surface: \(type(of: surface)); accepts: \(surface.acceptsFirstResponder); responder: \(String(describing: window.firstResponder.map { type(of: $0) }))")
                 try #require(controller.commandRoute == .scopedTag(scope) && !controller.fileCommandsAllowed)
+                let scopedSort = try #require(Self.buttons(in: content).first { $0.identifier?.rawValue == "sort" })
+                #expect(!scopedSort.isEnabled)
                 let duplicate = NSMenuItem(title: "Duplicate", action: #selector(ExplorerWindow.duplicateItems(_:)), keyEquivalent: "")
                 try #require(!controller.validateMenuItem(duplicate))
                 controller.duplicateItems(nil)
@@ -324,11 +330,14 @@ struct ScopedTagNavigationTests {
             for surface in [document, search.resultsView, search.view] {
                 window.makeFirstResponder(nil)
                 controller.secondaryIsActive = !secondary
+                controller.validateCommands()
                 let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
                     modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
                 surface.mouseDown(with: event)
                 #expect(controller.secondaryIsActive == secondary && !controller.fileCommandsAllowed)
+                let scopedSort = try #require(Self.buttons(in: content).first { $0.identifier?.rawValue == "sort" })
+                #expect(!scopedSort.isEnabled)
                 controller.duplicateItems(nil)
                 #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
                 #expect(otherBrowser.selected == retainedSelection)

@@ -154,7 +154,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         scopedTagSearch.view.isHidden = true
         scopedTagSearch.isCurrentRoute = { [weak self] scope in self?.history.location == .scopedTag(scope) && self?.isClosed == false }
         scopedTagSearch.isCurrentPane = { [weak self] in self?.secondaryIsActive == false && self?.isClosed == false }
-        scopedTagSearch.activate = { [weak self] in self?.secondaryIsActive = false }
+        scopedTagSearch.activate = { [weak self] in
+            guard let self else { return }
+            self.secondaryIsActive = false
+            self.validateCommands()
+        }
         scopedTagSearch.refresh = { [weak self] in self?.refresh(nil) }
         let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
