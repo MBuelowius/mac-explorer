@@ -91,6 +91,31 @@ struct ExplorerSettingsValues {
         defaults.set(folders, forKey: "folderLayouts")
     }
 
+    func detailsColumnWidths(for folder: URL) -> [String: CGFloat] {
+        guard rememberFolderLayout,
+              let record = defaults.dictionary(forKey: "folderLayouts")?[folder.standardizedFileURL.path] as? [String: Any],
+              let widths = record["detailsColumnWidths"] as? [String: Any] else { return [:] }
+        return DetailsSizingColumn.decode(widths)
+    }
+
+    @MainActor func saveDetailsColumnWidths(_ edits: [String: CGFloat], folder: URL) {
+        guard rememberFolderLayout else { return }
+        var folders = defaults.dictionary(forKey: "folderLayouts") ?? [:]
+        let path = folder.standardizedFileURL.path
+        var record = folders[path] as? [String: Any] ?? [:]
+        var widths = record["detailsColumnWidths"] as? [String: Any] ?? [:]
+        var changed = false
+        for (key, width) in edits {
+            guard let id = DetailsSizingColumn(rawValue: key), let width = id.validated(width) else { continue }
+            widths[key] = Double(width)
+            changed = true
+        }
+        guard changed else { return }
+        record["detailsColumnWidths"] = widths
+        folders[path] = record
+        defaults.set(folders, forKey: "folderLayouts")
+    }
+
     func grouping(for folder: URL?, fallback: FileGrouping = .none) -> FileGrouping {
         let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder?.standardizedFileURL.path ?? ""] as? [String: Any] : nil
         return FileGrouping(rawValue: saved?["group"] as? String ?? defaults.string(forKey: "defaultIconGrouping") ?? fallback.rawValue) ?? .none
@@ -162,10 +187,14 @@ struct ExplorerSettingsValues {
         for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
             if key == "rememberFolderLayout", let folder = browser.acceptedColumnFolder {
                 browser.acceptDetailsColumns(folder: folder, explicit: detailsColumnOverride(for: folder), defaults: defaultDetailsColumns)
+                browser.acceptDetailsWidths(detailsColumnWidths(for: folder))
             } else if key == nil {
                 browser.updateInheritedDetailsColumns(defaultDetailsColumns)
             } else if let key, key.hasPrefix("column."), let column = DetailsColumn(rawValue: String(key.dropFirst("column.".count))) {
                 browser.updateInheritedDetailsColumns(defaultDetailsColumns, column: column)
+            }
+            if key == nil || key == "explorerTextSize" || key == "hideExtensions" || key == "compactRows" {
+                browser.invalidateDetailsSizing()
             }
         }
         if key == nil || key == "folderBackgrounds" {
@@ -174,7 +203,11 @@ struct ExplorerSettingsValues {
                 FolderAppearance.apply(to: companion.browser, folder: companion.location, defaults: defaults)
             }
         }
-        if key == nil || key == "explorerTextSize" { applyTextSize(in: controller.browser.table) }
+        if key == nil || key == "explorerTextSize" {
+            for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
+                applyTextSize(in: browser.table)
+            }
+        }
     }
 
     @MainActor func applyTextSize(in view: NSView) {

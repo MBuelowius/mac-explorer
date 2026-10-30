@@ -211,8 +211,6 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         address.cancelPendingWork()
         let token = beginListingRequest(for: url)
         let restoreColumns = location?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
-        let stagedColumns = columnSettings?().detailsColumnOverride(for: url)
-        let stagedRemember = columnSettings?().rememberFolderLayout
         var requestedOptions = options
         if !refresh {
             requestedOptions.query = ""
@@ -232,9 +230,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
                         if firstSnapshot, restoreColumns, let settings = self.columnSettings?() {
-                            // The remember switch may have changed while this request was pending.
-                            let columns = settings.rememberFolderLayout == stagedRemember ? stagedColumns : settings.detailsColumnOverride(for: url)
-                            self.browser.acceptDetailsColumns(folder: url, explicit: columns, defaults: settings.defaultDetailsColumns)
+                            self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
+                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url))
                         }
                         if self.location?.standardizedFileURL != url.standardizedFileURL { self.restoreGrouping?(url) }
                         if !self.hasLocation {

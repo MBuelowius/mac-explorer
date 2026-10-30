@@ -10,7 +10,14 @@ enum DetailsColumn: String, CaseIterable {
 @MainActor
 private final class DetailsHeader: NSTableHeaderView {
     var columnMenu: (() -> NSMenu?)?
+    var beginTracking: (() -> Void)?
+    var endTracking: (() -> Void)?
     override func menu(for event: NSEvent) -> NSMenu? { columnMenu?() }
+    override func mouseDown(with event: NSEvent) {
+        beginTracking?()
+        defer { endTracking?() }
+        super.mouseDown(with: event)
+    }
 }
 
 @MainActor
@@ -227,6 +234,21 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private(set) var detailsColumnsAreExplicit = false
     private(set) var acceptedColumnFolder: URL?
     var detailsColumnMenu: (() -> NSMenu?)?
+    var detailsWidthEditContext: (() -> DetailsWidthEditContext?)?
+    private(set) var desiredDetailsWidths = DetailsSizingColumn.defaults
+    private var widthSuppression = 0
+    private var sizingRevision = UUID()
+    private(set) var detailsModeIdentity = UUID()
+    private var headerTracking: (context: DetailsWidthEditContext, revision: UUID, candidate: DetailsSizingColumn?, fit: DetailsSizingColumn?)?
+    private(set) var detailsFitTask: Task<Void, Never>?
+    private struct DetailsFitSnapshot {
+        let revision: UUID
+        let entries: [FileEntry]
+        let presentation: DetailsCellPresentation
+        let columns: [DetailsSizingColumn]
+        let headers: [String: CGFloat]
+        let context: DetailsWidthEditContext
+    }
     private var statusToSlider: NSLayoutConstraint!
     private var statusToActivity: NSLayoutConstraint!
 
@@ -237,6 +259,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     var viewMode: ViewMode = .details {
         didSet {
+            if viewMode != oldValue {
+                detailsModeIdentity = UUID()
+                invalidateDetailsSizing()
+            }
             guard isViewLoaded, viewMode != oldValue else { return }
             applyViewMode(previous: oldValue)
             viewModeChanged?(viewMode)
@@ -272,6 +298,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     let sizeSlider = NSSlider(value: 48, minValue: 24, maxValue: 128, target: nil, action: nil)
     var iconSize: CGFloat = 48 {
         didSet {
+            if iconSize != oldValue { invalidateDetailsSizing() }
             let bounded = min(128, max(24, iconSize))
             if iconSize != bounded { iconSize = bounded }
             guard isViewLoaded else { return }
@@ -314,7 +341,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     let home = HomeView()
     private(set) var showingHome = false
     private(set) var isSuspended = false
-    var entries: [FileEntry] = []
+    var entries: [FileEntry] = [] {
+        didSet {
+            invalidateDetailsSizing()
+            cacheDetailsGitStatuses()
+        }
+    }
     var selectionChanged: (([FileEntry]) -> Void)?
     var open: ((FileEntry) -> Void)?
     var sortChanged: ((SortField, Bool) -> Void)?
@@ -323,6 +355,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var springTask: Task<Void, Never>?
     private var springFolder: URL?
     private var git: GitSnapshot?
+    private var detailsGitStatuses: [String: String] = [:]
     var icons: Bool {
         get { viewMode == .icons }
         set { viewMode = newValue ? .icons : .details }
@@ -375,19 +408,24 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
 
     override func loadView() {
         let surface = BrowserSurface()
-        surface.didLayout = { [weak self] in self?.updateColumnsGeometry() }
+        surface.didLayout = { [weak self] in
+            self?.updateColumnsGeometry()
+            self?.projectReducedNameWidth()
+        }
         view = surface
         table.style = .fullWidth
         table.usesAlternatingRowBackgroundColors = false
         table.allowsMultipleSelection = true
         table.autoresizingMask = [.width]
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         table.rowHeight = 30
         for (name, field, width) in [("Name", SortField.name, 250.0), ("Date Modified", .modified, 140.0), ("Date Created", .created, 140.0), ("Kind", .kind, 110.0), ("Size", .size, 70.0)] {
             let column = NSTableColumn(identifier: .init(field.rawValue))
             column.title = name
             column.width = width
             column.minWidth = field == .name ? 150 : 70
+            column.maxWidth = DetailsSizingColumn(rawValue: field.rawValue)!.maximum
+            column.resizingMask = .userResizingMask
             column.isHidden = field == .created && !UserDefaults.standard.bool(forKey: "column.created")
             column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
             table.addTableColumn(column)
@@ -397,6 +435,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.title = title
             column.width = width
             column.minWidth = 70
+            column.maxWidth = DetailsSizingColumn(rawValue: id)!.maximum
+            column.resizingMask = .userResizingMask
             column.isHidden = id == "git"
             if id == "tags" { column.sortDescriptorPrototype = NSSortDescriptor(key: SortField.tags.rawValue, ascending: true) }
             table.addTableColumn(column)
@@ -526,6 +566,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         ])
         let header = DetailsHeader(frame: table.headerView?.frame ?? .zero)
         header.columnMenu = { [weak self] in self?.detailsColumnMenu?() }
+        header.beginTracking = { [weak self] in self?.beginDetailsHeaderTracking() }
+        header.endTracking = { [weak self] in self?.endDetailsHeaderTracking() }
         table.headerView = header
         detailsHeader = header
         // Standalone browsers retain the existing global-default behavior.
@@ -560,13 +602,186 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         projectDetailsColumns()
     }
 
-    private func projectDetailsColumns() {
+    func invalidateDetailsSizing() {
+        sizingRevision = UUID()
+        detailsFitTask?.cancel()
+        detailsFitTask = nil
+    }
+
+    func acceptDetailsWidths(_ widths: [String: CGFloat]) {
+        invalidateDetailsSizing()
+        desiredDetailsWidths = DetailsSizingColumn.defaults
+        for (key, width) in widths {
+            if let id = DetailsSizingColumn(rawValue: key), let width = id.validated(width) {
+                desiredDetailsWidths[key] = width
+            }
+        }
+        projectDetailsWidths()
+    }
+
+    private func projectDetailsWidths() {
         guard isViewLoaded else { return }
+        widthSuppression += 1
+        defer { widthSuppression -= 1 }
+        let reduced = [.gallery, .list, .columns].contains(viewMode)
+        table.columnAutoresizingStyle = reduced ? .uniformColumnAutoresizingStyle : .noColumnAutoresizing
+        for column in table.tableColumns {
+            guard let id = DetailsSizingColumn(rawValue: column.identifier.rawValue) else { continue }
+            column.maxWidth = reduced && id == .name ? .greatestFiniteMagnitude : id.maximum
+            column.resizingMask = reduced ? [.autoresizingMask, .userResizingMask] : .userResizingMask
+            if !reduced { column.width = desiredDetailsWidths[id.rawValue] ?? id.defaultWidth }
+        }
+        projectReducedNameWidth()
+    }
+
+    private func projectReducedNameWidth() {
+        guard isViewLoaded, [.gallery, .list, .columns].contains(viewMode),
+              let column = table.tableColumn(withIdentifier: .init("name")) else { return }
+        widthSuppression += 1
+        defer { widthSuppression -= 1 }
+        column.width = max(DetailsSizingColumn.name.minimum, tableScroll.contentSize.width)
+    }
+
+    func beginDetailsHeaderTracking() {
+        headerTracking = nil
+        guard widthSuppression == 0, viewMode == .details,
+              let context = detailsWidthEditContext?(), context.isCurrent() else { return }
+        invalidateDetailsSizing()
+        headerTracking = (context, sizingRevision, nil, nil)
+    }
+
+    func recordDetailsResize(notifiedID: String, resizedID: String?, oldWidth: CGFloat) {
+        guard widthSuppression == 0, viewMode == .details,
+              let tracking = headerTracking, tracking.revision == sizingRevision,
+              tracking.context.isCurrent(), notifiedID == resizedID,
+              let id = DetailsSizingColumn(rawValue: notifiedID), oldWidth.isFinite,
+              let column = table.tableColumn(withIdentifier: .init(notifiedID)), !column.isHidden else { return }
+        headerTracking?.candidate = id
+    }
+
+    func tableViewColumnDidResize(_ notification: Notification) {
+        guard notification.object as? NSTableView === table,
+              let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+              let oldWidth = notification.userInfo?["NSOldWidth"] as? NSNumber,
+              let header = detailsHeader else { return }
+        let index = header.resizedColumn
+        let resizedID = table.tableColumns.indices.contains(index) ? table.tableColumns[index].identifier.rawValue : nil
+        recordDetailsResize(notifiedID: column.identifier.rawValue, resizedID: resizedID, oldWidth: CGFloat(oldWidth.doubleValue))
+    }
+
+    func endDetailsHeaderTracking() {
+        guard let tracking = headerTracking else { return }
+        headerTracking = nil
+        guard tracking.revision == sizingRevision, tracking.context.isCurrent(), viewMode == .details else { return }
+        if let fit = tracking.fit {
+            startDetailsFit(columns: [fit], context: tracking.context)
+        } else if let id = tracking.candidate,
+                  let column = table.tableColumn(withIdentifier: .init(id.rawValue)), !column.isHidden {
+            commitDetailsWidths([id.rawValue: column.width], context: tracking.context)
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
+        guard table.tableColumns.indices.contains(column) else { return 0 }
+        let nativeColumn = table.tableColumns[column]
+        if viewMode == .details, let id = DetailsSizingColumn(rawValue: nativeColumn.identifier.rawValue),
+           let tracking = headerTracking, tracking.context.isCurrent(), !nativeColumn.isHidden {
+            headerTracking?.fit = id
+        }
+        // AppKit requires a synchronous answer. Keep geometry until bounded measurement starts after tracking.
+        return nativeColumn.width
+    }
+
+    private func commitDetailsWidths(_ edits: [String: CGFloat], context: DetailsWidthEditContext) {
+        guard viewMode == .details, context.isCurrent() else { return }
+        var validated: [String: CGFloat] = [:]
+        for (key, width) in edits {
+            if let id = DetailsSizingColumn(rawValue: key), let width = id.validated(width) { validated[key] = width }
+        }
+        guard !validated.isEmpty else { return }
+        invalidateDetailsSizing()
+        desiredDetailsWidths.merge(validated) { _, new in new }
+        projectDetailsWidths()
+        context.save(validated)
+    }
+
+    func detailsPresentation() -> DetailsCellPresentation {
+        DetailsCellPresentation(font: .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize),
+                                hidesExtensions: UserDefaults.standard.bool(forKey: "hideExtensions"),
+                                dateFormatter: dateFormatter.copy() as! DateFormatter, gitStatuses: detailsGitStatuses,
+                                iconSize: iconSize, rowHeight: table.rowHeight)
+    }
+
+    private func detailsHeaderWidth(_ column: NSTableColumn) -> CGFloat {
+        let cell = column.headerCell
+        let bounds = NSRect(x: 0, y: 0, width: DetailsSizingColumn(rawValue: column.identifier.rawValue)!.maximum,
+                            height: max(1, detailsHeader?.bounds.height ?? 0))
+        let title = cell.titleRect(forBounds: bounds)
+        let indicator = cell.sortIndicatorRect(forBounds: bounds)
+        let text = ceil((cell.stringValue as NSString).size(withAttributes: [.font: cell.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width)
+        let insets = max(0, title.minX - bounds.minX) + max(0, bounds.maxX - title.maxX)
+        let sort = column.sortDescriptorPrototype == nil || indicator.isEmpty ? 0 : max(0, bounds.maxX - indicator.minX)
+        return max(cell.cellSize.width, text + insets + sort)
+    }
+
+    private func startDetailsFit(columns: [DetailsSizingColumn] = DetailsSizingColumn.allCases, context: DetailsWidthEditContext) {
+        detailsFitTask?.cancel()
+        guard let snapshot = captureDetailsFit(columns: columns, context: context) else { return }
+        detailsFitTask = Task { [weak self] in
+            guard let self else { return }
+            await self.fitDetailsColumns(snapshot, yield: { await Task.yield() })
+        }
+    }
+
+    func fitDetailsColumns(columns: [DetailsSizingColumn] = DetailsSizingColumn.allCases,
+                           context: DetailsWidthEditContext,
+                           yield: @MainActor () async -> Void = { await Task.yield() }) async {
+        guard let snapshot = captureDetailsFit(columns: columns, context: context) else { return }
+        await fitDetailsColumns(snapshot, yield: yield)
+    }
+
+    private func captureDetailsFit(columns: [DetailsSizingColumn], context: DetailsWidthEditContext) -> DetailsFitSnapshot? {
+        guard context.isCurrent(), viewMode == .details, !entries.isEmpty,
+              acceptedColumnFolder != nil, !showingHome, !isSuspended else { return nil }
+        let visible = DetailsSizingColumn.allCases.filter { id in
+            columns.contains(id) &&
+            table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == false && (id != .git || git != nil)
+        }
+        let headers = Dictionary(uniqueKeysWithValues: visible.map {
+            ($0.rawValue, detailsHeaderWidth(table.tableColumn(withIdentifier: .init($0.rawValue))!))
+        })
+        return DetailsFitSnapshot(revision: sizingRevision, entries: entries, presentation: detailsPresentation(),
+                                  columns: visible, headers: headers, context: context)
+    }
+
+    private func fitDetailsColumns(_ snapshot: DetailsFitSnapshot, yield: @MainActor () async -> Void) async {
+        let presentation = snapshot.presentation
+        let context = snapshot.context
+        let isCurrent = { [weak self] in
+            guard let self else { return false }
+            return self.sizingRevision == snapshot.revision && self.viewMode == .details && context.isCurrent()
+                && NSFont.systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize) == presentation.font
+                && self.table.rowHeight == presentation.rowHeight && self.iconSize == presentation.iconSize
+                && UserDefaults.standard.bool(forKey: "hideExtensions") == presentation.hidesExtensions
+        }
+        guard let fitted = await DetailsColumnFit.measure(rowCount: snapshot.entries.count, columns: snapshot.columns, headers: snapshot.headers,
+            isCurrent: isCurrent, width: { row, id in
+                presentation.width(of: presentation.text(snapshot.entries[row], column: id), column: id)
+            }, yield: yield), isCurrent(), !Task.isCancelled else { return }
+        commitDetailsWidths(fitted, context: context)
+    }
+
+    private func projectDetailsColumns() {
+        invalidateDetailsSizing()
+        guard isViewLoaded else { return }
+        widthSuppression += 1
+        defer { widthSuppression -= 1 }
         let reduced = [.gallery, .list, .columns].contains(viewMode)
         for column in table.tableColumns {
             let id = column.identifier.rawValue
             column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil))
         }
+        projectDetailsWidths()
     }
 
     func makeDetailsColumnMenu(isCurrent: @escaping () -> Bool,
@@ -591,6 +806,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             }
         }
         menu.addItem(.separator())
+        if viewMode == .details, acceptedColumnFolder != nil, !entries.isEmpty {
+            add("All Columns to Fit") { [weak self] in
+                guard let self, let context = self.detailsWidthEditContext?() else { return }
+                self.startDetailsFit(context: context)
+            }
+        }
         add("Set Current Columns as Default", run: setDefault)
         return menu
     }
@@ -686,15 +907,33 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func updateGit(_ snapshot: GitSnapshot?) {
         let changed = git?.root != snapshot?.root || git?.changes != snapshot?.changes
         git = snapshot
+        if changed {
+            invalidateDetailsSizing()
+            detailsGitStatuses = [:]
+            cacheDetailsGitStatuses()
+        }
         guard isViewLoaded else { return }
-        projectDetailsColumns()
+        if changed { projectDetailsColumns() }
         if changed, !showingHome {
             if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "git" }) { table.reloadData(forRowIndexes: IndexSet(entries.indices), columnIndexes: IndexSet(integer: column)) }
             collection.reloadData()
             synchronizeSelection()
         }
     }
+
+    private func cacheDetailsGitStatuses() {
+        // Preserve Git's path-resolution semantics on delivery; fitting only reads these strings.
+        guard let git else { detailsGitStatuses = [:]; return }
+        var statuses: [String: String] = [:]
+        for entry in entries {
+            let path = entry.url.path
+            statuses[path] = statuses[path] ?? detailsGitStatuses[path] ?? git.status(for: entry.url)
+        }
+        detailsGitStatuses = statuses
+    }
+
     func refreshLabels(application: ExplorerApp) {
+        invalidateDetailsSizing()
         guard isViewLoaded else { return }
         table.reloadData()
         collection.reloadData()
@@ -823,22 +1062,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let entry = entries[row]
         let field = column!.identifier.rawValue
-        let text: String
-        switch field {
-        case "name": text = entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions"))
-        case "modified": text = dateFormatter.string(from: entry.modified)
-        case "created": text = dateFormatter.string(from: entry.created)
-        case "kind": text = entry.kind
-        case "tags": text = entry.tags.map(\.name).joined(separator: ", ")
-        case "git": text = git?.status(for: entry.url) ?? ""
-        default: text = entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
-        }
+        let presentation = detailsPresentation()
+        let text = presentation.text(entry, column: DetailsSizingColumn(rawValue: field)!)
         let cell = FileCell()
         cell.metadata = field != "name"
         let label = NSTextField(labelWithString: text)
         if field == "created" { label.setAccessibilityLabel("Date Created") }
         label.lineBreakMode = .byTruncatingMiddle
-        label.font = .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize)
+        label.font = presentation.font
         if field != "name" { label.textColor = .secondaryLabelColor }
         if field == "size" { label.alignment = .right }
         label.translatesAutoresizingMaskIntoConstraints = false

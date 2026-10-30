@@ -384,6 +384,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         let settings = ExplorerSettingsValues(defaults: layoutDefaults)
         browser.detailsColumnMenu = { [weak self] in self?.detailsColumnMenu() }
+        browser.detailsWidthEditContext = { [weak self] in self?.detailsColumnContext() }
         settings.apply(to: self, includeLayout: saved == nil)
         applyPresentationSettings(settings)
         if let size = saved?.iconSize { browser.iconSize = CGFloat(size) }
@@ -544,9 +545,6 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         } else { requestedLayout = nil }
         let token = beginListingRequest(for: url)
         let restoreColumns = history.current?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
-        let columnSettings = ExplorerSettingsValues(defaults: layoutDefaults)
-        let stagedColumns = columnSettings.detailsColumnOverride(for: url)
-        let stagedRemember = columnSettings.rememberFolderLayout
         var requestedOptions = options
         if let requestedLayout {
             requestedOptions.sort = requestedLayout.sort
@@ -572,8 +570,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         self.acceptedListingGeneration = token
                         if firstSnapshot, restoreColumns {
                             let settings = ExplorerSettingsValues(defaults: self.layoutDefaults)
-                            let columns = settings.rememberFolderLayout == stagedRemember ? stagedColumns : settings.detailsColumnOverride(for: url)
-                            self.browser.acceptDetailsColumns(folder: url, explicit: columns, defaults: settings.defaultDetailsColumns)
+                            self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
+                            self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url))
                         }
                         if firstSnapshot, self.history.current != url.standardizedFileURL || !refresh {
                             if let proposedHistory { self.history = proposedHistory }
@@ -943,7 +941,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         UserDefaults.standard.set(values, forKey: "adaptiveFolderLayouts")
     }
 
-    func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
+    func detailsColumnContext(for pane: CompanionPane? = nil) -> DetailsWidthEditContext? {
         let primary = pane == nil
         let owner = pane?.browser ?? browser
         let location = pane?.location ?? (primary ? history.current : nil)
@@ -951,16 +949,28 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
               owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended,
               primary || (companion === pane && pane?.canEditDetailsColumns == true) else { return nil }
         let identity = pane?.navigationIdentity ?? navigationIdentity
+        let mode = owner.viewMode
+        let modeIdentity = owner.detailsModeIdentity
         let isCurrent = { [weak self, weak pane, weak owner] in
             guard let self, let owner, !self.isClosed,
-                  owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended else { return false }
+                  owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended,
+                  owner.viewMode == mode, owner.detailsModeIdentity == modeIdentity else { return false }
             if primary {
                 return self.browser === owner && self.navigationIdentity == identity && self.history.current?.standardizedFileURL == folder
             }
             guard let pane, self.companion === pane, pane.canEditDetailsColumns else { return false }
             return pane.browser === owner && pane.navigationIdentity == identity && pane.location?.standardizedFileURL == folder
         }
-        return owner.makeDetailsColumnMenu(isCurrent: isCurrent, change: { [weak self, weak owner] id, visible in
+        return DetailsWidthEditContext(isCurrent: isCurrent, save: { [weak self] edits in
+            guard let self, isCurrent() else { return }
+            ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumnWidths(edits, folder: folder)
+        })
+    }
+
+    func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
+        let owner = pane?.browser ?? browser
+        guard let context = detailsColumnContext(for: pane), let folder = owner.acceptedColumnFolder else { return nil }
+        return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner else { return }
             owner.editDetailsColumn(id, visible: visible)
             ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
@@ -1117,6 +1127,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.browser.detailsColumnMenu = { [weak self, weak pane] in
             guard let pane else { return nil }
             return self?.detailsColumnMenu(for: pane)
+        }
+        pane.browser.detailsWidthEditContext = { [weak self, weak pane] in
+            guard let pane else { return nil }
+            return self?.detailsColumnContext(for: pane)
         }
         if let savedOptions {
             pane.options = savedOptions
