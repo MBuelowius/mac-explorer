@@ -10,6 +10,20 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     let address = AddressBar(frame: .zero)
     let browser = FileBrowser()
+    let scopedTagSearch: ScopedTagSearchController
+    private let primaryContent = NSViewController()
+    private let scopedTagQueryFactory: ScopedTagSearchController.QueryFactory
+    private let standardLocations: @MainActor () -> [(String, URL)]
+    var scopedTagDirectoryPicker: ScopedTagSearchController.DirectoryPicker
+    var fileCommandSheet: (NSAlert, NSWindow, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void = { alert, window, completion in
+        alert.beginSheetModal(for: window, completionHandler: completion)
+    }
+    var fileApplicationPicker: (NSOpenPanel, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { panel, window, completion in
+        panel.beginSheetModal(for: window) { completion($0, panel.url) }
+    }
+    private let finderDispatch: ([URL]) -> Void
+    private(set) var navigationIdentity = UUID()
+    private(set) var isClosed = false
     let sidebar = FolderTree()
     let inspector = FileInspector()
     let filePreview = FilePreviewPane()
@@ -21,16 +35,29 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private let paneChrome = NSViewController()
     private var commandBar: FilesCommandBar!
     private var commandBarHeight: NSLayoutConstraint!
+    let restorationNotice = NSTextField(wrappingLabelWithString: "")
+    private var restorationNoticeHeight: NSLayoutConstraint!
     private var navigationExtras: [NSView] = []
     private var compactPresentation: (collapsed: [Bool], companionCollapsed: Bool?, companionCanCollapse: Bool?, secondaryActive: Bool)?
     var isCompactOverlay: Bool { (window as? FilesWindow)?.isCompactOverlay == true }
     var companion: CompanionPane?
     var secondaryIsActive = false {
-        didSet { if oldValue != secondaryIsActive { synchronizeSidebarSelection() } }
+        didSet {
+            if oldValue != secondaryIsActive {
+                sidebar.cancelPendingNavigation()
+                synchronizeSidebarSelection()
+                if commandRoute.scopedTag != nil { clearFilePresentation() }
+            }
+        }
     }
     private var primaryTagSelectionActive = false
     var commandBrowser: FileBrowser { secondaryIsActive ? companion?.browser ?? browser : browser }
     var commandLocation: URL? { secondaryIsActive ? companion?.location : history.current }
+    var commandRoute: NavigationHistory.Location { secondaryIsActive ? companion?.route ?? history.location : history.location }
+    var fileCommandsAllowed: Bool { !isClosed && commandRoute.scopedTag == nil }
+    var commandSelection: [FileEntry] { fileCommandsAllowed ? commandBrowser.selected : [] }
+    var commandIdentity: UUID { secondaryIsActive ? companion?.navigationIdentity ?? navigationIdentity : navigationIdentity }
+    func isCurrentCommand(_ identity: UUID) -> Bool { fileCommandsAllowed && commandIdentity == identity }
     var commandOptions: BrowseOptions {
         get { secondaryIsActive ? companion?.options ?? options : options }
         set { if secondaryIsActive, let companion { companion.options = newValue } else { options = newValue } }
@@ -60,6 +87,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     private let gitReader = GitRepository()
     private(set) var gitTask: Task<Void, Never>?
+    private var gitRequestIdentity = UUID()
     private var gitTimer: Timer?
     private var selectAfterListing: [URL] = []
     private var gitSnapshot: GitSnapshot?
@@ -69,11 +97,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var pendingLocation: URL?
     private let layoutDefaults: UserDefaults
     var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
-    var saved: SavedTab { SavedTab(path: (history.current ?? pendingLocation)?.path, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue) }
+    var saved: SavedTab { SavedTab(path: history.location.scopedTag == nil ? (history.current ?? pendingLocation)?.path : nil, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue, scopedTag: history.location.scopedTag, companionScopedTag: companion?.route.scopedTag, companionIsHome: companion?.route == .home ? true : nil) }
 
     init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard,
-         standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard }) {
+         standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
+         scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
+         scopedTagDirectoryPicker: @escaping ScopedTagSearchController.DirectoryPicker = ScopedTagSearchController.pickDirectories,
+         finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }) {
         self.layoutDefaults = layoutDefaults
+        self.standardLocations = standardLocations
+        self.scopedTagQueryFactory = scopedTagQueryFactory
+        self.scopedTagDirectoryPicker = scopedTagDirectoryPicker
+        self.finderDispatch = finderDispatch
+        scopedTagSearch = ScopedTagSearchController(queryFactory: scopedTagQueryFactory, finderDispatch: finderDispatch)
         let window = FilesWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
@@ -98,7 +134,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         sidebarItem.automaticallyAdjustsSafeAreaInsets = true
         splits.addSplitViewItem(sidebarItem)
         paneSplit.splitView.isVertical = true
-        let primary = NSSplitViewItem(viewController: browser)
+        primaryContent.view = NSView()
+        primaryContent.addChild(browser)
+        primaryContent.addChild(scopedTagSearch)
+        for child in [browser.view, scopedTagSearch.view] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            primaryContent.view.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: primaryContent.view.leadingAnchor), child.trailingAnchor.constraint(equalTo: primaryContent.view.trailingAnchor),
+                child.topAnchor.constraint(equalTo: primaryContent.view.topAnchor), child.bottomAnchor.constraint(equalTo: primaryContent.view.bottomAnchor)
+            ])
+        }
+        scopedTagSearch.view.isHidden = true
+        scopedTagSearch.isCurrentRoute = { [weak self] scope in self?.history.location == .scopedTag(scope) && self?.isClosed == false }
+        scopedTagSearch.isCurrentPane = { [weak self] in self?.secondaryIsActive == false && self?.isClosed == false }
+        scopedTagSearch.activate = { [weak self] in self?.secondaryIsActive = false }
+        scopedTagSearch.refresh = { [weak self] in self?.refresh(nil) }
+        let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
         paneSplit.addSplitViewItem(primary)
         paneChrome.view = NSView()
@@ -109,13 +161,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         paneSplit.view.translatesAutoresizingMaskIntoConstraints = false
         paneChrome.view.addSubview(commandBar)
         paneChrome.view.addSubview(paneSplit.view)
+        restorationNotice.translatesAutoresizingMaskIntoConstraints = false
+        restorationNotice.isHidden = true
+        restorationNotice.textColor = .secondaryLabelColor
+        restorationNotice.font = .systemFont(ofSize: 12)
+        restorationNoticeHeight = restorationNotice.heightAnchor.constraint(equalToConstant: 0)
+        restorationNoticeHeight.isActive = true
+        paneChrome.view.addSubview(restorationNotice)
         commandBarHeight = commandBar.heightAnchor.constraint(equalToConstant: 40)
         NSLayoutConstraint.activate([
             commandBar.leadingAnchor.constraint(equalTo: paneChrome.view.leadingAnchor, constant: 8),
             commandBar.trailingAnchor.constraint(equalTo: paneChrome.view.trailingAnchor, constant: -8),
             commandBar.topAnchor.constraint(equalTo: paneChrome.view.safeAreaLayoutGuide.topAnchor, constant: 4),
             commandBarHeight,
-            paneSplit.view.topAnchor.constraint(equalTo: commandBar.bottomAnchor, constant: 4),
+            restorationNotice.leadingAnchor.constraint(equalTo: paneChrome.view.leadingAnchor, constant: 12),
+            restorationNotice.trailingAnchor.constraint(equalTo: paneChrome.view.trailingAnchor, constant: -12),
+            restorationNotice.topAnchor.constraint(equalTo: commandBar.bottomAnchor, constant: 4),
+            paneSplit.view.topAnchor.constraint(equalTo: restorationNotice.bottomAnchor, constant: 4),
             paneSplit.view.leadingAnchor.constraint(equalTo: paneChrome.view.leadingAnchor),
             paneSplit.view.trailingAnchor.constraint(equalTo: paneChrome.view.trailingAnchor),
             paneSplit.view.bottomAnchor.constraint(equalTo: paneChrome.view.bottomAnchor)
@@ -137,7 +199,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         previewPaneItem.automaticallyAdjustsSafeAreaInsets = true
         splits.addSplitViewItem(previewPaneItem)
         filePreview.onTagsChanged = { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
-        filePreview.onShowProperties = { [weak self] url in self?.presentProperties(url) }
+        filePreview.onShowProperties = { [weak self] url in
+            guard let self, self.fileCommandsAllowed, self.commandSelection.contains(where: { $0.url == url }) else { return }
+            self.presentProperties(url)
+        }
         // MainPage.xaml separates TabControl, NavToolbar and the sidebar/content row.
         // Keeping them in one content hierarchy avoids titlebar accessory overlap.
         let shell = NSViewController()
@@ -212,15 +277,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             var proposed = snapshot
             guard proposed.go(direction, distance: distance) else { return }
             self.secondaryIsActive = false
-            if let url = proposed.current { self.navigate(url, proposedHistory: proposed) }
-            else { self.showHome(proposedHistory: proposed) }
+            self.navigate(proposed.location, proposedHistory: proposed)
         }
         address.search = { [weak self] query in
-            guard let self else { return }
+            guard let self, let location = self.history.current else { return }
             self.secondaryIsActive = false
             self.options.query = query
             self.search.searchField.stringValue = query
-            self.navigate(self.history.current ?? FileManager.default.homeDirectoryForCurrentUser, refresh: true)
+            self.navigate(location, refresh: true)
         }
         address.invalid = { [weak self] in self?.showError($0) }
         sidebar.navigate = { [weak self] url in
@@ -235,16 +299,22 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             }
         }
         sidebar.openInNewTab = { [weak self] url in self?.openHomeLocation(url, destination: .newTab) }
+        sidebar.findTagInFolders = { [weak self] tag in self?.findTagInFolders(tag) }
+        sidebar.canReceiveFiles = { [weak self] in self?.fileCommandsAllowed == true }
+        sidebar.routeIdentity = { [weak self] in self?.commandIdentity ?? UUID() }
         sidebar.filterTag = { [weak self] tag in
-            guard let self else { return }
+            guard let self, self.commandLocation != nil, self.fileCommandsAllowed else { return }
             self.commandOptions.tag = tag
             if self.secondaryIsActive, let companion = self.companion { companion.tagSelectionActive = true }
             else { self.primaryTagSelectionActive = true }
             self.synchronizeSidebarSelection()
-            if self.commandLocation == nil { self.navigate(FileManager.default.homeDirectoryForCurrentUser, refresh: true) }
-            else { self.refreshCommandPane() }
+            self.refreshCommandPane()
         }
-        browser.open = { [weak self] in self?.open($0) }
+        browser.open = { [weak self] entry in
+            guard let self, self.history.location.scopedTag == nil, !self.isClosed else { return }
+            self.secondaryIsActive = false
+            self.open(entry)
+        }
         browser.home.navigate = { [weak self] url in self?.secondaryIsActive = false; self?.navigate(url) }
         browser.home.openDestination = { [weak self] url, destination in self?.openHomeLocation(url, destination: destination) }
         browser.selectionChanged = { [weak self] selected in
@@ -252,29 +322,42 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             if self.secondaryIsActive, let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
                 self.secondaryIsActive = false
             }
-            if !self.secondaryIsActive {
+            if !self.secondaryIsActive, self.history.location.scopedTag == nil {
                 self.inspector.update(selected, git: self.gitSnapshot)
                 if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(selected) }
             }
             self.updateStatus(); self.validateCommands()
         }
         browser.sortChanged = { [weak self] field, ascending in
-            self?.options.sort = field
-            self?.options.ascending = ascending
-            self?.refresh(nil)
+            guard let self, self.history.current != nil, !self.isClosed else { return }
+            self.options.sort = field
+            self.options.ascending = ascending
+            self.refresh(nil)
         }
         browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
-        browser.table.rename = { [weak self] in self?.renameItem(nil) }
-        browser.table.preview = { [weak self] in self?.quickLook(nil) }
-        browser.collection.rename = { [weak self] in self?.renameItem(nil) }
-        browser.collection.preview = { [weak self] in self?.quickLook(nil) }
+        browser.table.rename = { [weak self] in
+            guard let self, self.history.location.scopedTag == nil, !self.isClosed else { return }
+            self.secondaryIsActive = false
+            self.renameItem(nil)
+        }
+        browser.table.preview = { [weak self] in
+            guard let self, self.history.location.scopedTag == nil, !self.isClosed else { return }
+            self.secondaryIsActive = false
+            self.quickLook(nil)
+        }
+        browser.collection.rename = browser.table.rename
+        browser.collection.preview = browser.table.preview
         browser.receiveDrop = { [weak self] urls, target, modifiers, mask in
-            guard let self, let destination = target ?? self.history.current else { return false }
+            guard let self, !self.isClosed, self.history.location.scopedTag == nil, let destination = target ?? self.history.current else { return false }
+            self.secondaryIsActive = false
             return self.application.dropFiles(urls, into: self, folder: destination, modifiers: modifiers, sourceMask: mask)
         }
-        browser.springOpen = { [weak self] url in self?.navigate(url) }
+        browser.springOpen = { [weak self] url in
+            guard let self, !self.isClosed, self.history.location.scopedTag == nil else { return }
+            self.navigate(url)
+        }
         sidebar.receiveDrop = { [weak self] urls, folder, modifiers, mask in
-            guard let self else { return false }
+            guard let self, self.fileCommandsAllowed else { return false }
             return self.application.dropFiles(urls, into: self, folder: folder, modifiers: modifiers, sourceMask: mask)
         }
         if let saved {
@@ -291,10 +374,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if let size = saved?.iconSize { browser.iconSize = CGFloat(size) }
         previewPaneItem.isCollapsed = !UserDefaults.standard.bool(forKey: "showPreviewPane")
         browser.table.rowHeight = UserDefaults.standard.bool(forKey: "compactRows") ? 23 : 30
-        if let path = saved?.path { pendingLocation = URL(fileURLWithPath: path); navigate(pendingLocation!, refresh: true) }
+        if let scope = saved?.scopedTag { navigate(.scopedTag(scope)) }
+        else if let path = saved?.path { pendingLocation = URL(fileURLWithPath: path); navigate(pendingLocation!, refresh: true) }
         else { showHome() }
-        if let path = saved?.companionPath {
-            openCompanion(URL(fileURLWithPath: path), restoring: saved?.companionOptions ?? BrowseOptions())
+        if saved?.companionScopedTagRestorationError == nil,
+           let destination = saved?.companionScopedTag.map({ NavigationHistory.Location.scopedTag($0) })
+            ?? saved?.companionPath.map({ .folder(URL(fileURLWithPath: $0)) })
+            ?? (saved?.companionIsHome == true ? NavigationHistory.Location.home : nil) {
+            openCompanion(destination, restoring: saved?.companionOptions ?? BrowseOptions())
             if let raw = saved?.companionViewMode, let mode = FileBrowser.ViewMode(rawValue: raw) { companion?.browser.viewMode = mode }
             if let size = saved?.companionIconSize { companion?.browser.iconSize = CGFloat(size) }
             if let raw = saved?.companionIconGrouping { companion?.browser.iconGrouping = FileBrowser.IconGrouping(rawValue: raw) ?? .none }
@@ -302,6 +389,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 companion.browser.groupDirection = saved?.companionGroupDirection.flatMap(FileGroupDirection.init(rawValue:)) ?? companion.browser.iconGrouping.legacyDirection
                 companion.browser.groupDateUnit = .restoring(saved?.companionGroupDateUnit)
             }
+        }
+        let restorationErrors = [saved?.scopedTagRestorationError, saved?.companionScopedTagRestorationError].compactMap { $0 }
+        if !restorationErrors.isEmpty {
+            restorationNotice.stringValue = restorationErrors.joined(separator: "\n")
+            restorationNoticeHeight.isActive = false
+            restorationNotice.isHidden = false
         }
         paneSplit.splitView.isVertical = saved?.paneVertical ?? true
         if let frame = saved?.windowFrame {
@@ -422,6 +515,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+        guard !isClosed else { return }
+        navigationIdentity = UUID()
+        address.cancelPendingWork()
+        sidebar.cancelPendingNavigation()
+        layoutPopover?.close()
+        if let scope = history.location.scopedTag { scopedTagSearch.unavailable(scope, reason: "Search stopped because another location was requested.") }
+        else { scopedTagSearch.stop() }
         let requestedLayout: FolderLayout?
         if !refresh, history.current != url.standardizedFileURL {
             rememberFolderLayout()
@@ -454,6 +554,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             if let proposedHistory { self.history = proposedHistory }
                             else { self.history.visit(url) }
                             self.options = requested
+                            self.scopedTagSearch.view.isHidden = true
+                            self.browser.resumeFolderSurface()
                             if let requestedLayout {
                                 self.browser.viewMode = requestedLayout.viewMode
                                 self.browser.iconGrouping = requestedLayout.grouping
@@ -463,16 +565,17 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                             }
                             if !refresh { self.primaryTagSelectionActive = false }
                             self.gitTask?.cancel()
+                            self.gitTask = nil
+                            self.gitRequestIdentity = UUID()
                             self.gitSnapshot = nil
                             self.address.updateGit(nil)
                             self.browser.updateGit(nil)
                             self.pendingLocation = nil
                             self.application.recordLocation(url)
                             self.search.searchField.stringValue = requested.query
-                            self.address.current = url
+                            self.address.display(.folder(url))
                             if !self.secondaryIsActive { self.synchronizeSidebarSelection() }
-                            self.address.finish()
-                            self.window?.title = self.application.locationTitle(for: url)
+                            self.updateLocationTitle()
                             self.application.refreshTabHeaders()
                             self.search.searchField.placeholderString = "Search this folder"
                             self.search.searchField.toolTip = "Search in \(url.path)"
@@ -509,14 +612,21 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                     self.installWatcher(retained)
                 }
                 self.browser.status.stringValue = "Cannot open \(url.path): \(error.localizedDescription)"
-                if self.history.current == nil { self.browser.message.stringValue = "Cannot open this location.\nChoose Open Folder to select an accessible folder."; self.browser.message.isHidden = false }
+                if self.history.location == .home { self.browser.message.stringValue = "Cannot open this location.\nChoose Open Folder to select an accessible folder."; self.browser.message.isHidden = false }
                 self.showError(error)
             }
         }
     }
 
     func showHome(proposedHistory: NavigationHistory? = nil) {
+        guard !isClosed else { return }
         secondaryIsActive = false
+        navigationIdentity = UUID()
+        scopedTagSearch.stop()
+        scopedTagSearch.view.isHidden = true
+        address.cancelPendingWork()
+        sidebar.cancelPendingNavigation()
+        browser.resumeFolderSurface()
         listingTask?.cancel()
         searchTask?.cancel()
         generation = UUID()
@@ -525,6 +635,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         watcherGeneration = UUID()
         watcherLocation = nil
         gitTask?.cancel()
+        gitTask = nil
+        gitRequestIdentity = UUID()
         gitTimer?.invalidate()
         gitSnapshot = nil
         address.updateGit(nil)
@@ -533,10 +645,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pendingLocation = nil
         options.query = ""
         loading = false
-        window?.title = "Home"
+        updateLocationTitle()
         application.refreshTabHeaders()
-        address.current = nil
-        address.finish()
+        address.display(.home)
         address.updateNavigation(history)
         search.searchField.stringValue = ""
         search.searchField.isEnabled = false
@@ -548,6 +659,87 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         application.saveSession()
     }
 
+    func navigate(_ destination: NavigationHistory.Location, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+        switch destination {
+        case .home: showHome(proposedHistory: proposedHistory)
+        case .folder(let url): navigate(url, proposedHistory: proposedHistory, refresh: refresh)
+        case .scopedTag(let scope):
+            guard !isClosed else { return }
+            if history.location.scopedTag == nil { rememberFolderLayout() }
+            navigationIdentity = UUID()
+            listingTask?.cancel()
+            searchTask?.cancel()
+            generation = UUID()
+            acceptedListingGeneration = nil
+            watcherGeneration = UUID()
+            watcherLocation = nil
+            watcher?.cancel()
+            watcher = nil
+            installedWatcherCallback = nil
+            gitTask?.cancel()
+            gitTask = nil
+            gitRequestIdentity = UUID()
+            gitTimer?.invalidate()
+            gitTimer = nil
+            gitSnapshot = nil
+            selectAfterListing = []
+            pendingLocation = nil
+            loading = false
+            primaryTagSelectionActive = false
+            address.cancelPendingWork()
+            sidebar.cancelPendingNavigation()
+            address.updateGit(nil)
+            layoutPopover?.close()
+            if let proposedHistory { history = proposedHistory } else { history.visit(destination) }
+            browser.suspendFolderSurface()
+            clearFilePresentation()
+            scopedTagSearch.view.isHidden = false
+            search.searchField.stringValue = ""
+            search.searchField.isEnabled = false
+            address.display(destination)
+            address.updateNavigation(history)
+            updateLocationTitle()
+            synchronizeSidebarSelection()
+            scopedTagSearch.start(scope)
+            application.refreshTabHeaders()
+            validateCommands()
+            application.saveSession()
+        }
+    }
+
+    func clearFilePresentation() {
+        inspector.update([])
+        filePreview.updateSelection([])
+        quickLookURLs = []
+        if QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared()?.orderOut(nil) }
+    }
+
+    private func updateLocationTitle() {
+        let primary = history.location.scopedTag?.title ?? history.current.map { application.locationTitle(for: $0) } ?? "Home"
+        window?.title = companion?.route.scopedTag.map { primary + " | " + $0.title } ?? primary
+    }
+
+    func findTagInFolders(_ tag: String) {
+        guard !tag.isEmpty, !isClosed, let window else { return }
+        let pane = secondaryIsActive ? companion : nil
+        let initiatedInCompanion = secondaryIsActive
+        let identity = pane?.navigationIdentity ?? navigationIdentity
+        scopedTagDirectoryPicker(window) { [weak self, weak pane] roots in
+            guard let self, !self.isClosed, let roots else { return }
+            if initiatedInCompanion {
+                guard let pane else { return }
+                guard self.companion === pane, pane.navigationIdentity == identity else { return }
+            } else {
+                guard self.navigationIdentity == identity else { return }
+            }
+            do {
+                let destination = NavigationHistory.Location.scopedTag(try ScopedTagLocation(tag: tag, roots: roots))
+                if let pane { pane.navigate(destination) }
+                else { self.navigate(destination) }
+            } catch { self.showError(error) }
+        }
+    }
+
     func locationsChanged() {
         sidebar.favorites = application.favorites
         sidebar.cloudDrives = application.cloudDrives
@@ -555,13 +747,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         sidebar.ejecting = application.ejecting
         sidebar.reload()
         synchronizeSidebarSelection()
-        if history.current == nil {
+        if history.location == .home {
             browser.displayHome(application: application)
             browser.status.stringValue = "Home · \(application.cloudDrives.count) cloud locations · \(application.volumes.count) mounted drives"
         }
     }
 
     private func synchronizeSidebarSelection() {
+        sidebar.canFilterTag = { [weak self] in self?.commandLocation != nil && self?.fileCommandsAllowed == true }
+        if let scope = commandRoute.scopedTag { sidebar.selectTag(scope.tag); return }
         if secondaryIsActive, let companion {
             if companion.tagSelectionActive { sidebar.selectTag(companion.options.tag) }
             else { sidebar.select(companion.location) }
@@ -571,6 +765,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     func releaseVolume(_ url: URL) {
         companion?.releaseVolume(url)
+        if let scope = history.location.scopedTag {
+            navigationIdentity = UUID()
+            address.cancelPendingWork()
+            // A logical root can reach a mount through an ancestor alias; do not infer unaffected physical scope here.
+            let reason = scope.roots.contains(where: { $0.isWithin(url) })
+                ? "A selected search folder’s volume is unavailable. Reconnect it before refreshing."
+                : "A volume changed. Refresh to revalidate the selected search folders."
+            scopedTagSearch.unavailable(scope, reason: reason)
+        }
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
             listingTask?.cancel()
             searchTask?.cancel()
@@ -589,6 +792,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func volumeRemoved(_ url: URL) {
+        if history.location.scopedTag != nil { releaseVolume(url) }
         companion?.volumeRemoved(url)
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true { showHome() }
     }
@@ -650,6 +854,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        guard history.current != nil, !isClosed else { return }
         options.query = search.searchField.stringValue
         searchTask?.cancel()
         searchTask = Task { [weak self] in
@@ -687,7 +892,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             previewPaneItem.isCollapsed = !values.defaults.bool(forKey: "showPreviewPane")
             if key != nil {
                 if previewPaneItem.isCollapsed { filePreview.clearPreview() }
-                else { filePreview.updateSelection(commandBrowser.selected) }
+                else { filePreview.updateSelection(commandSelection) }
             }
         }
         if key == nil || key == "explorerTextSize" {
@@ -746,6 +951,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             ascending: saved?["ascending"] as? Bool ?? defaults.object(forKey: "defaultSortAscending") as? Bool ?? options.ascending)
     }
     @objc func chooseLayout(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         guard let raw = sender.representedObject as? String, let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
         commandBrowser.viewMode = mode
         setAdaptiveLayout(false, folder: commandLocation)
@@ -756,14 +962,16 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         leaveCompactOverlay()
         previewPaneItem.isCollapsed.toggle()
         if previewPaneItem.isCollapsed { filePreview.clearPreview() }
-        else { filePreview.updateSelection(commandBrowser.selected) }
+        else { filePreview.updateSelection(commandSelection) }
         UserDefaults.standard.set(!previewPaneItem.isCollapsed, forKey: "showPreviewPane")
         validateCommands()
     }
     @objc func showProperties(_ sender: Any?) {
-        for entry in commandBrowser.selected.prefix(10) { presentProperties(entry.url) }
+        guard fileCommandsAllowed else { return }
+        for entry in commandSelection.prefix(10) { presentProperties(entry.url) }
     }
     private func presentProperties(_ url: URL) {
+        guard fileCommandsAllowed else { return }
         let controller: FilePropertiesWindowController
         if let existing = propertiesWindows[url], existing.window?.isVisible == true {
             controller = existing
@@ -774,38 +982,43 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
     }
     func makeLayoutPicker() -> LayoutPicker {
+        let identity = commandIdentity
         let choices = FilesUI.layoutChoices
         let picker = LayoutPicker(choices: choices, selected: commandBrowser.viewMode.rawValue, size: Double(commandBrowser.iconSize), hidden: secondaryIsActive ? companion?.options.showHidden ?? false : options.showHidden, extensions: !UserDefaults.standard.bool(forKey: "hideExtensions"), adaptive: adaptiveLayoutEnabled(commandLocation), grouping: commandBrowser.iconGrouping, groupDirection: commandBrowser.groupDirection, dateUnit: commandBrowser.groupDateUnit)
         picker.group = { [weak self, weak picker] grouping in
-            guard let self else { return }
+            guard let self, self.isCurrentCommand(identity) else { return }
             self.groupFiles(by: grouping)
             picker?.displaySelectedLayout(self.commandBrowser.viewMode.rawValue)
         }
-        picker.groupDirectionChanged = { [weak self] direction in self?.setGroupDirection(direction) }
-        picker.groupDateUnitChanged = { [weak self] unit in self?.setGroupDateUnit(unit) }
+        picker.groupDirectionChanged = { [weak self] direction in if let self, self.isCurrentCommand(identity) { self.setGroupDirection(direction) } }
+        picker.groupDateUnitChanged = { [weak self] unit in if let self, self.isCurrentCommand(identity) { self.setGroupDateUnit(unit) } }
         picker.choose = { [weak self] raw in
-            guard let self, let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
+            guard let self, self.isCurrentCommand(identity), let mode = FileBrowser.ViewMode(rawValue: raw) else { return }
             self.setAdaptiveLayout(false, folder: self.commandLocation)
             self.commandBrowser.viewMode = mode; FolderAppearance.apply(to: self.commandBrowser, folder: self.commandLocation); self.validateCommands(); self.rememberFolderLayout(); self.application.saveSession()
         }
-        picker.resize = { [weak self] size in self?.commandBrowser.iconSize = CGFloat(size); self?.rememberFolderLayout(); self?.application.saveSession() }
-        picker.toggleHidden = { [weak self] in self?.toggleHidden(nil) }
-        picker.toggleExtensions = { [weak self] in self?.toggleExtensions(nil) }
+        picker.resize = { [weak self] size in
+            guard let self, self.isCurrentCommand(identity) else { return }
+            self.commandBrowser.iconSize = CGFloat(size); self.rememberFolderLayout(); self.application.saveSession()
+        }
+        picker.toggleHidden = { [weak self] in if let self, self.isCurrentCommand(identity) { self.toggleHidden(nil) } }
+        picker.toggleExtensions = { [weak self] in if let self, self.isCurrentCommand(identity) { self.toggleExtensions(nil) } }
         picker.toggleAdaptive = { [weak self] in
-            guard let self else { return }
+            guard let self, self.isCurrentCommand(identity) else { return }
             self.setAdaptiveLayout(!self.adaptiveLayoutEnabled(self.commandLocation), folder: self.commandLocation)
             self.refreshCommandPane()
         }
         return picker
     }
     @objc func showLayoutPicker(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         let popover = NSPopover(); popover.behavior = .transient; popover.contentViewController = makeLayoutPicker()
         let anchor = (sender as? NSView) ?? (sender as? NSToolbarItem)?.view ?? address
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         layoutPopover = popover
     }
     @objc func focusSearch(_ sender: Any?) { leaveCompactOverlay(); if secondaryIsActive { companion?.focusSearch() } else if history.current != nil { window?.makeFirstResponder(search.searchField) } }
-    @objc func refresh(_ sender: Any?) { if let url = history.current { navigate(url, refresh: true) } else { showHome() } }
+    @objc func refresh(_ sender: Any?) { navigate(history.location, refresh: true) }
     @objc func refreshActivePane(_ sender: Any?) {
         if secondaryIsActive { companion?.refresh() }
         else { refresh(sender) }
@@ -813,45 +1026,71 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     @objc func toggleDualPane(_ sender: Any?) {
         leaveCompactOverlay()
         if let companion {
-            companion.stop()
+            companion.closePane()
             if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
             self.companion = nil
             secondaryIsActive = false
+            updateLocationTitle()
+            application.refreshTabHeaders()
             window?.minSize = NSSize(width: 900, height: 600)
-        } else { openCompanion(history.current ?? FileManager.default.homeDirectoryForCurrentUser) }
+        } else {
+            switch history.location {
+            case .home: openCompanion(FileManager.default.homeDirectoryForCurrentUser)
+            case .folder, .scopedTag: openCompanion(history.location)
+            }
+        }
         application.saveSession()
     }
     func openCompanion(_ location: URL, restoring savedOptions: BrowseOptions? = nil) {
+        openCompanion(.folder(location), restoring: savedOptions)
+    }
+
+    func openCompanion(_ destination: NavigationHistory.Location, restoring savedOptions: BrowseOptions? = nil) {
         leaveCompactOverlay()
-        let pane = CompanionPane()
+        if let companion {
+            companion.closePane()
+            if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
+        }
+        let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch)
         if let savedOptions {
             pane.options = savedOptions
             pane.tagSelectionActive = savedOptions.tag != nil
         }
-        pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
-        pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
-        pane.browser.groupDateUnit = ExplorerSettingsValues(defaults: layoutDefaults).groupDateUnit(for: location)
-        var groupingFolder = location.standardizedFileURL
-        pane.primarySelection = { [weak self] in self?.browser.selected.map(\.url) ?? [] }
+        if let location = destination.url {
+            pane.browser.iconGrouping = ExplorerSettingsValues(defaults: layoutDefaults).grouping(for: location)
+            pane.browser.groupDirection = ExplorerSettingsValues(defaults: layoutDefaults).groupDirection(for: location)
+            pane.browser.groupDateUnit = ExplorerSettingsValues(defaults: layoutDefaults).groupDateUnit(for: location)
+        }
+        var groupingFolder = destination.url?.standardizedFileURL
+        pane.primarySelection = { [weak self] in
+            guard let self, self.history.location.scopedTag == nil, !self.isClosed else { return [] }
+            return self.browser.selected.map(\.url)
+        }
         pane.primaryLocation = { [weak self] in self?.history.current }
         pane.transfer = { [weak self] urls, destination, mode in self?.transfer(urls, to: destination, mode: mode) }
         pane.reportError = { [weak self] error in self?.showError(error) }
-        pane.changed = { [weak self] in
-            guard let self else { return }
+        pane.changed = { [weak self, weak pane] in
+            guard let self, self.companion === pane else { return }
+            self.sidebar.cancelPendingNavigation()
+            if pane?.route.scopedTag != nil { self.clearFilePresentation() }
+            self.updateLocationTitle()
+            self.application.refreshTabHeaders()
             if self.secondaryIsActive {
                 self.synchronizeSidebarSelection()
                 self.validateCommands()
             }
             self.application.saveSession()
         }
-        pane.activate = { [weak self] in
-            guard let self else { return }
+        pane.activate = { [weak self, weak pane] in
+            guard let self, self.companion === pane, !self.isClosed else { return }
             self.secondaryIsActive = true
             self.validateCommands()
         }
+        pane.scopedTagSearch.isCurrentPane = { [weak self, weak pane] in self?.secondaryIsActive == true && self?.companion === pane && self?.isClosed == false }
         pane.browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
-        pane.selectionChanged = { [weak self] entries in
-            guard let self, self.secondaryIsActive else { return }
+        pane.selectionChanged = { [weak self, weak pane] entries in
+            guard let self, self.companion === pane, !self.isClosed, self.secondaryIsActive else { return }
+            guard self.fileCommandsAllowed else { self.clearFilePresentation(); return }
             self.synchronizeSidebarSelection()
             self.inspector.update(entries); self.validateCommands()
             if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(entries) }
@@ -872,8 +1111,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let self, let pane else { return }
             self.applyAdaptiveLayout(to: pane.browser, entries: entries, folder: url)
         }
-        pane.receiveDrop = { [weak self] urls, destination, flags, mask in
-            guard let self else { return false }
+        pane.receiveDrop = { [weak self, weak pane] urls, destination, flags, mask in
+            guard let self, let pane, self.companion === pane, pane.route.scopedTag == nil, !self.isClosed else { return false }
             return self.application.dropFiles(urls, into: self, folder: destination, modifiers: flags, sourceMask: mask)
         }
         let item = NSSplitViewItem(viewController: pane)
@@ -882,7 +1121,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         companion = pane
         window?.minSize = NSSize(width: 1100, height: 600)
         if let window, window.frame.width < 1200 { var frame = window.frame; frame.size.width = 1200; window.setFrame(frame, display: true) }
-        pane.navigate(location, refresh: savedOptions != nil)
+        pane.navigate(destination, refresh: savedOptions != nil)
     }
     @objc private func primaryBack(_ sender: Any?) { secondaryIsActive = false; goBack(sender) }
     @objc private func primaryForward(_ sender: Any?) { secondaryIsActive = false; goForward(sender) }
@@ -891,13 +1130,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if secondaryIsActive { companion?.goBack(); return }
         guard history.canGoBack else { return }
         var next = history; next.goBack()
-        if let url = next.current { navigate(url, proposedHistory: next) } else { showHome(proposedHistory: next) }
+        navigate(next.location, proposedHistory: next)
     }
     @objc func goForward(_ sender: Any?) {
         if secondaryIsActive { companion?.goForward(); return }
         guard history.canGoForward else { return }
         var next = history; next.goForward()
-        if let url = next.current { navigate(url, proposedHistory: next) } else { showHome(proposedHistory: next) }
+        navigate(next.location, proposedHistory: next)
     }
     @objc func goUp(_ sender: Any?) { if let current = commandLocation, current.path != "/" { navigateInActivePane(current.deletingLastPathComponent()) } }
     @objc func goHome(_ sender: Any?) { showHome() }
@@ -954,10 +1193,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         commandBar.isHidden = false
         commandBarHeight.constant = 40
     }
-    @objc func showDetails(_ sender: Any?) { commandBrowser.viewMode = .details; validateCommands(); rememberFolderLayout(); application.saveSession() }
-    @objc func showIcons(_ sender: Any?) { commandBrowser.viewMode = .icons; validateCommands(); rememberFolderLayout(); application.saveSession() }
-    @objc func showGallery(_ sender: Any?) { commandBrowser.viewMode = .gallery; validateCommands(); rememberFolderLayout(); application.saveSession() }
+    @objc func showDetails(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandBrowser.viewMode = .details; validateCommands(); rememberFolderLayout(); application.saveSession() }
+    @objc func showIcons(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandBrowser.viewMode = .icons; validateCommands(); rememberFolderLayout(); application.saveSession() }
+    @objc func showGallery(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandBrowser.viewMode = .gallery; validateCommands(); rememberFolderLayout(); application.saveSession() }
     @objc func changeIconGrouping(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         let grouping: FileBrowser.IconGrouping
         if let raw = sender.representedObject as? String {
             guard let value = FileBrowser.IconGrouping(rawValue: raw) else { return }
@@ -969,6 +1209,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         groupFiles(by: grouping)
     }
     @objc func changeDateGrouping(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         guard let selection = sender.representedObject as? [String: String],
               let raw = selection["group"], let grouping = FileGrouping(rawValue: raw), grouping.isDate,
               let rawUnit = selection["unit"], let unit = FileGroupDateUnit(rawValue: rawUnit) else { return }
@@ -976,22 +1217,26 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         groupFiles(by: grouping)
     }
     @objc func changeGroupDirection(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         guard let raw = sender.representedObject as? String, let direction = FileGroupDirection(rawValue: raw) else { return }
         setGroupDirection(direction)
     }
     private func setGroupDirection(_ direction: FileGroupDirection) {
+        guard fileCommandsAllowed, commandLocation != nil else { return }
         guard commandBrowser.iconGrouping != .none else { return }
         commandBrowser.groupDirection = direction
         validateCommands(); application.saveSession()
         ExplorerSettingsValues(defaults: layoutDefaults).saveGrouping(from: commandBrowser, folder: commandLocation)
     }
     private func groupFiles(by grouping: FileBrowser.IconGrouping) {
+        guard fileCommandsAllowed, commandLocation != nil else { return }
         commandBrowser.iconGrouping = grouping
         if ![.icons, .list, .tiles].contains(commandBrowser.viewMode) { commandBrowser.viewMode = .icons }
         validateCommands(); application.saveSession()
         ExplorerSettingsValues(defaults: layoutDefaults).saveGrouping(from: commandBrowser, folder: commandLocation)
     }
     private func setGroupDateUnit(_ unit: FileGroupDateUnit) {
+        guard fileCommandsAllowed, commandLocation != nil else { return }
         guard commandBrowser.iconGrouping.isDate else { return }
         commandBrowser.groupDateUnit = unit
         validateCommands(); application.saveSession()
@@ -999,13 +1244,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func connectToServer(_ sender: Any?) { HomeLocations.connect(from: window) }
     func refreshCommandPane() { if secondaryIsActive { companion?.refresh() } else { refresh(nil) } }
-    @objc func selectAllItems(_ sender: Any?) { commandBrowser.select(urls: commandBrowser.entries.map(\.url)) }
+    @objc func selectAllItems(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandBrowser.select(urls: commandBrowser.entries.map(\.url)) }
     @objc func invertSelection(_ sender: Any?) {
-        let selected = Set(commandBrowser.selected.map(\.url))
+        guard fileCommandsAllowed else { return }
+        let selected = Set(commandSelection.map(\.url))
         commandBrowser.select(urls: commandBrowser.entries.map(\.url).filter { !selected.contains($0) })
     }
-    @objc func clearSelection(_ sender: Any?) { commandBrowser.select(urls: []) }
+    @objc func clearSelection(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandBrowser.select(urls: []) }
     @objc func clearFilters(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         commandOptions.kind = .all
         commandOptions.modifiedWithinDays = nil
         commandOptions.tag = nil
@@ -1015,26 +1262,28 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         synchronizeSidebarSelection()
         refreshCommandPane()
     }
-    @objc func toggleHidden(_ sender: Any?) { commandOptions.showHidden.toggle(); UserDefaults.standard.set(commandOptions.showHidden, forKey: "showHiddenFiles"); refreshCommandPane() }
-    @objc func toggleFoldersFirst(_ sender: Any?) { commandOptions.foldersFirst.toggle(); refreshCommandPane() }
-    @objc func toggleDescending(_ sender: Any?) { commandOptions.ascending.toggle(); refreshCommandPane() }
-    @objc func toggleCompact(_ sender: Any?) { let compact = browser.table.rowHeight != 23; browser.table.rowHeight = compact ? 23 : 30; UserDefaults.standard.set(compact, forKey: "compactRows") }
+    @objc func toggleHidden(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandOptions.showHidden.toggle(); UserDefaults.standard.set(commandOptions.showHidden, forKey: "showHiddenFiles"); refreshCommandPane() }
+    @objc func toggleFoldersFirst(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandOptions.foldersFirst.toggle(); refreshCommandPane() }
+    @objc func toggleDescending(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandOptions.ascending.toggle(); refreshCommandPane() }
+    @objc func toggleCompact(_ sender: Any?) { guard fileCommandsAllowed else { return }; let compact = browser.table.rowHeight != 23; browser.table.rowHeight = compact ? 23 : 30; UserDefaults.standard.set(compact, forKey: "compactRows") }
     @objc func toggleExtensions(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "hideExtensions"), forKey: "hideExtensions")
         for controller in application.controllers { controller.browser.refreshLabels(application: application); controller.companion?.browser.refreshLabels(application: application) }
     }
     @objc func changeSort(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         guard let raw = sender.representedObject as? String, let field = SortField(rawValue: raw) else { return }
         commandOptions.sort = field
         rememberFolderLayout()
         refreshCommandPane()
     }
-    @objc func toggleRecursive(_ sender: Any?) { commandOptions.recursive.toggle(); refreshCommandPane() }
-    @objc func changeKind(_ sender: NSMenuItem) { commandOptions.kind = KindFilter.allCases[sender.tag]; refreshCommandPane() }
-    @objc func changeDateFilter(_ sender: NSMenuItem) { commandOptions.modifiedWithinDays = sender.tag == 0 ? nil : sender.tag; refreshCommandPane() }
+    @objc func toggleRecursive(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandOptions.recursive.toggle(); refreshCommandPane() }
+    @objc func changeKind(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; commandOptions.kind = KindFilter.allCases[sender.tag]; refreshCommandPane() }
+    @objc func changeDateFilter(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; commandOptions.modifiedWithinDays = sender.tag == 0 ? nil : sender.tag; refreshCommandPane() }
     @objc func pinFolder(_ sender: Any?) { if let current = commandLocation { application.pin(current) } }
     @objc func unpinFolder(_ sender: Any?) { if let current = commandLocation { application.unpin(current) } }
-    @objc func showPackageContents(_ sender: Any?) { if let entry = commandBrowser.selected.first, entry.isPackage { navigateInActivePane(entry.url) } }
+    @objc func showPackageContents(_ sender: Any?) { guard fileCommandsAllowed else { return }; if let entry = commandSelection.first, entry.isPackage { navigateInActivePane(entry.url) } }
 
     @objc func openFolder(_ sender: Any?) {
         let panel = NSOpenPanel()
@@ -1046,6 +1295,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     func open(_ entry: FileEntry) {
+        guard fileCommandsAllowed, commandBrowser.entries.contains(where: { $0.url == entry.url }) || commandSelection.contains(where: { $0.url == entry.url }) else { return }
         if entry.canBrowse { navigateInActivePane(entry.url) }
         else if NSWorkspace.shared.open(entry.url) { application.recordRecent(entry.url) }
         else { showError(NSError(domain: "MacExplorer", code: 1, userInfo: [NSLocalizedDescriptionKey: "No application could open \(entry.name). Use Open With to choose one."])) }
@@ -1053,22 +1303,27 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func navigateInActivePane(_ url: URL) {
         if secondaryIsActive, let companion { companion.navigate(url) } else { navigate(url) }
     }
-    @objc func openSelection(_ sender: Any?) { commandBrowser.selected.forEach { open($0) } }
-    @objc func revealInFinder(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting(commandBrowser.selected.map(\.url)) }
+    @objc func openSelection(_ sender: Any?) { guard fileCommandsAllowed else { return }; commandSelection.forEach { open($0) } }
+    @objc func revealInFinder(_ sender: Any?) { guard fileCommandsAllowed else { return }; NSWorkspace.shared.activateFileViewerSelecting(commandSelection.map(\.url)) }
     @objc func copyPath(_ sender: Any?) {
-        let paths = commandBrowser.selected.isEmpty ? [commandLocation?.path].compactMap { $0 } : commandBrowser.selected.map { $0.url.path }
+        guard fileCommandsAllowed else { return }
+        let paths = commandSelection.isEmpty ? [commandLocation?.path].compactMap { $0 } : commandSelection.map { $0.url.path }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
     @objc func openTerminal(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         openTerminalApplication(application.terminalURL)
     }
     @objc func shareItems(_ sender: Any?) {
-        guard !commandBrowser.selected.isEmpty else { return }
-        NSSharingServicePicker(items: commandBrowser.selected.map(\.url)).show(relativeTo: commandBrowser.view.bounds, of: commandBrowser.view, preferredEdge: .minY)
+        guard fileCommandsAllowed else { return }
+        guard !commandSelection.isEmpty else { return }
+        NSSharingServicePicker(items: commandSelection.map(\.url)).show(relativeTo: commandBrowser.view.bounds, of: commandBrowser.view, preferredEdge: .minY)
     }
 
     func promptName(_ title: String, initial: String, submit: @escaping (String) -> Void) {
+        guard fileCommandsAllowed else { return }
+        let identity = commandIdentity
         let alert = NSAlert()
         alert.messageText = title
         alert.addButton(withTitle: "Save")
@@ -1078,11 +1333,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         field.setAccessibilityLabel("Name")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window!) { response in if response == .alertFirstButtonReturn { submit(field.stringValue) } }
+        fileCommandSheet(alert, window!) { [weak self] response in
+            guard response == .alertFirstButtonReturn, self?.isCurrentCommand(identity) == true else { return }
+            submit(field.stringValue)
+        }
         field.selectText(nil)
     }
 
     @objc func newFile(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         let template = (sender as? NSMenuItem)?.representedObject as? FileTemplate ?? .text
         guard let current = commandLocation, !application.isOperating else { return }
         promptName("New \(template.rawValue)", initial: template.filename) { [weak self] name in
@@ -1103,21 +1362,24 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func refreshGit(_ sender: Any?) {
         guard let folder = history.current, gitTask == nil, !application.ejecting.contains(where: { folder.isWithin($0) }) else { return }
+        let identity = UUID()
+        gitRequestIdentity = identity
         gitTask = Task { [weak self, gitReader] in
-            defer { self?.gitTask = nil }
+            defer { if self?.gitRequestIdentity == identity { self?.gitTask = nil } }
             do {
                 let snapshot = try await gitReader.inspect(folder)
-                guard !Task.isCancelled, let self, self.history.current == folder else { return }
+                guard !Task.isCancelled, let self, self.gitRequestIdentity == identity, self.history.current == folder else { return }
                 self.gitSnapshot = snapshot
                 self.address.updateGit(snapshot)
                 self.browser.updateGit(snapshot)
                 self.inspector.update(self.browser.selected, git: snapshot)
             } catch {
-                if !Task.isCancelled, let self, self.history.current == folder { self.address.updateGit(nil, error: error.localizedDescription) }
+                if !Task.isCancelled, let self, self.gitRequestIdentity == identity, self.history.current == folder { self.address.updateGit(nil, error: error.localizedDescription) }
             }
         }
     }
     @objc func newFolder(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         guard let current = commandLocation, !application.isOperating else { return }
         promptName("New Folder", initial: "Untitled Folder") { [weak self] name in
             guard let self else { return }
@@ -1128,8 +1390,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func renameItem(_ sender: Any?) {
-        guard commandBrowser.selected.count == 1, !application.isOperating else { return }
-        let item = commandBrowser.selected[0]
+        guard fileCommandsAllowed else { return }
+        guard commandSelection.count == 1, !application.isOperating else { return }
+        let item = commandSelection[0]
         promptName("Rename \(item.name)", initial: item.name) { [weak self] name in
             guard let self else { return }
             self.application.runOperation { [weak self, operations = self.application.operations] in
@@ -1139,27 +1402,30 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func copy(_ sender: Any?) {
-        let urls = commandBrowser.selected.map(\.url)
+        guard fileCommandsAllowed else { return }
+        let urls = commandSelection.map(\.url)
         guard !urls.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
         application.cutPasteboardChange = nil
         validateCommands()
     }
-    @objc func cut(_ sender: Any?) { copy(sender); application.cutPasteboardChange = NSPasteboard.general.changeCount }
-    @objc func paste(_ sender: Any?) { paste(move: application.cutPasteboardChange == NSPasteboard.general.changeCount) }
-    @objc func movePastedItems(_ sender: Any?) { paste(move: true) }
+    @objc func cut(_ sender: Any?) { guard fileCommandsAllowed else { return }; copy(sender); application.cutPasteboardChange = NSPasteboard.general.changeCount }
+    @objc func paste(_ sender: Any?) { guard fileCommandsAllowed else { return }; paste(move: application.cutPasteboardChange == NSPasteboard.general.changeCount) }
+    @objc func movePastedItems(_ sender: Any?) { guard fileCommandsAllowed else { return }; paste(move: true) }
     private func paste(move: Bool) {
+        guard fileCommandsAllowed else { return }
         guard let current = commandLocation, let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return }
         transfer(urls, to: current, mode: move ? .move : .copy)
     }
     @objc func duplicateItems(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         guard let current = commandLocation else { return }
-        transfer(commandBrowser.selected.map(\.url), to: current, mode: .copy, keepBoth: true)
+        transfer(commandSelection.map(\.url), to: current, mode: .copy, keepBoth: true)
     }
 
     func transfer(_ urls: [URL], to destination: URL, mode: TransferMode, keepBoth: Bool = false) {
-        guard !urls.isEmpty, !application.isOperating else { return }
+        guard fileCommandsAllowed, !urls.isEmpty, !application.isOperating else { return }
         let application = application
         application.runOperation { [weak self, operations = application.operations] in
             let result = try await operations.transfer(urls, to: destination, mode: mode, collision: { [weak self] source, target in
@@ -1186,15 +1452,17 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func trashItems(_ sender: Any?) {
-        let urls = commandBrowser.selected.map(\.url)
+        guard fileCommandsAllowed else { return }
+        let urls = commandSelection.map(\.url)
         guard !urls.isEmpty, !application.isOperating else { return }
         let alert = NSAlert()
+        let identity = commandIdentity
         alert.messageText = "Move \(urls.count) \(urls.count == 1 ? "item" : "items") to Trash?"
         alert.informativeText = urls.map(\.lastPathComponent).joined(separator: "\n")
         alert.addButton(withTitle: "Move to Trash")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window!) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        fileCommandSheet(alert, window!) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, self.isCurrentCommand(identity) else { return }
             let application = self.application
             application.runOperation { [operations = application.operations] in
                 let result = try await operations.trash(urls)
@@ -1205,6 +1473,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func undoOperation(_ sender: Any?) {
+        guard fileCommandsAllowed else { return }
         guard let actions = application.undoStack.last, !application.isOperating else { return }
         let application = application
         application.runOperation { [operations = application.operations] in
@@ -1214,7 +1483,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func showActivity(_ sender: Any?) { application.showActivity(sender) }
     @objc func quickLook(_ sender: Any?) {
-        quickLookURLs = commandBrowser.selected.map(\.url)
+        guard fileCommandsAllowed else { return }
+        quickLookURLs = commandSelection.map(\.url)
         guard !quickLookURLs.isEmpty else { return }
         let panel = QLPreviewPanel.shared()!
         panel.dataSource = self
@@ -1225,17 +1495,19 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     @objc func arrangePanesHorizontally(_ sender: Any?) { paneSplit.splitView.isVertical = false; application.saveSession() }
     @objc func arrangePanesVertically(_ sender: Any?) { paneSplit.splitView.isVertical = true; application.saveSession() }
     @objc func swapPanes(_ sender: Any?) {
-        guard let companion, let other = companion.location else { return }
-        let current = history.current
+        guard let companion else { return }
+        let other = companion.route
+        let current = history.location
         let options = self.options
         let mode = browser.viewMode
         self.options = companion.options; browser.viewMode = companion.browser.viewMode
         companion.options = options; companion.browser.viewMode = mode
         navigate(other)
-        if let current { companion.navigate(current) }
+        companion.navigate(current)
     }
     @objc func openFolderInPane(_ sender: Any?) {
-        guard let entry = commandBrowser.selected.first, entry.canBrowse else { return }
+        guard fileCommandsAllowed else { return }
+        guard let entry = commandSelection.first, entry.canBrowse else { return }
         if companion == nil { openCompanion(entry.url) } else { companion?.navigate(entry.url) }
     }
     func showPaneDrop(at screenPoint: NSPoint) {
@@ -1262,8 +1534,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let x = point.x / max(1, paneSplit.view.bounds.width)
         let y = point.y / max(1, paneSplit.view.bounds.height)
         let side = min(x, 1 - x) < min(y, 1 - y)
-        if companion == nil { openCompanion(source.history.current ?? FileManager.default.homeDirectoryForCurrentUser) }
-        else { companion?.navigate(source.history.current ?? FileManager.default.homeDirectoryForCurrentUser) }
+        if companion == nil { openCompanion(source.history.location) }
+        else { companion?.navigate(source.history.location) }
         companion?.options = source.options
         companion?.browser.viewMode = source.browser.viewMode
         paneSplit.splitView.isVertical = side
@@ -1272,9 +1544,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if source !== self { source.window?.performClose(nil) }
         window?.makeKeyAndOrderFront(nil); application.saveSession()
     }
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { fileCommandsAllowed }
     nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated { panel.dataSource = self; panel.delegate = self }
+        MainActor.assumeIsolated { if fileCommandsAllowed { panel.dataSource = self; panel.delegate = self } }
     }
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil }
@@ -1284,14 +1556,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     func showError(_ error: Error) { NSAlert(error: error).beginSheetModal(for: window!) }
     func validateCommands() {
-        commandBar?.update(hasLocation: commandLocation != nil, selectionCount: commandBrowser.selected.count,
+        commandBar?.update(hasLocation: commandLocation != nil, selectionCount: commandSelection.count,
                            canPaste: NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]),
                            isOperating: application.isOperating || !application.ejecting.isEmpty)
 
     }
     private func canPerform(_ action: Selector?) -> Bool {
+        if commandRoute.scopedTag != nil {
+            let routeActions: Set<Selector> = [#selector(goBack(_:)), #selector(goForward(_:)), #selector(goHome(_:)),
+                #selector(refresh(_:)), #selector(refreshActivePane(_:)), #selector(editAddress(_:)), #selector(openFolder(_:)),
+                #selector(showCommandPalette(_:)), #selector(toggleDualPane(_:)), #selector(swapPanes(_:)),
+                #selector(arrangePanesHorizontally(_:)), #selector(arrangePanesVertically(_:)),
+                #selector(toggleSidebar(_:)), #selector(toggleInspector(_:)), #selector(togglePreviewPane(_:)),
+                #selector(toggleCompactOverlay(_:)), #selector(showActivity(_:)), #selector(customizeToolbar(_:)), #selector(connectToServer(_:))]
+            guard let action, routeActions.contains(action) else { return false }
+        }
         if action == #selector(toggleCompactOverlay(_:)) { return window?.styleMask.contains(.fullScreen) == false }
-        let selected = commandBrowser.selected
+        let selected = commandSelection
         let current = commandLocation
         let operating = application.isOperating || !application.ejecting.isEmpty
         switch action {
@@ -1368,6 +1649,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         return canPerform(item.action)
     }
     func windowDidBecomeKey(_ notification: Notification) {
+        if commandRoute.scopedTag != nil { clearFilePresentation() }
         application.hideOtherTabs(in: group, except: window!)
         validateCommands()
         application.refreshTabHeaders()
@@ -1385,5 +1667,25 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func windowWillEnterFullScreen(_ notification: Notification) { leaveCompactOverlay() }
     func windowDidEnterFullScreen(_ notification: Notification) { updateChromeAlignment() }
     func windowDidExitFullScreen(_ notification: Notification) { updateChromeAlignment(); application.saveSession() }
-    func windowWillClose(_ notification: Notification) { address.cancelPendingWork(); companion?.stop(); headerTabs.stopTracking(); listingTask?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; searchTask?.cancel(); gitTask?.cancel(); gitTimer?.invalidate(); watcher?.cancel(); watcher = nil; application.remove(self) }
+    func windowWillClose(_ notification: Notification) {
+        guard !isClosed else { return }
+        isClosed = true
+        navigationIdentity = UUID()
+        scopedTagSearch.stop()
+        clearFilePresentation()
+        address.cancelPendingWork()
+        sidebar.cancelPendingNavigation()
+        companion?.closePane()
+        headerTabs.stopTracking()
+        listingTask?.cancel()
+        generation = UUID()
+        watcherGeneration = UUID()
+        watcherLocation = nil
+        searchTask?.cancel()
+        gitTask?.cancel()
+        gitTimer?.invalidate()
+        watcher?.cancel()
+        watcher = nil
+        application.remove(self)
+    }
 }

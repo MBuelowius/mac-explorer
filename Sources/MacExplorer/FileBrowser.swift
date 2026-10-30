@@ -291,6 +291,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
     let home = HomeView()
     private(set) var showingHome = false
+    private(set) var isSuspended = false
     var entries: [FileEntry] = []
     var selectionChanged: (([FileEntry]) -> Void)?
     var open: ((FileEntry) -> Void)?
@@ -314,7 +315,41 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         formatter.doesRelativeDateFormatting = true
         return formatter
     }()
-    var selected: [FileEntry] { showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
+    var selected: [FileEntry] { isSuspended ? [] : showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
+
+    func suspendFolderSurface() {
+        loadViewIfNeeded()
+        isSuspended = true
+        springTask?.cancel()
+        springTask = nil
+        springFolder = nil
+        directoryURL = nil
+        pendingDirectory = nil
+        columnSelection = nil
+        selectedIDs = []
+        entries = []
+        git = nil
+        showingHome = false
+        for column in columnHistory { column.browser.suspendFolderSurface() }
+        removeHistoryColumns(from: 0)
+        func cancelThumbnails(in view: NSView) {
+            (view as? FileThumbnail)?.cancel()
+            for child in view.subviews { cancelThumbnails(in: child) }
+        }
+        cancelThumbnails(in: view)
+        galleryPreview.clearPreview()
+        rebuildIconSections()
+        table.reloadData()
+        collection.reloadData()
+        synchronizeSelection()
+        view.isHidden = true
+        selectionChanged?([])
+    }
+
+    func resumeFolderSurface() {
+        isSuspended = false
+        view.isHidden = false
+    }
 
     override func loadView() {
         let surface = BrowserSurface()
@@ -519,11 +554,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     private func updateGalleryPreview() {
-        if viewMode == .gallery, !showingHome { galleryPreview.display(selected) }
+        if !isSuspended, viewMode == .gallery, !showingHome { galleryPreview.display(selected) }
         else { galleryPreview.clearPreview() }
     }
 
     func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil) {
+        guard !isSuspended else { return }
         let restoreFocus = showingHome && (view.window?.firstResponder as? NSView)?.isDescendant(of: home.view) == true
         let nextDirectory = directory ?? pendingDirectory ?? entries.first?.url.deletingLastPathComponent()
         if viewMode == .columns, let nextDirectory, let current = directoryURL, current != nextDirectory {
@@ -586,6 +622,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func displayHome(application: ExplorerApp) {
+        guard !isSuspended else { return }
         let responder = view.window?.firstResponder as? NSView
         let restoreFocus = responder === table || responder === collection || responder?.isDescendant(of: columnsStack) == true
         showingHome = true

@@ -5,6 +5,7 @@ import Darwin
 @MainActor
 final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     var controllers: [ExplorerWindow] = []
+    var windowFactory: (SavedTab?) -> ExplorerWindow = { ExplorerWindow(saved: $0) }
     private(set) var selectedTabs: [UUID: UUID] = [:]
     private(set) var activeTabID: UUID?
     let operations: FileOperations
@@ -247,7 +248,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func addWindow(saved: SavedTab?, tab: Bool, restoring: Bool = false) {
         let previous = active
-        let controller = ExplorerWindow(saved: saved)
+        let controller = windowFactory(saved)
         if restoring, let restored = saved?.group { controller.group = restored }
         else if tab, let previous { controller.group = previous.group }
         let defaults = UserDefaults.standard
@@ -256,7 +257,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             controllers.insert(controller, at: index + 1)
         } else { controllers.append(controller) }
         if !restoring, defaults.bool(forKey: "alwaysOpenDualPane"), controller.companion == nil {
-            controller.openCompanion(controller.history.current ?? FileManager.default.homeDirectoryForCurrentUser)
+            let destination = controller.history.location == .home
+                ? NavigationHistory.Location.folder(FileManager.default.homeDirectoryForCurrentUser) : controller.history.location
+            controller.openCompanion(destination)
         }
         if tab, let previous, !restoring || previous.group == controller.group {
             let previousWindow = previous.window as! FilesWindow
@@ -273,7 +276,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func restoreSession(_ tabs: [SavedTab]) {
         var restored: [(tab: SavedTab, controller: ExplorerWindow)] = []
         for tab in tabs.prefix(20) {
-            let controller = ExplorerWindow(saved: tab)
+            let controller = windowFactory(tab)
             controller.group = tab.group ?? restored.last?.controller.group ?? controller.group
             controllers.append(controller)
             restored.append((tab, controller))
@@ -507,7 +510,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
     @discardableResult func dropFiles(_ urls: [URL], into controller: ExplorerWindow, folder: URL, modifiers: NSEvent.ModifierFlags, sourceMask: NSDragOperation) -> Bool {
-        guard !isOperating, ejecting.isEmpty, !urls.isEmpty else { return false }
+        guard controller.fileCommandsAllowed, !isOperating, ejecting.isEmpty, !urls.isEmpty else { return false }
         let volume = try? folder.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
         let sameVolume = volume != nil && urls.allSatisfy { (try? $0.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject) == volume }
         let mode: TransferMode = modifiers.contains(.option) || !sourceMask.contains(.move) ? .copy : modifiers.contains(.command) || sameVolume ? .move : .copy
@@ -520,11 +523,11 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
     func recordRecent(_ url: URL) {
         UserDefaults.standard.set(Array(([url] + recent.filter { $0 != url }).prefix(30)).map(\.path), forKey: "recent")
-        controllers.filter { $0.history.current == nil }.forEach { $0.browser.displayHome(application: self) }
+        controllers.filter { $0.history.location == .home }.forEach { $0.browser.displayHome(application: self) }
     }
     func clearRecent() {
         UserDefaults.standard.removeObject(forKey: "recent")
-        controllers.filter { $0.history.current == nil }.forEach { $0.browser.displayHome(application: self) }
+        controllers.filter { $0.history.location == .home }.forEach { $0.browser.displayHome(application: self) }
     }
 
     func refreshLocations() {

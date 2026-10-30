@@ -111,8 +111,20 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     }
     var jumpHistory: ((NavigationHistory, NavigationHistory.Direction, Int) -> Void)?
     var invalid: ((Error) -> Void)?
+    private(set) var scopedTag: ScopedTagLocation?
+
+    func display(_ location: NavigationHistory.Location) {
+        cancelPendingWork()
+        scopedTag = location.scopedTag
+        current = location.url
+        childFolders = [:]
+        folderErrors = [:]
+        rebuildBreadcrumbs()
+        finish()
+    }
     var current: URL? {
         didSet {
+            if current != nil { scopedTag = nil }
             if oldValue?.path != current?.path {
                 cancelPendingWork()
                 childFolders = [:]
@@ -299,7 +311,12 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         laidOutWidth = -1
         parents.isHidden = true
         crumbs.addArrangedSubview(parents)
-        if let current {
+        if let scope = scopedTag {
+            let label = NSTextField(labelWithString: scope.title)
+            label.toolTip = scope.scopeDescription
+            label.setAccessibilityLabel(scope.scopeDescription)
+            crumbs.addArrangedSubview(label)
+        } else if let current {
             for url in NavigationHistory.ancestors(of: current) {
                 let title = application.locationTitle(for: url)
                 let name = BreadcrumbButton(title: title, target: self, action: #selector(openCrumb(_:)))
@@ -411,11 +428,12 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
             switch entry.location {
             case .home: title = "Home"; symbol = "house"
             case .folder(let url): title = application.locationTitle(for: url); symbol = "folder"
+            case .scopedTag(let scope): title = scope.title; symbol = "tag"
             }
             let item = NSMenuItem(title: title, action: #selector(chooseHistory(_:)), keyEquivalent: "")
             item.target = self
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.toolTip = entry.location.url?.path ?? "Home"
+            item.toolTip = entry.location.scopedTag?.scopeDescription ?? entry.location.url?.path ?? "Home"
             item.representedObject = HistoryJump(snapshot: snapshot, direction: direction, distance: entry.distance)
             menu.addItem(item)
         }
@@ -582,6 +600,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         openBreadcrumb(sender.url, activation: sender.activation)
     }
     func openBreadcrumb(_ url: URL, activation: BreadcrumbActivation) {
+        guard scopedTag == nil else { return }
         guard url.standardizedFileURL.path != current?.standardizedFileURL.path else { return }
         switch activation {
         case .currentPane: navigate?(url)
@@ -639,6 +658,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
         completionTask?.cancel()
         let text = editor.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("?") {
+            guard scopedTag == nil else { invalid?(OmnibarInputError.searchUnavailable); return }
             let query = String(text.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else { invalid?(OmnibarInputError.emptyQuery); return }
             guard let search else { invalid?(OmnibarInputError.searchUnavailable); return }

@@ -1,5 +1,47 @@
 import Foundation
 
+public struct ScopedTagLocation: Equatable, Sendable, Codable {
+    public let tag: String
+    public let roots: [URL]
+
+    public init(tag: String, roots: [URL]) throws {
+        var validation = ScopedTagResults()
+        try validation.begin(tag: tag, roots: roots)
+        for root in roots where root.path.contains("\0") { throw ScopedTagResults.ValidationError.invalidRoot(root) }
+        self.tag = tag
+        self.roots = Array(Set(roots.map { root in
+            var components: [Substring] = []
+            for part in root.path.split(separator: "/") {
+                if part == ".." { if !components.isEmpty { components.removeLast() } }
+                else if part != "." { components.append(part) }
+            }
+            return URL(fileURLWithPath: "/" + components.joined(separator: "/"), isDirectory: true)
+        }))
+            .sorted { $0.absoluteString < $1.absoluteString }
+    }
+
+    private enum CodingKeys: String, CodingKey { case tag, rootPaths }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let tag = try values.decode(String.self, forKey: .tag)
+        let paths = try values.decode([String].self, forKey: .rootPaths)
+        guard paths.allSatisfy({ $0.hasPrefix("/") && !$0.contains("\0") }) else {
+            throw DecodingError.dataCorruptedError(forKey: .rootPaths, in: values, debugDescription: "Scope roots must be absolute local paths.")
+        }
+        try self.init(tag: tag, roots: paths.map { URL(fileURLWithPath: $0, isDirectory: true) })
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(tag, forKey: .tag)
+        try values.encode(roots.map(\.path), forKey: .rootPaths)
+    }
+
+    public var title: String { "Tag: " + tag }
+    public var scopeDescription: String { ([title] + roots.map(\.path)).joined(separator: "\n") }
+}
+
 public struct NavigationHistory: Equatable, Sendable {
     public enum Direction: Equatable, Sendable {
         case back, forward
@@ -8,7 +50,9 @@ public struct NavigationHistory: Equatable, Sendable {
     public enum Location: Equatable, Sendable {
         case home
         case folder(URL)
+        case scopedTag(ScopedTagLocation)
         public var url: URL? { if case .folder(let url) = self { url } else { nil } }
+        public var scopedTag: ScopedTagLocation? { if case .scopedTag(let scope) = self { scope } else { nil } }
     }
 
     public struct Entry: Equatable, Sendable {
@@ -28,6 +72,7 @@ public struct NavigationHistory: Equatable, Sendable {
         switch initialLocation {
         case .home: location = .home
         case .folder(let url): location = .folder(url.standardizedFileURL)
+        case .scopedTag: location = initialLocation
         }
     }
 
@@ -54,7 +99,8 @@ public struct NavigationHistory: Equatable, Sendable {
 
     public mutating func visitHome() { visit(.home) }
 
-    private mutating func visit(_ destination: Location) {
+    public mutating func visit(_ destination: Location) {
+        let destination = destination.url.map { Location.folder($0.standardizedFileURL) } ?? destination
         guard location != destination else { return }
         previous.append(location)
         location = destination
@@ -95,6 +141,11 @@ public struct NavigationHistory: Equatable, Sendable {
 }
 
 public struct SavedTab: Codable, Sendable {
+    public var scopedTag: ScopedTagLocation? = nil
+    public var companionScopedTag: ScopedTagLocation? = nil
+    public var companionIsHome: Bool? = nil
+    public private(set) var scopedTagRestorationError: String? = nil
+    public private(set) var companionScopedTagRestorationError: String? = nil
     public var path: String?
     public var options: BrowseOptions
     public var icons: Bool
@@ -122,6 +173,7 @@ public struct SavedTab: Codable, Sendable {
         case groupDirection, companionGroupDirection, paneVertical, windowFrame
         case groupDateUnit, companionGroupDateUnit
         case isSelected, isActive, isMiniaturized
+        case scopedTag, companionScopedTag, companionIsHome
     }
 
     public init(from decoder: Decoder) throws {
@@ -131,6 +183,13 @@ public struct SavedTab: Codable, Sendable {
         icons = try values.decode(Bool.self, forKey: .icons)
         group = try values.decodeIfPresent(UUID.self, forKey: .group)
         companionPath = try values.decodeIfPresent(String.self, forKey: .companionPath)
+        companionIsHome = try? values.decodeIfPresent(Bool.self, forKey: .companionIsHome)
+        do { scopedTag = try values.decodeIfPresent(ScopedTagLocation.self, forKey: .scopedTag) }
+        catch { scopedTagRestorationError = "The saved tag search could not be restored. Choose Find in Folders again." }
+        do { companionScopedTag = try values.decodeIfPresent(ScopedTagLocation.self, forKey: .companionScopedTag) }
+        catch { companionScopedTagRestorationError = "The second pane’s saved tag search could not be restored. Choose Find in Folders again." }
+        if scopedTag != nil || scopedTagRestorationError != nil { path = nil }
+        if companionScopedTag != nil || companionScopedTagRestorationError != nil { companionPath = nil }
         viewMode = try values.decodeIfPresent(String.self, forKey: .viewMode)
         iconGrouping = try values.decodeIfPresent(String.self, forKey: .iconGrouping)
         iconSize = try values.decodeIfPresent(Double.self, forKey: .iconSize)
@@ -151,12 +210,45 @@ public struct SavedTab: Codable, Sendable {
         isMiniaturized = try? values.decodeIfPresent(Bool.self, forKey: .isMiniaturized)
     }
 
-    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil, isSelected: Bool? = nil, isActive: Bool? = nil, isMiniaturized: Bool? = nil, groupDateUnit: String? = nil, companionGroupDateUnit: String? = nil) {
-        self.path = path
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(scopedTag == nil && scopedTagRestorationError == nil ? path : nil, forKey: .path)
+        try values.encodeIfPresent(companionScopedTag == nil && companionScopedTagRestorationError == nil ? companionPath : nil, forKey: .companionPath)
+        try values.encode(options, forKey: .options)
+        try values.encode(icons, forKey: .icons)
+        try values.encodeIfPresent(group, forKey: .group)
+        try values.encodeIfPresent(viewMode, forKey: .viewMode)
+        try values.encodeIfPresent(iconGrouping, forKey: .iconGrouping)
+        try values.encodeIfPresent(iconSize, forKey: .iconSize)
+        try values.encodeIfPresent(companionViewMode, forKey: .companionViewMode)
+        try values.encodeIfPresent(companionOptions, forKey: .companionOptions)
+        try values.encodeIfPresent(companionIconSize, forKey: .companionIconSize)
+        try values.encodeIfPresent(companionIconGrouping, forKey: .companionIconGrouping)
+        try values.encodeIfPresent(groupDirection, forKey: .groupDirection)
+        try values.encodeIfPresent(companionGroupDirection, forKey: .companionGroupDirection)
+        try values.encodeIfPresent(groupDateUnit, forKey: .groupDateUnit)
+        try values.encodeIfPresent(companionGroupDateUnit, forKey: .companionGroupDateUnit)
+        try values.encodeIfPresent(paneVertical, forKey: .paneVertical)
+        try values.encodeIfPresent(windowFrame, forKey: .windowFrame)
+        try values.encodeIfPresent(isSelected, forKey: .isSelected)
+        try values.encodeIfPresent(isActive, forKey: .isActive)
+        try values.encodeIfPresent(isMiniaturized, forKey: .isMiniaturized)
+        try values.encodeIfPresent(scopedTag, forKey: .scopedTag)
+        try values.encodeIfPresent(companionScopedTag, forKey: .companionScopedTag)
+        if companionScopedTag == nil, companionPath == nil, companionIsHome == true {
+            try values.encode(true, forKey: .companionIsHome)
+        }
+    }
+
+    public init(path: String?, options: BrowseOptions, icons: Bool, group: UUID? = nil, companionPath: String? = nil, viewMode: String? = nil, iconGrouping: String? = nil, iconSize: Double? = nil, companionViewMode: String? = nil, companionOptions: BrowseOptions? = nil, companionIconSize: Double? = nil, companionIconGrouping: String? = nil, groupDirection: String? = nil, companionGroupDirection: String? = nil, paneVertical: Bool? = nil, windowFrame: String? = nil, isSelected: Bool? = nil, isActive: Bool? = nil, isMiniaturized: Bool? = nil, groupDateUnit: String? = nil, companionGroupDateUnit: String? = nil, scopedTag: ScopedTagLocation? = nil, companionScopedTag: ScopedTagLocation? = nil, companionIsHome: Bool? = nil) {
+        self.scopedTag = scopedTag
+        self.companionScopedTag = companionScopedTag
+        self.companionIsHome = companionIsHome
+        self.path = scopedTag == nil ? path : nil
         self.options = options
         self.icons = icons
         self.group = group
-        self.companionPath = companionPath
+        self.companionPath = companionScopedTag == nil ? companionPath : nil
         self.viewMode = viewMode
         self.iconGrouping = iconGrouping
         self.iconSize = iconSize

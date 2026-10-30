@@ -27,7 +27,8 @@ extension ExplorerWindow {
 
     func fileContextMenu() -> NSMenu {
         let menu = NSMenu()
-        let selected = commandBrowser.selected
+        guard fileCommandsAllowed else { return menu }
+        let selected = commandSelection
         if !selected.isEmpty {
             menu.addItem(withTitle: "Open", action: #selector(openSelection(_:)), keyEquivalent: "")
             let openWith = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
@@ -72,12 +73,12 @@ extension ExplorerWindow {
         return menu
     }
 
-    @objc func openFolderTab(_ sender: Any?) { if let folder = commandBrowser.selected.first, folder.canBrowse { application.openLocation(folder.url, tab: true) } }
-    @objc func pinSelection(_ sender: Any?) { application.insertFavorites(commandBrowser.selected.filter(\.canBrowse).map(\.url)) }
+    @objc func openFolderTab(_ sender: Any?) { guard fileCommandsAllowed else { return }; if let folder = commandSelection.first, folder.canBrowse { application.openLocation(folder.url, tab: true) } }
+    @objc func pinSelection(_ sender: Any?) { guard fileCommandsAllowed else { return }; application.insertFavorites(commandSelection.filter(\.canBrowse).map(\.url)) }
 
     func openWithMenu() -> NSMenu {
         let menu = NSMenu(title: "Open With")
-        let urls = commandBrowser.selected.map(\.url)
+        let urls = commandSelection.map(\.url)
         if let first = urls.first {
             let defaultApp = NSWorkspace.shared.urlForApplication(toOpen: first)
             let choices = NSWorkspace.shared.urlsForApplications(toOpen: first).filter { app in urls.dropFirst().allSatisfy { NSWorkspace.shared.urlsForApplications(toOpen: $0).contains(app) } }
@@ -94,8 +95,9 @@ extension ExplorerWindow {
         menu.addItem(withTitle: "Other Application…", action: #selector(openWith(_:)), keyEquivalent: "").target = self
         return menu
     }
-    @objc func openInApplication(_ sender: NSMenuItem) { launchFiles(commandBrowser.selected.map(\.url), application: sender.representedObject as! URL) }
-    private func launchFiles(_ urls: [URL], application: URL) {
+    @objc func openInApplication(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; launchFiles(commandSelection.map(\.url), application: sender.representedObject as! URL, identity: commandIdentity) }
+    private func launchFiles(_ urls: [URL], application: URL, identity: UUID) {
+        guard isCurrentCommand(identity), !urls.isEmpty else { return }
         NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init()) { [weak self] _, error in
             Task { @MainActor in
                 if let error { self?.showError(error) }
@@ -104,7 +106,9 @@ extension ExplorerWindow {
         }
     }
     @objc func openWith(_ sender: Any?) {
-        let entries = commandBrowser.selected
+        guard fileCommandsAllowed else { return }
+        let entries = commandSelection
+        let identity = commandIdentity
         guard !entries.isEmpty else { return }
         let panel = NSOpenPanel()
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -114,14 +118,14 @@ extension ExplorerWindow {
         let always = NSButton(checkboxWithTitle: "Always use this application for \(entries[0].kind) files", target: nil, action: nil)
         always.isEnabled = !entries[0].isDirectory && entries.allSatisfy { $0.typeIdentifier == entries[0].typeIdentifier }
         panel.accessoryView = always
-        panel.beginSheetModal(for: window!) { [weak self] response in
-            guard response == .OK, let app = panel.url, let self else { return }
+        fileApplicationPicker(panel, window!) { [weak self] response, selectedApplication in
+            guard response == .OK, let app = selectedApplication, let self, self.isCurrentCommand(identity) else { return }
             let urls = entries.map(\.url)
             if always.state == .on {
                 NSWorkspace.shared.setDefaultApplication(at: app, toOpenContentTypeOfFileAt: urls[0]) { error in
-                    Task { @MainActor in if let error { self.showError(error) } else { self.launchFiles(urls, application: app) } }
+                    Task { @MainActor in if let error { self.showError(error) } else { self.launchFiles(urls, application: app, identity: identity) } }
                 }
-            } else { self.launchFiles(urls, application: app) }
+            } else { self.launchFiles(urls, application: app, identity: identity) }
         }
     }
 
@@ -142,9 +146,10 @@ extension ExplorerWindow {
         menu.addItem(withTitle: "Set Preferred Terminal…", action: #selector(ExplorerApp.showSettings(_:)), keyEquivalent: "").target = application
         return menu
     }
-    @objc func openInTerminalApp(_ sender: NSMenuItem) { openTerminalApplication(sender.representedObject as! URL) }
+    @objc func openInTerminalApp(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; openTerminalApplication(sender.representedObject as! URL) }
     func openTerminalApplication(_ app: URL) {
-        let entry = commandBrowser.selected.count == 1 ? commandBrowser.selected[0] : nil
+        guard fileCommandsAllowed else { return }
+        let entry = commandSelection.count == 1 ? commandSelection[0] : nil
         guard let folder = entry.map({ $0.canBrowse ? $0.url : $0.url.deletingLastPathComponent() }) ?? commandLocation else { return }
         NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
             if let error { Task { @MainActor in self?.showError(error) } }
@@ -158,22 +163,25 @@ extension ExplorerWindow {
             item.target = self
             item.representedObject = tag
             item.image = tag.image
-            let counts = commandBrowser.selected.filter { $0.tags.contains(where: { $0.name == tag.name }) }.count
-            item.state = counts == commandBrowser.selected.count ? .on : counts > 0 ? .mixed : .off
+            let counts = commandSelection.filter { $0.tags.contains(where: { $0.name == tag.name }) }.count
+            item.state = counts == commandSelection.count ? .on : counts > 0 ? .mixed : .off
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Edit Tags…", action: #selector(editTags(_:)), keyEquivalent: "").target = self
         return menu
     }
     @objc func toggleTag(_ sender: NSMenuItem) {
+        guard fileCommandsAllowed else { return }
         let tag = sender.representedObject as! FileTag
-        let entries = commandBrowser.selected
+        let entries = commandSelection
         let remove = entries.allSatisfy { $0.tags.contains { $0.name == tag.name } }
         applyTags(entries.map { entry in (entry.url, entry.tags.filter { $0.name != tag.name } + (remove ? [] : [tag])) })
     }
     @objc func editTags(_ sender: Any?) {
-        let entries = commandBrowser.selected
+        guard fileCommandsAllowed else { return }
+        let entries = commandSelection
         guard let first = entries.first else { return }
+        let identity = commandIdentity
         let common = first.tags.filter { tag in entries.allSatisfy { $0.tags.contains { $0.name == tag.name } } }
         let alert = NSAlert()
         alert.messageText = entries.count == 1 ? "Tags for \(first.name)" : "Tags for \(entries.count) items"
@@ -185,8 +193,8 @@ extension ExplorerWindow {
         field.setAccessibilityLabel("File tags")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window!) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        fileCommandSheet(alert, window!) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, self.isCurrentCommand(identity) else { return }
             field.validateEditing()
             let names = (field.objectValue as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             let requested = names.map { name in self.application.knownTags.first { $0.name == name } ?? FileTag(name) }
@@ -194,6 +202,7 @@ extension ExplorerWindow {
         }
     }
     private func applyTags(_ changes: [(URL, [FileTag])]) {
+        guard fileCommandsAllowed, !changes.isEmpty else { return }
         application.runOperation { [application] in
             var failures: [String] = []
             for (url, tags) in changes {
@@ -203,5 +212,5 @@ extension ExplorerWindow {
             if !failures.isEmpty { throw NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: failures.joined(separator: "\n")]) }
         }
     }
-    @objc func filterTag(_ sender: NSMenuItem) { sidebar.filterTag?(sender.representedObject as? String) }
+    @objc func filterTag(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; sidebar.filterTag?(sender.representedObject as? String) }
 }

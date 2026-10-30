@@ -139,3 +139,61 @@ import Testing
     #expect(primary.location == .home)
     #expect(snapshot.entries(in: .forward).isEmpty)
 }
+
+@Test func scopedTagLocationPreservesExactTagAndNormalizesOnlyLexicalRoots() throws {
+    let scope = try ScopedTagLocation(tag: " Work * ", roots: [
+        URL(fileURLWithPath: "/z/../a/./nested/.."), URL(fileURLWithPath: "/b"),
+        URL(fileURLWithPath: "/a/"), URL(fileURLWithPath: "/../../b")
+    ])
+    #expect(scope.tag == " Work * ")
+    #expect(scope.roots.map(\.path) == ["/a", "/b"])
+    #expect(scope == (try ScopedTagLocation(tag: " Work * ", roots: Array(scope.roots.reversed()))))
+    #expect(NavigationHistory.Location.scopedTag(scope).url == nil)
+    #expect(NavigationHistory.Location.scopedTag(scope) != .home)
+}
+
+@Test(arguments: ["https://example.invalid/root", "file://remote.invalid/root", "file:///root?q=1", "file:///root#part"])
+func scopedTagLocationRejectsTheWholeScopeWhenAnyRootIsInvalid(_ invalid: String) throws {
+    let bad = try #require(URL(string: invalid))
+    #expect(throws: ScopedTagResults.ValidationError.self) {
+        try ScopedTagLocation(tag: "Work", roots: [URL(fileURLWithPath: "/valid"), bad])
+    }
+}
+
+@Test func scopedTagLocationRequiresAnExactNonemptyTagAndExplicitRoots() throws {
+    #expect(throws: ScopedTagResults.ValidationError.emptyTag) { try ScopedTagLocation(tag: "", roots: [URL(fileURLWithPath: "/a")]) }
+    #expect(throws: ScopedTagResults.ValidationError.emptyRoots) { try ScopedTagLocation(tag: "Work", roots: []) }
+    #expect(try ScopedTagLocation(tag: " ", roots: [URL(fileURLWithPath: "/")]).tag == " ")
+}
+
+@Test(arguments: [false, true])
+func scopedHistoryRoundTripsBothPaneSeedsWithoutTreatingScopeAsHome(_ companion: Bool) throws {
+    let folder = URL(fileURLWithPath: "/folder")
+    let scope = try ScopedTagLocation(tag: "Work", roots: [URL(fileURLWithPath: "/explicit")])
+    var history = NavigationHistory(initialLocation: companion ? .folder(folder) : .home)
+    let seed = history.location
+    history.visit(.scopedTag(scope))
+    let virtual = history
+    #expect(history.current == nil)
+    #expect(history.entries(in: .back).map(\.location) == [seed])
+    history.visit(folder)
+    #expect(history.entries(in: .back).first?.location == .scopedTag(scope))
+    #expect(history.go(.back, distance: 1))
+    #expect(history.location == virtual.location)
+    #expect(history.go(.back, distance: 1))
+    #expect(history.location == seed)
+    #expect(history.go(.forward, distance: 1))
+    #expect(history.location == .scopedTag(scope))
+    #expect(history.entries(in: .forward).first?.location == .folder(folder))
+}
+
+@Test func scopedHistoryUsesDescriptorEqualityWithoutRequestIdentity() throws {
+    let a = try ScopedTagLocation(tag: "Work", roots: [URL(fileURLWithPath: "/a")])
+    let same = try ScopedTagLocation(tag: "Work", roots: [URL(fileURLWithPath: "/a/../a")])
+    let b = try ScopedTagLocation(tag: "Work", roots: [URL(fileURLWithPath: "/b")])
+    var history = NavigationHistory(initialLocation: .scopedTag(a))
+    history.visit(.scopedTag(same))
+    #expect(!history.canGoBack)
+    history.visit(.scopedTag(b))
+    #expect(history.entries(in: .back).map(\.location) == [.scopedTag(a)])
+}

@@ -261,10 +261,12 @@ final class HeaderTabs: NSView, NSMenuDelegate {
             button.setAccessibilityRole(.radioButton)
             button.setAccessibilityValue(window === selected ? 1 : 0)
             let folder = application.controllers.first { $0.window === window }?.history.current
-            let icon = NSImage(systemSymbolName: folder == nil ? "house" : "folder", accessibilityDescription: nil)!
+            let scope = application.controllers.first { $0.window === window }?.history.location.scopedTag
+            let companionScope = application.controllers.first { $0.window === window }?.companion?.route.scopedTag
+            let icon = NSImage(systemSymbolName: scope != nil || companionScope != nil ? "tag" : folder == nil ? "house" : "folder", accessibilityDescription: nil)!
             icon.size = NSSize(width: 14, height: 14)
             button.image = icon
-            let path = application.controllers.first(where: { $0.window === window })?.history.current?.path ?? "Home"
+            let path = ([scope?.scopeDescription ?? folder?.path ?? "Home"] + [companionScope?.scopeDescription].compactMap { $0 }).joined(separator: "\n")
             button.toolTip = path + "\nDrag to reorder or move to another window"
             button.setAccessibilityLabel(window.title)
             button.setAccessibilityHelp("Use Left and Right Arrow to select a tab, or Home and End to select the first or last tab.")
@@ -413,6 +415,7 @@ final class HeaderTabs: NSView, NSMenuDelegate {
         }
         guard let target = fileDropTarget(sender), let folder = target.history.current,
               let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return false }
+        target.secondaryIsActive = false
         return application.dropFiles(urls, into: target, folder: folder, modifiers: NSEvent.modifierFlags, sourceMask: sender.draggingSourceOperationMask)
     }
     private func beginDrag(_ segment: Int, start: NSPoint) {
@@ -546,7 +549,8 @@ final class HeaderTabs: NSView, NSMenuDelegate {
                 item.target = self
                 item.representedObject = window
                 item.state = window === selectedWindow ? .on : .off
-                item.toolTip = path?.path ?? "Home"
+                item.toolTip = ([controller.history.location.scopedTag?.scopeDescription ?? path?.path ?? "Home"]
+                    + [controller.companion?.route.scopedTag?.scopeDescription].compactMap { $0 }).joined(separator: "\n")
             }
             return
         }

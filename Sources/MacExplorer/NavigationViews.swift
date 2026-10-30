@@ -102,6 +102,10 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     var navigate: ((URL?) -> Void)?
     var openInNewTab: ((URL) -> Void)?
     var filterTag: ((String?) -> Void)?
+    var findTagInFolders: ((String) -> Void)?
+    var canFilterTag: (() -> Bool)?
+    var canReceiveFiles: (() -> Bool)?
+    var routeIdentity: (() -> UUID)?
     private(set) var selectedTag: String?
     private var tagSelectionActive = false
     private var selectedLocation: URL?
@@ -269,6 +273,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         return value
     }
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard canReceiveFiles?() == true else { cancelPendingNavigation(); return [] }
         guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
               !(NSApp.delegate as! ExplorerApp).isOperating else { return [] }
         let node = item as? FolderNode
@@ -283,10 +288,12 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         if springNode !== node {
             springTask?.cancel()
             springNode = node
+            let identity = routeIdentity?()
             springTask = Task { [weak self] in
                 do {
                     try await Task.sleep(for: .milliseconds(750))
-                    guard let self, self.springNode === node else { return }
+                    guard let self, !Task.isCancelled, self.springNode === node,
+                          self.canReceiveFiles?() == true, self.routeIdentity?() == identity else { return }
                     self.outline.expandItem(node)
                     self.navigate?(url)
                 } catch is CancellationError { return }
@@ -296,6 +303,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
         return info.draggingSourceOperationMask.contains(.move) && !NSEvent.modifierFlags.contains(.option) ? .move : .copy
     }
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard canReceiveFiles?() == true else { cancelPendingNavigation(); return false }
         springTask?.cancel()
         springNode = nil
         guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], let node = item as? FolderNode else { return false }
@@ -315,6 +323,7 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !updatingSelection else { return }
         guard let node = outline.item(atRow: outline.selectedRow) as? FolderNode, !node.section else { return }
+        if (node.tag != nil || node.allTags), canFilterTag?() != true { restoreSelection(); return }
         if let tag = node.tag {
             selectedTag = tag.name
             tagSelectionActive = true
@@ -329,6 +338,17 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
             selectedLocation = node.url
             navigate?(node.url)
         }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let node = item as? FolderNode else { return false }
+        return !node.section && ((node.tag == nil && !node.allTags) || canFilterTag?() == true)
+    }
+
+    func cancelPendingNavigation() {
+        springTask?.cancel()
+        springTask = nil
+        springNode = nil
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -387,6 +407,11 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
                 UserDefaults.standard.set(hidden, forKey: "sidebar.sections.hidden")
                 self.reload()
             })
+        }
+        if let tag = contextNode?.tag {
+            menu.addItem(.separator())
+            menu.addItem(LocationMenuItem("Find in Folders…") { [weak self] in self?.findTagInFolders?(tag.name) })
+            return
         }
         guard let node = contextNode, !node.section, node.tag == nil, !node.allTags else { return }
         menu.addItem(.separator())

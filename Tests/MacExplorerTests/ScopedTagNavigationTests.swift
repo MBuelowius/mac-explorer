@@ -1,0 +1,1025 @@
+import AppKit
+import QuickLookUI
+import Synchronization
+import Testing
+@testable import ExplorerCore
+@testable import MacExplorer
+
+private actor ScopedNavigationBarrier {
+    private var reached = false
+    private var released = false
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var departure: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        reached = true
+        arrival?.resume(); arrival = nil
+        if !released { await withCheckedContinuation { departure = $0 } }
+    }
+
+    func waitUntilReached() async {
+        if !reached { await withCheckedContinuation { arrival = $0 } }
+    }
+
+    func release() {
+        released = true
+        departure?.resume(); departure = nil
+    }
+}
+
+@MainActor
+private final class ScopedNavigationSource: TagMetadataCandidateSource {
+    var values: [URL?] = []
+    var startsSuccessfully = true
+    private(set) var starts = 0
+    private(set) var stops = 0
+    private(set) var observers = 0
+    private(set) var roots: [URL] = []
+    private var receiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
+    private var lateReceiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
+    private var startWaiter: CheckedContinuation<Void, Never>?
+
+    func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool {
+        starts += 1
+        observers = 3
+        self.roots = roots
+        receiver = receive
+        lateReceiver = receive
+        startWaiter?.resume(); startWaiter = nil
+        return startsSuccessfully
+    }
+
+    func waitUntilStarted() async {
+        if starts == 0 { await withCheckedContinuation { startWaiter = $0 } }
+    }
+
+    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] { isCancelled() ? [] : values }
+    func emit(_ event: TagMetadataQueryEvent = .finishedGathering) { receiver?(event) }
+    func emitLate() { lateReceiver?(.finishedGathering) }
+    func stop() { stops += 1; observers = 0; receiver = nil }
+}
+
+private final class ScopedNavigationMetadata: Sendable {
+    struct State: Sendable {
+        var names = [" Work "]
+        var locations: [String: TagMetadataReadPolicy.Location] = [:]
+        var failedTags: Set<String> = []
+        var reads: [URL] = []
+        var tagReads: [URL] = []
+        var physicalReads: [URL] = []
+        var physicalFailures: Set<String> = []
+        var tagBarrier: ScopedNavigationBarrier?
+    }
+    let state = Mutex(State())
+
+    var policy: TagMetadataReadPolicy {
+        TagMetadataReadPolicy(location: { url in
+            self.state.withLock {
+                $0.reads.append(url)
+                return $0.locations[url.path] ?? .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false)
+            }
+        }, physicalURL: { url in
+            try self.state.withLock {
+                $0.physicalReads.append(url)
+                if $0.physicalFailures.contains(url.path) { throw CocoaError(.fileReadNoPermission) }
+                return url
+            }
+        }, tagNames: { url in
+            let barrier = self.state.withLock { $0.tagReads.append(url); return $0.tagBarrier }
+            await barrier?.pause()
+            return try self.state.withLock {
+                if $0.failedTags.contains(url.path) { throw CocoaError(.fileReadNoPermission) }
+                return $0.names
+            }
+        })
+    }
+}
+
+@MainActor
+private final class ScopedNavigationFixture {
+    let application: ExplorerApp
+    let root: URL
+    let folder: URL
+    let otherFolder: URL
+    let defaults: UserDefaults
+    let metadata = ScopedNavigationMetadata()
+    var sources: [ScopedNavigationSource] = []
+    var owners: [TagMetadataQuery] = []
+    var windows: [ExplorerWindow] = []
+    var finderCalls: [[URL]] = []
+    var pickerCompletions: [@MainActor ([URL]?) -> Void] = []
+    var barriers: [ScopedNavigationBarrier] = []
+    private var retainedTasks: [Task<Void, Never>] = []
+    private var retainedQueries: [Task<TagMetadataQuery.Result, any Error>] = []
+    private let suite: String
+    private let previousDelegate: (any NSApplicationDelegate)?
+    private let preferences: [(String, Any?)]
+    private let pasteboardItems: [[NSPasteboard.PasteboardType: Data]]
+
+    init() throws {
+        let suite = "ScopedTagNavigation-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let root = try AppKitWindowTests.temporaryRoot(suite)
+        let folder = root.appendingPathComponent("First", isDirectory: true)
+        let otherFolder = root.appendingPathComponent("Second", isDirectory: true)
+        for directory in [folder, otherFolder] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try Data([65]).write(to: directory.appendingPathComponent("one.txt"))
+            try Data([66]).write(to: directory.appendingPathComponent("two.txt"))
+        }
+        let isolated: [String: Any] = [
+            "tabs": Data(), "favorites": [String](), "recent": [String](), "recentFolders": [String](),
+            "tagNames": [" Work "], "tagColors": [String: Int](),
+            "home.widgets.hidden": ["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"],
+            "home.widgets.order": [String](), "sidebar.sections.hidden": ["Useful Locations", "Cloud Drives", "Locations"],
+            "sidebar.sections.order": [String](), "adaptiveLayout": false, "adaptiveFolderLayouts": [String: Bool](),
+            "rememberFolderLayout": false, "folderLayouts": [String: [String: Any]](), "folderBackgrounds": [String: Data](),
+            "explorerIconSize": 48, "explorerTextSize": 13, "compactRows": false,
+            "defaultViewMode": "details", "defaultIconGrouping": "none", "defaultGroupDateUnit": "year",
+            "defaultSortField": "name", "defaultSortAscending": true, "showHiddenFiles": false, "foldersFirst": true,
+            "showPreviewPane": false, "showSidebar": true, "showDetailsPane": false, "alwaysOpenDualPane": false,
+            "hideExtensions": false, "fileCommandOrder": [String](), "hiddenFileCommandIDs": [String](),
+            "hiddenFileCommands": [String](), "fileCommandPresentation": [String: [String: Bool]](),
+            "switchToNewTab": true, "confirmClosingMultipleTabs": false
+        ]
+        let previousDelegate = NSApplication.shared.delegate
+        let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        let pasteboardItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+        }
+        for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
+        let application = ExplorerApp()
+        self.suite = suite
+        self.defaults = defaults
+        self.root = root
+        self.folder = folder
+        self.otherFolder = otherFolder
+        self.previousDelegate = previousDelegate
+        self.preferences = preferences
+        self.pasteboardItems = pasteboardItems
+        self.application = application
+        NSApp.delegate = application
+        application.windowFactory = { [unowned self] saved in self.makeWindow(saved: saved) }
+    }
+
+    func makeQuery() -> TagMetadataQuery {
+        let source = ScopedNavigationSource()
+        let owner = TagMetadataQuery(source: source, policy: metadata.policy)
+        sources.append(source); owners.append(owner)
+        return owner
+    }
+
+    func makeWindow(saved: SavedTab? = nil) -> ExplorerWindow {
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] },
+            scopedTagQueryFactory: { [unowned self] in self.makeQuery() },
+            scopedTagDirectoryPicker: { [unowned self] _, completion in self.pickerCompletions.append(completion) },
+            finderDispatch: { [unowned self] in self.finderCalls.append($0) })
+        controller.address.readFolders = { _, _ in [] }
+        controller.companion?.address.readFolders = { _, _ in [] }
+        controller.window?.isReleasedWhenClosed = false
+        windows.append(controller)
+        retainWork(controller)
+        return controller
+    }
+
+    func window(saved: SavedTab? = nil) -> ExplorerWindow {
+        let controller = makeWindow(saved: saved)
+        application.controllers.append(controller)
+        return controller
+    }
+
+    func scope(_ tag: String = " Work ", roots: [URL]? = nil) throws -> ScopedTagLocation {
+        try ScopedTagLocation(tag: tag, roots: roots ?? [folder])
+    }
+
+    func pane(_ controller: ExplorerWindow, companion: Bool) throws -> ScopedTagSearchController {
+        if companion { return try #require(controller.companion).scopedTagSearch }
+        return controller.scopedTagSearch
+    }
+
+    func openScope(_ controller: ExplorerWindow, companion: Bool, scope: ScopedTagLocation) {
+        retainWork(controller)
+        if companion {
+            if let pane = controller.companion { pane.navigate(.scopedTag(scope)) }
+            else { controller.openCompanion(.scopedTag(scope)) }
+            controller.secondaryIsActive = true
+        }
+        else { controller.secondaryIsActive = false; controller.navigate(.scopedTag(scope)) }
+        retainWork(controller)
+    }
+
+    func finish(_ controller: ScopedTagSearchController, values: [URL?]) async throws {
+        let owner = try #require(controller.queryOwner)
+        let index = try #require(owners.firstIndex(where: { $0 === owner }))
+        let source = sources[index]
+        source.values = values
+        await source.waitUntilStarted()
+        source.emit()
+        await controller.deliveryTask?.value
+    }
+
+    func folderPanes(_ controller: ExplorerWindow) async {
+        controller.navigate(folder)
+        await controller.listingTask?.value
+        controller.openCompanion(otherFolder)
+        controller.companion?.address.readFolders = { _, _ in [] }
+        await controller.companion?.task?.value
+        controller.browser.select(urls: [folder.appendingPathComponent("one.txt")])
+        controller.companion?.browser.select(urls: [otherFolder.appendingPathComponent("one.txt")])
+        controller.secondaryIsActive = false
+    }
+
+    func retainWork(_ controller: ExplorerWindow) {
+        retainedTasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        retainedTasks += Array(controller.address.folderTasks.values)
+        if let companion = controller.companion { retainedTasks += Array(companion.address.folderTasks.values) }
+        for search in [controller.scopedTagSearch, controller.companion?.scopedTagSearch].compactMap({ $0 }) {
+            if let task = search.deliveryTask { retainedTasks.append(task) }
+            if let task = search.queryTask { retainedQueries.append(task) }
+        }
+    }
+
+    func cleanup() async {
+        NSApp.delegate = application
+        for barrier in barriers { await barrier.release() }
+        for controller in windows {
+            retainWork(controller)
+            for sheet in controller.window?.sheets ?? [] { controller.window?.endSheet(sheet, returnCode: .cancel) }
+            controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            controller.window?.delegate = nil
+            controller.close()
+        }
+        for owner in owners { owner.cancel() }
+        for task in retainedTasks { task.cancel(); await task.value }
+        for task in retainedQueries { task.cancel(); _ = await task.result }
+        for owner in owners { await owner.pendingMetadataWork?.value }
+        #expect(sources.allSatisfy { $0.observers == 0 })
+        application.controllers = []
+        await Task.yield()
+        NSPasteboard.general.clearContents()
+        let restored = pasteboardItems.map { data in
+            let item = NSPasteboardItem()
+            for (type, value) in data { item.setData(value, forType: type) }
+            return item
+        }
+        if !restored.isEmpty { NSPasteboard.general.writeObjects(restored) }
+        do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) }
+        for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
+        defaults.removePersistentDomain(forName: suite)
+        NSApp.delegate = previousDelegate
+        withExtendedLifetime(application) {}
+    }
+}
+
+@MainActor
+private func withScopedNavigationFixture(_ body: @MainActor (ScopedNavigationFixture) async throws -> Void) async throws {
+    let fixture = try ScopedNavigationFixture()
+    do { try await body(fixture) }
+    catch { await fixture.cleanup(); throw error }
+    await fixture.cleanup()
+}
+
+extension AppKitWindowTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor
+struct ScopedTagNavigationTests {
+    @Test(arguments: [false, true], ["pane", "refresh"])
+    func revealRechecksPaneAndRequestAfterActivationBeforeFinderDispatch(_ secondary: Bool, _ change: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            if !secondary { window.openCompanion(.home) }
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            try await fixture.finish(search, values: [fixture.folder.appendingPathComponent("one.txt")])
+            search.resultsView.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            fixture.retainWork(window)
+            search.activate = {
+                if change == "pane" { window.secondaryIsActive = !secondary }
+                else { window.refreshActivePane(nil) }
+            }
+            search.revealSelection()
+            fixture.retainWork(window)
+            #expect(fixture.finderCalls.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func volumeChangesInvalidateScopesWithoutAssumingLogicalPathsDescribePhysicalMounts(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            let scope = try fixture.scope()
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let source = try #require(fixture.sources.last)
+            await source.waitUntilStarted()
+            let task = try #require(search.queryTask)
+            window.releaseVolume(URL(fileURLWithPath: "/unrelated-logical-volume", isDirectory: true))
+            #expect(task.isCancelled && source.stops == 1 && source.observers == 0)
+            #expect(search.resultsView.statusField.stringValue.contains("Refresh to revalidate"))
+            #expect(search.location == scope && search.state.result == nil)
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+        }
+    }
+
+    @Test func homeTransferredIntoCompanionRestoresOnlyWithExplicitPresence() async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            window.openCompanion(.scopedTag(try fixture.scope()))
+            fixture.retainWork(window)
+            window.swapPanes(nil)
+            fixture.retainWork(window)
+            #expect(window.history.location == .scopedTag(try fixture.scope()))
+            #expect(window.companion?.route == .home)
+            let saved = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(window.saved))
+            #expect(saved.companionIsHome == true)
+            let restored = fixture.window(saved: saved)
+            #expect(restored.companion?.route == .home)
+            let legacy = fixture.window(saved: SavedTab(path: nil, options: BrowseOptions(), icons: false, companionOptions: BrowseOptions()))
+            #expect(legacy.companion == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func explicitAddressNavigationLeavesScopeAndCancelsItsOwner(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let source = try #require(fixture.sources.last)
+            await source.waitUntilStarted()
+            let search = try fixture.pane(window, companion: secondary)
+            let task = try #require(search.queryTask)
+            #expect(!window.validateMenuItem(NSMenuItem(title: "Up", action: #selector(ExplorerWindow.goUp(_:)), keyEquivalent: "")))
+            #expect(!window.validateMenuItem(NSMenuItem(title: "Search", action: #selector(ExplorerWindow.focusSearch(_:)), keyEquivalent: "")))
+            let address = secondary ? try #require(window.companion).address : window.address
+            address.navigate?(fixture.folder)
+            fixture.retainWork(window)
+            if secondary { await window.companion?.task?.value } else { await window.listingTask?.value }
+            #expect(task.isCancelled && source.stops == 1 && source.observers == 0)
+            #expect(search.state.phase == .idle || search.state.result == nil)
+            #expect(window.commandLocation == fixture.folder && !window.commandBrowser.isSuspended)
+            #expect(address.current == fixture.folder && address.scopedTag == nil)
+        }
+    }
+
+    @Test(arguments: ["replace", "close"])
+    func companionRemovalStopsWorkAndPreventsRefreshThroughRetainedCallbacks(_ change: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: true, scope: try fixture.scope())
+            let pane = try #require(window.companion)
+            let task = try #require(pane.scopedTagSearch.queryTask)
+            let source = try #require(fixture.sources.last)
+            await source.waitUntilStarted()
+            if change == "replace" { window.openCompanion(.home) } else { window.toggleDualPane(nil) }
+            #expect(pane.isClosed && task.isCancelled && source.stops == 1 && source.observers == 0)
+            let count = fixture.sources.count
+            pane.refresh()
+            pane.scopedTagSearch.refreshSearch()
+            pane.activate?()
+            source.emitLate()
+            #expect(fixture.sources.count == count)
+            #expect(pane.scopedTagSearch.state.phase == .idle)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func scopedEntryClearsColumnHistoryAndSettingsCannotReviveFolderSurface(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let child = fixture.folder.appendingPathComponent("Child", isDirectory: true)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            if secondary { window.companion?.navigate(fixture.folder); await window.companion?.task?.value }
+            window.commandBrowser.viewMode = .columns
+            if secondary { window.companion?.navigate(child); await window.companion?.task?.value }
+            else { window.navigate(child); await window.listingTask?.value }
+            let browser = window.commandBrowser
+            #expect(browser.children.contains { $0 is FileBrowser })
+            let picker = window.makeLayoutPicker()
+            fixture.retainWork(window)
+            fixture.retainWork(window)
+            let scope = try fixture.scope()
+            if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
+            fixture.retainWork(window)
+            #expect(!browser.children.contains { $0 is FileBrowser })
+            picker.choose?("gallery")
+            picker.resize?(128)
+            #expect(browser.viewMode == .columns)
+            browser.viewMode = .gallery
+            browser.iconSize = 96
+            browser.refreshLabels(application: fixture.application)
+            window.locationsChanged()
+            fixture.application.recordRecent(fixture.folder.appendingPathComponent("one.txt"))
+            #expect(browser.isSuspended && browser.view.isHidden && browser.entries.isEmpty && browser.selected.isEmpty)
+            #expect(!browser.showingHome)
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func directFileHandlersKeyboardCallbacksClipboardAndDropsAreInert(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let entry = try #require(window.commandSelection.first)
+            let oldRename = window.commandBrowser.table.rename
+            let oldPreview = window.commandBrowser.table.preview
+            let oldSpring = window.commandBrowser.springOpen
+            let oldDrop = window.commandBrowser.receiveDrop
+            let oldIdentity = window.commandIdentity
+            fixture.retainWork(window)
+            let scope = try fixture.scope()
+            if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
+            fixture.retainWork(window)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("scoped-search-sentinel", forType: .string)
+            let clipboard = NSPasteboard.general.changeCount
+            let commands: [Selector] = [
+                #selector(ExplorerWindow.renameItem(_:)), #selector(ExplorerWindow.batchRenameItems(_:)),
+                #selector(ExplorerWindow.editTags(_:)), #selector(ExplorerWindow.toggleTag(_:)),
+                #selector(ExplorerWindow.trashItems(_:)), #selector(ExplorerWindow.newFile(_:)), #selector(ExplorerWindow.newFolder(_:)),
+                #selector(ExplorerWindow.duplicateItems(_:)), #selector(ExplorerWindow.compressItems(_:)), #selector(ExplorerWindow.extractArchive(_:)),
+                #selector(ExplorerWindow.copy(_:)), #selector(ExplorerWindow.cut(_:)), #selector(ExplorerWindow.copyPath(_:)),
+                #selector(ExplorerWindow.paste(_:)), #selector(ExplorerWindow.movePastedItems(_:)), #selector(ExplorerWindow.shareItems(_:)),
+                #selector(ExplorerWindow.openSelection(_:)), #selector(ExplorerWindow.openWith(_:)), #selector(ExplorerWindow.openInApplication(_:)),
+                #selector(ExplorerWindow.showProperties(_:)), #selector(ExplorerWindow.calculateChecksum(_:)),
+                #selector(ExplorerWindow.openTerminal(_:)), #selector(ExplorerWindow.openInTerminalApp(_:)),
+                #selector(ExplorerWindow.quickLook(_:)), #selector(ExplorerWindow.revealInFinder(_:)),
+                #selector(ExplorerWindow.openFolderInPane(_:)), #selector(ExplorerWindow.openFolderTab(_:)), #selector(ExplorerWindow.showPackageContents(_:)),
+                #selector(ExplorerWindow.chooseLayout(_:)), #selector(ExplorerWindow.showLayoutPicker(_:)), #selector(ExplorerWindow.showGallery(_:)),
+                #selector(ExplorerWindow.filterTag(_:))
+            ]
+            for action in commands {
+                let item = NSMenuItem(title: "Captured command", action: action, keyEquivalent: "")
+                #expect(!window.validateMenuItem(item))
+                _ = window.perform(action, with: item)
+            }
+            oldRename?(); oldPreview?(); oldSpring?(fixture.otherFolder)
+            #expect(oldDrop?([entry.url], fixture.otherFolder, [], .copy) == false)
+            #expect(window.sidebar.receiveDrop?([entry.url], fixture.otherFolder, [], .copy) == false)
+            #expect(!fixture.application.dropFiles([entry.url], into: window, folder: fixture.otherFolder, modifiers: [], sourceMask: .copy))
+            window.transfer([entry.url], to: fixture.otherFolder, mode: .move)
+            window.open(entry)
+            #expect(!window.isCurrentCommand(oldIdentity))
+            #expect(window.commandSelection.isEmpty && !fixture.application.isOperating)
+            #expect(fixture.application.records.isEmpty && fixture.application.cutPasteboardChange == nil)
+            #expect(NSPasteboard.general.changeCount == clipboard)
+            #expect(NSPasteboard.general.string(forType: .string) == "scoped-search-sentinel")
+            #expect(window.window?.attachedSheet == nil)
+            #expect(FileManager.default.fileExists(atPath: entry.url.path))
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+        }
+    }
+
+    @Test(arguments: [false, true], ["rename", "batch", "tags", "newFile", "newFolder", "trash", "openWith"])
+    func deferredSheetsCannotDispatchAfterTheirCapturedPaneEntersScope(_ secondary: Bool, _ command: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            if command == "batch" { window.commandBrowser.select(urls: window.commandBrowser.entries.map(\.url)) }
+            var completion: (@MainActor (NSApplication.ModalResponse) -> Void)?
+            var applicationCompletion: (@MainActor (NSApplication.ModalResponse, URL?) -> Void)?
+            window.fileCommandSheet = { alert, _, done in
+                if let field = alert.accessoryView as? NSTextField { field.stringValue = "must-not-dispatch.txt" }
+                completion = done
+            }
+            window.fileApplicationPicker = { _, _, done in applicationCompletion = done }
+            let identity = window.commandIdentity
+            switch command {
+            case "rename": window.renameItem(nil)
+            case "batch": window.batchRenameItems(nil)
+            case "tags": window.editTags(nil)
+            case "newFile": window.newFile(nil)
+            case "newFolder": window.newFolder(nil)
+            case "trash": window.trashItems(nil)
+            default: window.openWith(nil)
+            }
+            #expect(completion != nil || applicationCompletion != nil)
+            fixture.retainWork(window)
+            let scope = try fixture.scope()
+            if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
+            fixture.retainWork(window)
+            #expect(!window.isCurrentCommand(identity))
+            completion?(.alertFirstButtonReturn)
+            applicationCompletion?(.OK, URL(fileURLWithPath: "/Applications/Captured.app"))
+            #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: fixture.folder.appendingPathComponent("must-not-dispatch.txt").path))
+            #expect(!FileManager.default.fileExists(atPath: fixture.otherFolder.appendingPathComponent("must-not-dispatch.txt").path))
+        }
+    }
+
+    @Test func swappingScopesMovesDescriptorsAndCreatesFreshOwnersInBothPanes() async throws {
+        try await withScopedNavigationFixture { fixture in
+            let first = try fixture.scope()
+            let second = try fixture.scope("Other", roots: [fixture.otherFolder])
+            let window = fixture.window(saved: SavedTab(path: nil, options: BrowseOptions(), icons: false, companionOptions: BrowseOptions(), scopedTag: first, companionScopedTag: second))
+            let pane = try #require(window.companion)
+            let oldPrimary = try #require(window.scopedTagSearch.queryOwner)
+            let oldSecondary = try #require(pane.scopedTagSearch.queryOwner)
+            let oldTasks = [window.scopedTagSearch.queryTask, pane.scopedTagSearch.queryTask].compactMap { $0 }
+            let oldSources = fixture.sources
+            for source in oldSources { await source.waitUntilStarted() }
+            fixture.retainWork(window)
+            window.swapPanes(nil)
+            fixture.retainWork(window)
+            #expect(window.history.location == .scopedTag(second) && pane.route == .scopedTag(first))
+            #expect(window.scopedTagSearch.queryOwner !== oldSecondary && pane.scopedTagSearch.queryOwner !== oldPrimary)
+            #expect(oldTasks.allSatisfy(\.isCancelled))
+            #expect(oldSources.allSatisfy { $0.stops == 1 && $0.observers == 0 })
+            #expect(window.saved.scopedTag == second && window.saved.companionScopedTag == first)
+            #expect(window.saved.path == nil && window.saved.companionPath == nil)
+        }
+    }
+
+    @Test func duplicateAndReopenRestoreDescriptorsWithIndependentOwners() async throws {
+        try await withScopedNavigationFixture { fixture in
+            let scope = try fixture.scope()
+            let other = try fixture.scope("Other", roots: [fixture.otherFolder])
+            let original = fixture.window(saved: SavedTab(path: nil, options: BrowseOptions(), icons: false, companionOptions: BrowseOptions(), scopedTag: scope, companionScopedTag: other))
+            fixture.application.duplicate(original)
+            let duplicate = try #require(fixture.application.controllers.last)
+            #expect(duplicate !== original)
+            #expect(duplicate.saved.scopedTag == scope && duplicate.saved.companionScopedTag == other)
+            #expect(duplicate.scopedTagSearch.queryOwner !== original.scopedTagSearch.queryOwner)
+            #expect(duplicate.companion?.scopedTagSearch.queryOwner !== original.companion?.scopedTagSearch.queryOwner)
+            let task = try #require(duplicate.scopedTagSearch.queryTask)
+            duplicate.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            duplicate.window?.delegate = nil; duplicate.close()
+            #expect(task.isCancelled)
+            fixture.application.reopenTab(nil)
+            let reopened = try #require(fixture.application.controllers.last)
+            #expect(reopened !== duplicate)
+            #expect(reopened.saved.scopedTag == scope && reopened.saved.companionScopedTag == other)
+            #expect(reopened.scopedTagSearch.state.phase == .loading)
+            #expect(reopened.scopedTagSearch.state.selectedURLs.isEmpty)
+        }
+    }
+
+    @Test func tabToPaneTransferPreservesScopeAndStopsTheClosedTabOwner() async throws {
+        try await withScopedNavigationFixture { fixture in
+            let scope = try fixture.scope()
+            let source = fixture.window(saved: SavedTab(path: nil, options: BrowseOptions(), icons: false, scopedTag: scope))
+            let target = fixture.window()
+            let sourceOwner = try #require(source.scopedTagSearch.queryOwner)
+            let task = try #require(source.scopedTagSearch.queryTask)
+            let bounds = target.paneSplit.view.bounds
+            let point = target.paneSplit.view.convert(NSPoint(x: bounds.maxX - 1, y: bounds.midY), to: nil)
+            let screen = try #require(target.window).convertPoint(toScreen: point)
+            target.acceptTabInPane(source, at: screen)
+            #expect(target.history.location == .home)
+            #expect(target.companion?.route == .scopedTag(scope))
+            #expect(target.companion?.scopedTagSearch.queryOwner !== sourceOwner)
+            #expect(source.isClosed && task.isCancelled)
+            #expect(source.scopedTagSearch.state.phase == .idle)
+        }
+    }
+
+    @Test(arguments: ["scopedTag", "companionScopedTag"])
+    func malformedSessionFallsBackOnlyForTheAffectedRouteAndRetainsOtherTabs(_ key: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let scope = try fixture.scope()
+            let valid = SavedTab(path: nil, options: BrowseOptions(), icons: false, companionOptions: BrowseOptions(), scopedTag: scope, companionScopedTag: scope)
+            var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(valid)) as? [String: Any])
+            object[key] = ["tag": "Work", "rootPaths": [fixture.folder.path, "relative"]]
+            object["path"] = fixture.folder.path
+            object["companionPath"] = fixture.otherFolder.path
+            let malformed = try JSONDecoder().decode(SavedTab.self, from: JSONSerialization.data(withJSONObject: object))
+            fixture.application.restoreSession([malformed, SavedTab(path: nil, options: BrowseOptions(), icons: true)])
+            #expect(fixture.application.controllers.count == 2)
+            let restored = fixture.application.controllers[0]
+            if key == "scopedTag" {
+                #expect(restored.history.location == .home)
+                #expect(restored.companion?.route == .scopedTag(scope))
+            } else {
+                #expect(restored.history.location == .scopedTag(scope))
+                #expect(restored.companion == nil)
+            }
+            #expect(fixture.sources.count == 1)
+            #expect(!restored.restorationNotice.isHidden && restored.restorationNotice.stringValue.contains("could not be restored"))
+            #expect(fixture.application.controllers[1].history.location == .home)
+        }
+    }
+
+    @Test(arguments: [false, true], ["cancel", "replace", "navigate", "close"])
+    func cancellationStopsOwnerReturnedTaskDeliveryAndLateMetadata(_ secondary: Bool, _ change: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            let barrier = ScopedNavigationBarrier()
+            fixture.barriers.append(barrier)
+            fixture.metadata.state.withLock { $0.tagBarrier = barrier }
+            let scope = try fixture.scope()
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let source = try #require(fixture.sources.last)
+            let owner = try #require(search.queryOwner)
+            let returned = try #require(search.queryTask)
+            let delivery = try #require(search.deliveryTask)
+            let request = try #require(search.state.request)
+            source.values = [fixture.folder.appendingPathComponent("not-materialized.txt")]
+            await source.waitUntilStarted()
+            source.emit()
+            await barrier.waitUntilReached()
+            let metadataWork = try #require(owner.pendingMetadataWork)
+            switch change {
+            case "cancel": search.cancelSearch()
+            case "replace":
+                if secondary { window.companion?.navigate(.scopedTag(try fixture.scope("Other"))) }
+                else { window.navigate(.scopedTag(try fixture.scope("Other"))) }
+            case "navigate":
+                if secondary { window.companion?.navigate(.home) } else { window.showHome() }
+            default: window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            }
+            #expect(returned.isCancelled && delivery.isCancelled)
+            #expect(source.stops == 1 && source.observers == 0)
+            #expect(search.queryOwner !== owner)
+            source.emitLate()
+            await barrier.release()
+            _ = await returned.result
+            await delivery.value
+            await metadataWork.value
+            #expect(search.state.request?.id != request.id || search.state.phase == .cancelled)
+            #expect(search.state.result == nil && search.state.selectedURLs.isEmpty)
+            #expect(search.resultsView.table.numberOfRows == 0)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func replacementAndStopInvalidateFinishedResultsAndSelection(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            try await fixture.finish(search, values: [fixture.folder.appendingPathComponent("one.txt")])
+            search.resultsView.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            let request = try #require(search.state.request)
+            let owner = search.queryOwner
+            let task = try #require(search.queryTask)
+            fixture.retainWork(window)
+            search.refreshSearch()
+            fixture.retainWork(window)
+            #expect(task.isCancelled && search.queryOwner !== owner)
+            #expect(search.state.request?.id != request.id && search.state.result == nil)
+            search.resultsView.selectionChanged?(request, [fixture.folder.appendingPathComponent("one.txt")])
+            #expect(search.state.selectedURLs.isEmpty)
+            search.stop()
+            #expect(search.state.phase == .idle && search.state.request == nil)
+            #expect(search.state.result == nil && search.resultsView.table.numberOfRows == 0)
+            search.revealSelection()
+            #expect(fixture.finderCalls.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func finishedCoveragePreservesExactQueryCountsAndExclusions(_ secondary: Bool, _ excluded: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            let matching = fixture.folder.appendingPathComponent("match.txt")
+            var values: [URL?] = [matching, matching]
+            if excluded {
+                let special: [(String, TagMetadataReadPolicy.Location)] = [
+                    ("ubiquitous", .init(isDirectory: false, isLocalVolume: true, isUbiquitous: true, isSymbolicLink: false)),
+                    ("remote", .init(isDirectory: false, isLocalVolume: false, isUbiquitous: false, isSymbolicLink: false)),
+                    ("symlink", .init(isDirectory: false, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: true)),
+                    ("unknown", .init(isDirectory: false, isLocalVolume: nil, isUbiquitous: false, isSymbolicLink: false))
+                ]
+                for (name, location) in special {
+                    let url = fixture.folder.appendingPathComponent(name)
+                    fixture.metadata.state.withLock { $0.locations[url.path] = location }
+                    values.append(url)
+                }
+                let failed = fixture.folder.appendingPathComponent("failed")
+                fixture.metadata.state.withLock { $0.failedTags.insert(failed.path) }
+                values += [nil, URL(string: "https://example.invalid/item"), fixture.otherFolder.appendingPathComponent("outside"), failed]
+            }
+            try await fixture.finish(search, values: values)
+            let result = try #require(search.state.result)
+            #expect(result.completion == .finishedGathering)
+            #expect(result.coverage == (excluded ? .partialIndexedCandidates : .indexedCandidates))
+            #expect(result.snapshotResultCount == values.count && result.duplicateURLCount == 1)
+            #expect(result.candidateMetadataReadCount == (excluded ? 6 : 1))
+            #expect(result.unreadSnapshotCandidateCount == 0 && result.urls == [matching])
+            #expect(search.resultsView.state.result == result)
+            let detail = try #require(search.resultsView.coverageField.toolTip)
+            #expect(detail.contains("Inspected candidates: \(result.candidateMetadataReadCount)."))
+            if excluded {
+                #expect(result.exclusions.count == 8)
+                #expect(result.exclusions.values.allSatisfy { $0 == 1 })
+                #expect(search.resultsView.statusField.stringValue == "Search finished with excluded items.")
+            } else { #expect(result.exclusions.isEmpty) }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func candidateInspectionCapIsFiveThousandAndRetainsPartialCounts(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            let urls = (0..<5_001).map { fixture.folder.appendingPathComponent("candidate-\($0)") }
+            try await fixture.finish(search, values: urls)
+            let result = try #require(search.state.result)
+            #expect(result.completion == .candidateLimitReached && result.coverage == .partialIndexedCandidates)
+            #expect(result.candidateMetadataReadCount == 5_000 && result.unreadSnapshotCandidateCount == 1)
+            #expect(result.snapshotResultCount == 5_001 && result.urls.count == 5_000)
+            #expect(search.resultsView.state.result == result)
+            #expect(search.resultsView.statusField.stringValue.contains("Some indexed items were not checked"))
+        }
+    }
+
+    @Test(arguments: [false, true], ["empty", "noMatches", "startFailure"])
+    func emptyNoMatchesAndProviderFailureStayExplicitVirtualStates(_ secondary: Bool, _ outcome: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            let scope = try fixture.scope()
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let source = try #require(fixture.sources.last)
+            if outcome == "startFailure" {
+                source.startsSuccessfully = false
+                await search.deliveryTask?.value
+                if case .failed = search.state.phase {} else { Issue.record("Expected provider failure") }
+                #expect(source.stops == 1 && source.observers == 0)
+            } else {
+                fixture.metadata.state.withLock { $0.names = ["work"] }
+                try await fixture.finish(search, values: outcome == "empty" ? [] : [fixture.folder.appendingPathComponent("case-sensitive")])
+                #expect(search.state.result?.urls.isEmpty == true)
+                #expect(search.resultsView.statusField.stringValue.contains("No matches among the indexed items checked"))
+            }
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+            #expect(window.commandLocation == nil && !window.commandBrowser.showingHome)
+        }
+    }
+
+    @Test(arguments: [false, true], ["local", "physical"])
+    func refreshRevalidatesRestoredPhysicalScopeWithoutBroadeningOnRejection(_ secondary: Bool, _ rejection: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let scope = try fixture.scope()
+            let saved = SavedTab(path: nil, options: BrowseOptions(), icons: false,
+                companionOptions: secondary ? BrowseOptions() : nil,
+                scopedTag: secondary ? nil : scope, companionScopedTag: secondary ? scope : nil)
+            let window = fixture.window(saved: saved)
+            window.secondaryIsActive = secondary
+            let search = try fixture.pane(window, companion: secondary)
+            try await fixture.finish(search, values: [])
+            let priorReads = fixture.metadata.state.withLock { $0.reads.count }
+            let priorPhysical = fixture.metadata.state.withLock { $0.physicalReads.count }
+            fixture.metadata.state.withLock {
+                if rejection == "local" { $0.locations[fixture.folder.path] = .init(isDirectory: true, isLocalVolume: false, isUbiquitous: false, isSymbolicLink: false) }
+                else { $0.physicalFailures.insert(fixture.folder.path) }
+            }
+            fixture.retainWork(window)
+            window.refreshActivePane(nil)
+            fixture.retainWork(window)
+            await search.deliveryTask?.value
+            if case .failed = search.state.phase {} else { Issue.record("Expected rejected root policy") }
+            #expect(fixture.metadata.state.withLock { $0.reads.count } > priorReads)
+            if rejection == "physical" { #expect(fixture.metadata.state.withLock { $0.physicalReads.count } > priorPhysical) }
+            #expect(search.resultsView.statusField.stringValue.contains(fixture.folder.path))
+            #expect(fixture.sources.last?.starts == 0)
+            #expect(search.location == scope && search.state.result == nil)
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+            #expect(window.commandLocation == nil && window.commandBrowser.isSuspended)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func volumeRemovalCancelsAndExplainsTheRetainedVirtualScope(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            let scope = try fixture.scope()
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let source = try #require(fixture.sources.last)
+            await source.waitUntilStarted()
+            let task = try #require(search.queryTask)
+            window.volumeRemoved(fixture.root)
+            #expect(task.isCancelled && source.observers == 0 && source.stops == 1)
+            #expect(search.state.result == nil)
+            #expect(search.resultsView.statusField.stringValue.contains("volume is unavailable"))
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+            fixture.retainWork(window)
+            search.refreshSearch()
+            fixture.retainWork(window)
+            #expect(search.state.phase == .loading)
+            #expect(search.location == scope)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func explicitPickerKeepsExactTagAndInitiatingPane(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            if secondary { window.openCompanion(.home); window.secondaryIsActive = true }
+            let primary = window.history
+            window.findTagInFolders(" Work ")
+            #expect(fixture.sources.isEmpty)
+            let completion = try #require(fixture.pickerCompletions.last)
+            window.secondaryIsActive.toggle()
+            completion([fixture.otherFolder, fixture.folder, fixture.folder])
+            let search = try fixture.pane(window, companion: secondary)
+            let scope = try fixture.scope(roots: [fixture.folder, fixture.otherFolder])
+            #expect(search.location == scope)
+            #expect(search.state.request?.tag == " Work ")
+            #expect(search.state.request?.roots == scope.roots)
+            if secondary { #expect(window.history == primary) }
+            else { #expect(window.history.location == .scopedTag(scope)) }
+            #expect(fixture.sources.count == 1)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func pickerCancellationIsInert(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            if secondary { window.openCompanion(.home); window.secondaryIsActive = true }
+            let history = window.history
+            let companionHistory = window.companion?.history
+            let identity = window.commandIdentity
+            window.findTagInFolders(" Work ")
+            let completion = try #require(fixture.pickerCompletions.last)
+            completion(nil)
+            #expect(window.history == history && window.companion?.history == companionHistory)
+            #expect(window.commandIdentity == identity && fixture.sources.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], ["navigate", "replace", "close"])
+    func stalePickerCannotNavigateEitherPane(_ secondary: Bool, _ change: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            if secondary { window.openCompanion(.home); window.secondaryIsActive = true }
+            window.findTagInFolders(" Work ")
+            let completion = try #require(fixture.pickerCompletions.last)
+            switch change {
+            case "navigate":
+                if secondary { window.companion?.navigate(.home) } else { window.showHome() }
+            case "replace":
+                if secondary { window.openCompanion(.home) } else { window.navigate(.scopedTag(try fixture.scope("Other"))) }
+            default: window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            }
+            let count = fixture.sources.count
+            let primary = window.history
+            let companion = window.companion?.history
+            completion([fixture.folder])
+            #expect(fixture.sources.count == count)
+            #expect(window.history == primary && window.companion?.history == companion)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func bothPaneHistoryMenusRefreshAndHomeKeepVirtualDescriptors(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            if secondary { window.openCompanion(.home) }
+            let scope = try fixture.scope()
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let oldID = search.state.request?.id
+            fixture.retainWork(window)
+            window.refreshActivePane(nil)
+            fixture.retainWork(window)
+            #expect(search.state.request?.id != oldID)
+            #expect(search.location == scope)
+            let address = secondary ? try #require(window.companion).address : window.address
+            #expect(address.current == nil && address.scopedTag == scope)
+            #expect(address.folderTasks.isEmpty)
+            window.goBack(nil)
+            #expect((secondary ? window.companion?.route : window.history.location) == .home)
+            let menu = address.historyMenu(in: .forward)
+            #expect(menu.items.first?.title == scope.title)
+            #expect(menu.items.first?.toolTip == scope.scopeDescription)
+            if let item = menu.items.first { NSApp.sendAction(item.action!, to: item.target, from: item) }
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+            let companionRoute = window.companion?.route
+            window.goHome(nil)
+            #expect(window.history.location == .home)
+            if secondary { #expect(window.companion?.route == companionRoute) }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func suppliedURLsRenderWithoutFolderEntriesAndRevealOnlyOneCurrentURL(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            let scope = try fixture.scope(roots: [fixture.folder, fixture.otherFolder])
+            fixture.openScope(window, companion: secondary, scope: scope)
+            let search = try fixture.pane(window, companion: secondary)
+            let urls = [fixture.folder.appendingPathComponent("not-materialized.txt"), fixture.otherFolder.appendingPathComponent("not-materialized.txt")]
+            try await fixture.finish(search, values: urls)
+            #expect(search.state.result?.urls == urls.sorted { $0.absoluteString < $1.absoluteString })
+            #expect(window.commandBrowser.entries.isEmpty && window.commandSelection.isEmpty)
+            #expect(window.commandLocation == nil && window.commandBrowser.isSuspended)
+            #expect(!window.commandBrowser.showingHome)
+            #expect(search.resultsView.tagField.stringValue == "Tag:  Work ")
+            #expect(search.resultsView.rootsField.stringValue.contains(fixture.otherFolder.path))
+            #expect(window.window?.title.contains(scope.title) == true)
+            fixture.application.refreshTabHeaders()
+            #expect(Self.buttons(in: window.headerTabs).compactMap(\.toolTip).contains { $0.contains(scope.scopeDescription) })
+            search.resultsView.table.selectAll(nil)
+            search.revealSelection()
+            #expect(fixture.finderCalls.isEmpty)
+            search.resultsView.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            let selected = try #require(search.state.selectedURLs.first)
+            search.revealSelection()
+            #expect(fixture.finderCalls == [[selected]])
+            let oldSelection = try #require(search.state.request)
+            fixture.retainWork(window)
+            search.refreshSearch()
+            fixture.retainWork(window)
+            search.resultsView.selectionChanged?(oldSelection, [selected])
+            search.revealSelection()
+            #expect(fixture.finderCalls == [[selected]])
+            #expect(search.state.selectedURLs.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: urls[0].path))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func scopedEntrySuspendsListingsWatchersAddressGitAndOldPreviewSelection(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let oldEntry = try #require(window.commandSelection.first)
+            window.filePreview.updateSelection([oldEntry])
+            let oldPrimaryCallback = window.watcherInstallation?.callback
+            let oldCompanionCallback = window.companion?.watcherInstallation?.callback
+            let oldOpen = window.commandBrowser.open
+            let scope = try fixture.scope()
+            if secondary { window.companion?.navigate(.scopedTag(scope)) }
+            else { window.navigate(.scopedTag(scope)) }
+            await oldPrimaryCallback?().value
+            await oldCompanionCallback?().value
+            #expect(window.commandBrowser.entries.isEmpty && window.commandSelection.isEmpty)
+            #expect(window.commandBrowser.isSuspended && !window.commandBrowser.showingHome)
+            if secondary {
+                #expect(window.companion?.watcherInstallation == nil)
+                #expect(window.companion?.address.folderTasks.isEmpty == true)
+            } else {
+                #expect(window.watcherInstallation == nil && window.gitTask == nil)
+                #expect(window.address.folderTasks.isEmpty)
+            }
+            oldOpen?(oldEntry)
+            window.filePreview.onShowProperties?(oldEntry.url)
+            #expect(window.window?.attachedSheet == nil)
+            let fields = Self.textFields(in: window.filePreview.view).map(\.stringValue)
+            #expect(fields.contains("Select a file to preview"))
+            #expect(!fields.contains(oldEntry.name))
+            if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared() {
+                #expect(window.numberOfPreviewItems(in: panel) == 0)
+            }
+            #expect((secondary ? window.companion?.route : window.history.location) == .scopedTag(scope))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func ordinaryTagClickFiltersOnlyAnExistingFolderAndIsDisabledOnScope(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let folder = window.commandLocation
+            window.sidebar.filterTag?(" Work ")
+            if secondary { await window.companion?.task?.value } else { await window.listingTask?.value }
+            #expect(window.commandLocation == folder && window.commandOptions.tag == " Work ")
+            #expect(fixture.sources.isEmpty)
+            fixture.retainWork(window)
+            let scope = try fixture.scope()
+            if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
+            fixture.retainWork(window)
+            let request = try fixture.pane(window, companion: secondary).state.request
+            let options = window.commandOptions
+            window.sidebar.filterTag?("Other")
+            #expect(window.commandOptions == options)
+            #expect(try fixture.pane(window, companion: secondary).state.request == request)
+            let row = try #require((0..<window.sidebar.outline.numberOfRows).first { (window.sidebar.outline.item(atRow: $0) as? FolderNode)?.tag?.name == " Work " })
+            let node = try #require(window.sidebar.outline.item(atRow: row))
+            #expect(!window.sidebar.outlineView(window.sidebar.outline, shouldSelectItem: node))
+            #expect(window.sidebar.selectedTag == " Work ")
+            #expect(!window.validateMenuItem(NSMenuItem(title: "Tag", action: #selector(ExplorerWindow.filterTag(_:)), keyEquivalent: "")))
+        }
+    }
+
+    @Test func namedTagContextCallbackStartsTheInjectedPicker() async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            window.sidebar.findTagInFolders?(" Work ")
+            #expect(fixture.pickerCompletions.count == 1 && fixture.sources.isEmpty)
+            fixture.pickerCompletions[0]([fixture.folder])
+            #expect(window.history.location == .scopedTag(try fixture.scope()))
+        }
+    }
+
+    private static func textFields(in view: NSView) -> [NSTextField] {
+        (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap { textFields(in: $0) }
+    }
+
+    private static func buttons(in view: NSView) -> [NSButton] {
+        (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+    }
+}
+}

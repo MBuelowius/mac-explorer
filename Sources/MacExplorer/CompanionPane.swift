@@ -16,6 +16,12 @@ final class PaneSearchField: NSSearchField {
 @MainActor
 final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldDelegate {
     let browser = FileBrowser()
+    let scopedTagSearch: ScopedTagSearchController
+    private let content = NSView()
+    private let fileActions = NSStackView()
+    private(set) var navigationIdentity = UUID()
+    private var stopped = false
+    private(set) var isClosed = false
     var options = BrowseOptions()
     var tagSelectionActive = false
     var restoreGrouping: ((URL) -> Void)?
@@ -34,9 +40,10 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return (watcherLocation, watcherGeneration, installedWatcherCallback)
     }
     private var generation = UUID()
-    private var history = NavigationHistory()
+    private(set) var history = NavigationHistory()
     private var hasLocation = false
     var location: URL? { history.current }
+    var route: NavigationHistory.Location { history.location }
     var canGoBack: Bool { history.canGoBack }
     var canGoForward: Bool { history.canGoForward }
     var selected: [URL] { browser.selected.map(\.url) }
@@ -53,6 +60,19 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     var adaptLayout: (([FileEntry], URL) -> Void)?
     var receiveDrop: (([URL], URL, NSEvent.ModifierFlags, NSDragOperation) -> Bool)?
 
+    init(queryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
+         standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
+         finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }) {
+        scopedTagSearch = ScopedTagSearchController(queryFactory: queryFactory, finderDispatch: finderDispatch)
+        super.init(nibName: nil, bundle: nil)
+        browser.home.standardLocations = standardLocations
+        scopedTagSearch.isCurrentRoute = { [weak self] scope in self?.route == .scopedTag(scope) && self?.stopped == false }
+        scopedTagSearch.activate = { [weak self] in self?.activate?() }
+        scopedTagSearch.refresh = { [weak self] in self?.refresh() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic companion pane") }
+
     override func loadView() {
         view = NSView()
         address.setNavigationTarget(self, back: #selector(goBack), forward: #selector(goForward), up: #selector(goUp), refresh: #selector(refresh), homeFolder: true)
@@ -60,17 +80,17 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         address.jumpHistory = { [weak self] snapshot, direction, distance in
             guard let self, self.history == snapshot else { return }
             var proposed = snapshot
-            guard proposed.go(direction, distance: distance), let url = proposed.current else { return }
+            guard proposed.go(direction, distance: distance) else { return }
             self.activate?()
-            self.navigate(url, proposedHistory: proposed)
+            self.navigate(proposed.location, proposedHistory: proposed)
         }
         address.invalid = { [weak self] error in self?.reportError?(error) }
         address.search = { [weak self] query in
-            guard let self else { return }
+            guard let self, let location = self.location else { return }
             self.activate?()
             self.options.query = query
             self.search.stringValue = query
-            self.navigate(self.location ?? FileManager.default.homeDirectoryForCurrentUser, refresh: true)
+            self.navigate(location, refresh: true)
         }
         let navigation = address
         search.placeholderString = "Search second pane"; search.setAccessibilityLabel("Search second pane")
@@ -83,42 +103,105 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         layouts.target = self; layouts.action = #selector(changeLayout)
         let tools = NSStackView(views: [layouts, search]); tools.spacing = 8
         addChild(browser)
-        browser.open = { [weak self] entry in
-            self?.activate?()
-            if entry.canBrowse { self?.navigate(entry.url) } else { self?.openFile?(entry) }
+        addChild(scopedTagSearch)
+        for child in [browser.view, scopedTagSearch.view] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: content.leadingAnchor), child.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                child.topAnchor.constraint(equalTo: content.topAnchor), child.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+            ])
         }
+        scopedTagSearch.view.isHidden = true
+        browser.open = { [weak self] entry in
+            guard let self, self.route.scopedTag == nil, !self.stopped else { return }
+            self.activate?()
+            if entry.canBrowse { self.navigate(entry.url) } else { self.openFile?(entry) }
+        }
+        browser.home.navigate = { [weak self] in self?.navigate($0) }
         browser.selectionChanged = { [weak self] entries in
-            guard let self else { return }
+            guard let self, self.route.scopedTag == nil, !self.stopped else { return }
             if let responder = self.view.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.activate?() }
             self.selectionChanged?(entries)
         }
-        browser.sortChanged = { [weak self] field, ascending in self?.options.sort = field; self?.options.ascending = ascending; self?.refresh() }
-        browser.table.rename = { [weak self] in self?.activate?(); self?.rename?() }
-        browser.table.preview = { [weak self] in self?.activate?(); self?.preview?() }
+        browser.sortChanged = { [weak self] field, ascending in
+            guard let self, self.location != nil, !self.stopped else { return }
+            self.options.sort = field; self.options.ascending = ascending; self.refresh()
+        }
+        browser.table.rename = { [weak self] in
+            guard let self, self.route.scopedTag == nil, !self.stopped else { return }
+            self.activate?(); self.rename?()
+        }
+        browser.table.preview = { [weak self] in
+            guard let self, self.route.scopedTag == nil, !self.stopped else { return }
+            self.activate?(); self.preview?()
+        }
         browser.collection.rename = browser.table.rename; browser.collection.preview = browser.table.preview
         browser.receiveDrop = { [weak self] urls, target, flags, mask in
-            guard let self, let location = target ?? self.location else { return false }
+            guard let self, self.route.scopedTag == nil, !self.stopped, let location = target ?? self.location else { return false }
+            self.activate?()
             return self.receiveDrop?(urls, location, flags, mask) ?? false
         }
-        browser.springOpen = { [weak self] in self?.navigate($0) }
+        browser.springOpen = { [weak self] url in
+            guard let self, self.route.scopedTag == nil, !self.stopped else { return }
+            self.navigate(url)
+        }
         let copyIn = NSButton(title: "Copy Here", target: self, action: #selector(copyHere))
         copyIn.toolTip = "Copy the selection from the main pane into this folder"
         let moveIn = NSButton(title: "Move Here", target: self, action: #selector(moveHere))
         moveIn.toolTip = "Move the selection from the main pane into this folder"
         let copyOut = NSButton(title: "Copy to Main", target: self, action: #selector(copyToMain))
         let moveOut = NSButton(title: "Move to Main", target: self, action: #selector(moveToMain))
-        let actions = NSStackView(views: [copyIn, moveIn, copyOut, moveOut]); actions.spacing = 6
-        for child in [navigation, tools, browser.view, actions] { child.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(child) }
+        let actions = fileActions
+        for button in [copyIn, moveIn, copyOut, moveOut] { actions.addArrangedSubview(button) }
+        actions.spacing = 6
+        for child in [navigation, tools, content, actions] { child.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(child) }
         NSLayoutConstraint.activate([
             navigation.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8), navigation.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), navigation.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             tools.topAnchor.constraint(equalTo: navigation.bottomAnchor, constant: 8), tools.leadingAnchor.constraint(equalTo: navigation.leadingAnchor), tools.trailingAnchor.constraint(equalTo: navigation.trailingAnchor),
-            browser.view.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 8), browser.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), browser.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            actions.topAnchor.constraint(equalTo: browser.view.bottomAnchor, constant: 6), actions.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), actions.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8), actions.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8)
+            content.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 8), content.leadingAnchor.constraint(equalTo: view.leadingAnchor), content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            actions.topAnchor.constraint(equalTo: content.bottomAnchor, constant: 6), actions.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), actions.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8), actions.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8)
         ])
     }
 
-    func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+    func navigate(_ destination: NavigationHistory.Location, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+        guard !isClosed else { return }
+        if case .folder(let url) = destination { navigate(url, proposedHistory: proposedHistory, refresh: refresh); return }
         loadViewIfNeeded()
+        stop()
+        stopped = false
+        if let proposedHistory { history = proposedHistory }
+        else if !hasLocation { history = NavigationHistory(initialLocation: destination) }
+        else { history.visit(destination) }
+        hasLocation = true
+        tagSelectionActive = false
+        search.stringValue = ""
+        search.isEnabled = false
+        layouts.isEnabled = false
+        fileActions.isHidden = destination.scopedTag != nil
+        address.display(destination)
+        address.updateNavigation(history)
+        if let scope = destination.scopedTag {
+            browser.suspendFolderSurface()
+            scopedTagSearch.view.isHidden = false
+            scopedTagSearch.start(scope)
+        } else {
+            scopedTagSearch.view.isHidden = true
+            browser.resumeFolderSurface()
+            browser.displayHome(application: NSApp.delegate as! ExplorerApp)
+        }
+        selectionChanged?([])
+        changed?()
+    }
+
+    func navigate(_ url: URL, proposedHistory: NavigationHistory? = nil, refresh: Bool = false) {
+        guard !isClosed else { return }
+        loadViewIfNeeded()
+        navigationIdentity = UUID()
+        stopped = false
+        if let scope = route.scopedTag { scopedTagSearch.unavailable(scope, reason: "Search stopped because another location was requested.") }
+        else { scopedTagSearch.stop() }
+        address.cancelPendingWork()
         let token = beginListingRequest(for: url)
         var requestedOptions = options
         if !refresh {
@@ -144,8 +227,13 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         self.options = requested
                         self.search.stringValue = requested.query
                         if !refresh { self.tagSelectionActive = false }
-                        self.address.current = url
-                        self.address.finish()
+                        self.scopedTagSearch.view.isHidden = true
+                        self.browser.resumeFolderSurface()
+                        self.search.isEnabled = true
+                        self.layouts.isEnabled = true
+                        self.fileActions.isHidden = false
+                        if self.address.current != url || self.address.scopedTag != nil { self.address.display(.folder(url)) }
+                        else { self.address.finish() }
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }
                         self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url)
                         FolderAppearance.apply(to: self.browser, folder: url)
@@ -204,20 +292,35 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    func stop() { task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
-    func releaseVolume(_ url: URL) { if location?.isWithin(url) == true { stop() } }
-    func volumeRemoved(_ url: URL) { if location?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) } }
-    func focusSearch() { view.window?.makeFirstResponder(search); activate?() }
+    func stop() { stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func closePane() { isClosed = true; stop() }
+    func releaseVolume(_ url: URL) {
+        guard !isClosed else { return }
+        if let scope = route.scopedTag {
+            stop()
+            stopped = false
+            let reason = scope.roots.contains(where: { $0.isWithin(url) })
+                ? "A selected search folder’s volume is unavailable. Reconnect it before refreshing."
+                : "A volume changed. Refresh to revalidate the selected search folders."
+            scopedTagSearch.unavailable(scope, reason: reason)
+        } else if location?.isWithin(url) == true { stop() }
+    }
+    func volumeRemoved(_ url: URL) {
+        if route.scopedTag != nil { releaseVolume(url) }
+        else if location?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) }
+    }
+    func focusSearch() { guard location != nil else { return }; view.window?.makeFirstResponder(search); activate?() }
     func controlTextDidBeginEditing(_ notification: Notification) { activate?() }
     func controlTextDidChange(_ notification: Notification) {
-        if notification.object as AnyObject? === search { activate?(); options.query = search.stringValue; refresh() }
+        if location != nil, notification.object as AnyObject? === search { activate?(); options.query = search.stringValue; refresh() }
     }
-    @objc func refresh() { if let location { navigate(location, refresh: true) } }
-    @objc func goBack() { activate?(); var next = history; next.goBack(); if let url = next.current { navigate(url, proposedHistory: next) } }
-    @objc func goForward() { activate?(); var next = history; next.goForward(); if let url = next.current { navigate(url, proposedHistory: next) } }
+    @objc func refresh() { navigate(route, refresh: true) }
+    @objc func goBack() { guard history.canGoBack else { return }; activate?(); var next = history; next.goBack(); navigate(next.location, proposedHistory: next) }
+    @objc func goForward() { guard history.canGoForward else { return }; activate?(); var next = history; next.goForward(); navigate(next.location, proposedHistory: next) }
     @objc func goUp() { activate?(); if let location, location.path != "/" { navigate(location.deletingLastPathComponent()) } }
     func editAddress() { activate?(); address.edit(nil) }
     @objc private func changeLayout() {
+        guard location != nil else { return }
         activate?()
         if let raw = layouts.selectedItem?.representedObject as? String, let mode = FileBrowser.ViewMode(rawValue: raw) { browser.viewMode = mode; changed?() }
     }
@@ -226,8 +329,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.directoryURL = location
         panel.beginSheetModal(for: window) { [weak self] response in if response == .OK, let url = panel.url { self?.activate?(); self?.navigate(url) } }
     }
-    private func transferIn(_ mode: TransferMode) { if let location, let urls = primarySelection?(), !urls.isEmpty { transfer?(urls, location, mode) } }
-    private func transferOut(_ mode: TransferMode) { if let destination = primaryLocation?(), !selected.isEmpty { transfer?(selected, destination, mode) } }
+    private func transferIn(_ mode: TransferMode) { guard route.scopedTag == nil, !stopped else { return }; activate?(); if let location, let urls = primarySelection?(), !urls.isEmpty { transfer?(urls, location, mode) } }
+    private func transferOut(_ mode: TransferMode) { guard route.scopedTag == nil, !stopped else { return }; activate?(); if let destination = primaryLocation?(), !selected.isEmpty { transfer?(selected, destination, mode) } }
     @objc private func copyHere() { transferIn(.copy) }
     @objc private func moveHere() { transferIn(.move) }
     @objc private func copyToMain() { transferOut(.copy) }

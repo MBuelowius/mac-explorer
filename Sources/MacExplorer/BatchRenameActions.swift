@@ -4,7 +4,9 @@ import ExplorerCore
 @MainActor
 extension ExplorerWindow {
     @objc func batchRenameItems(_ sender: Any?) {
-        let sources = commandBrowser.selected.map(\.url)
+        guard fileCommandsAllowed else { return }
+        let identity = commandIdentity
+        let sources = commandSelection.map(\.url)
         guard sources.count > 1, !application.isOperating, application.ejecting.isEmpty else { return }
         let preview = BatchRenamePreview(sources: sources)
         let alert = NSAlert()
@@ -16,8 +18,8 @@ extension ExplorerWindow {
         alert.window.initialFirstResponder = preview.find
         preview.changed = { valid in alert.buttons[0].isEnabled = valid }
         preview.update()
-        alert.beginSheetModal(for: window!) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        fileCommandSheet(alert, window!) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, self.isCurrentCommand(identity) else { return }
             preview.update()
             guard let changes = preview.changes else { return }
             let application = self.application
