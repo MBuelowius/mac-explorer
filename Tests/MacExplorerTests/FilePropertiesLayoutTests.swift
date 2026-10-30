@@ -25,7 +25,7 @@ private final class PropertiesLayoutFixture {
         var directory = root
         do {
             if longPath {
-                for index in 0..<8 {
+                for index in 0..<7 {
                     directory.appendPathComponent("Location \(index) " + String(repeating: "readable path ", count: 8))
                 }
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -40,6 +40,7 @@ private final class PropertiesLayoutFixture {
             window = controller.window!
             window.isReleasedWhenClosed = false
             window.animationBehavior = .none
+            controller.showWindow(nil)
         } catch {
             do { try FileManager.default.removeItem(at: root) }
             catch { Issue.record(error) }
@@ -49,6 +50,8 @@ private final class PropertiesLayoutFixture {
 
     func page(_ name: String, size: NSSize) throws -> (NSScrollView, NSStackView) {
         window.setContentSize(size)
+        window.layoutIfNeeded()
+        #expect(window.contentView?.frame.size == size)
         let tabs = try #require(layoutViews(in: controller.properties.view).compactMap { $0 as? NSTabView }.first)
         tabs.selectTabViewItem(withIdentifier: name)
         controller.properties.view.layoutSubtreeIfNeeded()
@@ -58,6 +61,7 @@ private final class PropertiesLayoutFixture {
         document.layoutSubtreeIfNeeded()
         return (scroll, document)
     }
+
 
     func checkFooter() throws {
         let view = controller.properties.view

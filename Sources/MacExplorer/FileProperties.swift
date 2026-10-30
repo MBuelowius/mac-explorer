@@ -35,7 +35,6 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
 
     override func loadView() {
         view = NSView()
-        preferredContentSize = NSSize(width: 560, height: 700)
         pages.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pages)
         status.translatesAutoresizingMaskIntoConstraints = false
