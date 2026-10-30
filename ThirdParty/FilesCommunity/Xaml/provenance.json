@@ -178,6 +178,28 @@
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
+        "src/Files.App/Helpers/TransferHelpers.cs",
+        "src/Files.App/Helpers/UI/UIFilesystemHelpers.cs",
+        "src/Files.App/Actions/FileSystem/Transfer/CutItemAction.cs",
+        "src/Files.App/Actions/FileSystem/PasteItemAction.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Helpers/UI/UIFilesystemHelpers.cs": "MIT",
+        "src/Files.App/Actions/FileSystem/Transfer/CutItemAction.cs": "MPL-2.0",
+        "src/Files.App/Actions/FileSystem/PasteItemAction.cs": "MIT"
+      },
+      "sourceLicenseNotes": "TransferHelpers.cs has no inline license header. Upstream retains both LICENSE-MIT and LICENSE-MPL; no per-file license is inferred here for that unmarked reference. CutItemAction's MPL-2.0 header is preserved as source evidence, not relabeled MIT. These C# references are not vendored or translated implementations.",
+      "destinations": [
+        "Sources/MacExplorer/CutClipboard.swift",
+        "Sources/MacExplorer/ExplorerApp.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
+      ],
+      "adaptation": "Upstream expresses Cut through a Move data package and dispatches Paste using its requested operation. The independent native implementation owns only Cut URLs written by this app, with a session identity and public NSPasteboard change count. Per-source committed outcomes remove only completed URLs from the owned retry payload. Failed, skipped, cancelled and pending sources remain. New clipboard sessions and unrelated moves are preserved; a clipboard cleanup error leaves committed operation records and guarded Undo intact. Count checks immediately before mutation reduce stale writes but cannot make the public cross-process pasteboard atomic. No external Cut ownership is inferred. Cut-item dimming is outside this slice. Live TransferHelpers was compared and retained the same blob88b86137747ed5169214dce6d5c1d1f6c7b708ce; the source pin remains unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
         "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
         "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
         "src/Files.App/ViewModels/Settings/LayoutViewModel.cs",

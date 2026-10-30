@@ -49,7 +49,7 @@ private final class CutClipboardWindowFixture {
     private let preferences: [(String, Any?)]
     private let suite: String
 
-    init() throws {
+    init(contents: (any CutClipboardContents)? = nil) throws {
         suite = "CutClipboard-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: suite))
         root = try AppKitWindowTests.temporaryRoot(suite)
@@ -78,7 +78,8 @@ private final class CutClipboardWindowFixture {
         preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
         pasteboard = NSPasteboard.withUniqueName()
-        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")), pasteboard: pasteboard)
+        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")),
+                                  pasteboard: pasteboard, cutClipboard: contents.map { CutClipboard(contents: $0) })
         NSApp.delegate = application
     }
 
@@ -105,6 +106,10 @@ private final class CutClipboardWindowFixture {
         if let task = application.operationTask { task.cancel(); await task.value }
         var tasks: [Task<Void, Never>] = []
         for controller in windows {
+            if let sheet = controller.window?.attachedSheet {
+                controller.window?.endSheet(sheet)
+                sheet.orderOut(nil)
+            }
             tasks += [controller.listingTask, controller.gitTask, controller.companion?.task,
                       controller.browser.detailsFitTask, controller.browser.automaticDetailsFitTask].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
@@ -125,8 +130,9 @@ private final class CutClipboardWindowFixture {
 }
 
 @MainActor
-private func withCutClipboardWindow(_ body: @MainActor (CutClipboardWindowFixture) async throws -> Void) async throws {
-    let fixture = try CutClipboardWindowFixture()
+private func withCutClipboardWindow(contents: (any CutClipboardContents)? = nil,
+                                    _ body: @MainActor (CutClipboardWindowFixture) async throws -> Void) async throws {
+    let fixture = try CutClipboardWindowFixture(contents: contents)
     do { try await body(fixture) }
     catch { await fixture.cleanup(); throw error }
     await fixture.cleanup()
@@ -135,6 +141,61 @@ private func withCutClipboardWindow(_ body: @MainActor (CutClipboardWindowFixtur
 extension AppKitWindowTests {
 @Suite @MainActor
 struct CutClipboardWindowTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1",
+                   "Run scripts/test-appkit.sh for real clipboard error sheet checks"))
+    func committedMoveSurvivesClipboardRewriteRejection() async throws {
+        let contents = CutClipboardMemoryContents()
+        try await withCutClipboardWindow(contents: contents) { fixture in
+            let controller = fixture.window()
+            fixture.application.controllers = [controller]
+            controller.window?.orderFront(nil)
+            try fixture.selectFiles(in: controller)
+            controller.cut(nil)
+            contents.rejectsWrite = true
+            controller.history.visit(fixture.destination)
+            controller.paste(nil)
+            let task = try #require(fixture.application.operationTask)
+            await task.value
+
+            let record = try #require(fixture.application.records.first)
+            #expect(record.title == "Move")
+            #expect(record.finished != nil)
+            #expect(record.completed == 2 && record.failed == 0)
+            #expect(ActivityOutcome(record: record, isActive: false) == .completed)
+            #expect(record.items.allSatisfy { $0.outcome == .completed && $0.message == nil })
+            let progress = try #require(record.transferProgress)
+            #expect(progress.phase == "verifying")
+            #expect(progress.totalBytes == nil && progress.fractionCompleted == nil)
+            #expect(!fixture.application.isOperating)
+            #expect(controller.browser.activity.title == "Activity")
+            #expect(fixture.application.cutClipboard.ownedSourceURLs.isEmpty)
+            #expect(fixture.application.cutClipboard.capturePaste()?.mode == .copy)
+
+            let sheet = try #require(controller.window?.attachedSheet)
+            func text(in view: NSView) -> [String] {
+                (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap { text(in: $0) }
+            }
+            let messages = text(in: try #require(sheet.contentView))
+            #expect(messages.contains(CutClipboard.WriteError.rejected.localizedDescription))
+            let saved = try await fixture.application.operations.previousRecords()
+            #expect(saved.first?.id == record.id)
+            #expect(saved.first?.completed == 2 && saved.first?.failed == 0)
+            #expect(saved.first?.transferProgress?.phase == progress.phase)
+            #expect(saved.first?.transferProgress?.completedBytes == progress.completedBytes)
+            #expect(saved.first?.transferProgress?.currentPath == progress.currentPath)
+            let undo = try #require(fixture.application.undoStack.last)
+            #expect(undo.count == 2)
+            for file in fixture.files {
+                #expect(!FileManager.default.fileExists(atPath: file.path))
+                #expect(try Data(contentsOf: fixture.destination.appendingPathComponent(file.lastPathComponent)) == Data(file.lastPathComponent.utf8))
+            }
+            controller.window?.endSheet(sheet)
+            sheet.orderOut(nil)
+            try await fixture.application.operations.undo(undo)
+            #expect(fixture.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        }
+    }
+
     @Test func emptyAndForbiddenRouteCutCannotAdoptExistingClipboard() async throws {
         try await withCutClipboardWindow { fixture in
             let controller = fixture.window()
