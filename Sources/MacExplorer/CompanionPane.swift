@@ -250,6 +250,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         if self.address.current != url || self.address.scopedTag != nil { self.address.display(.folder(url)) }
                         else { self.address.finish() }
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }
+                        self.browser.acceptAutomaticDetailsFitListing()
                         self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         self.browser.status.stringValue = "\(snapshot.entries.count) \(snapshot.entries.count == 1 ? "item" : "items")" + (snapshot.skipped > 0 ? " · \(snapshot.skipped) unavailable" : "")
@@ -296,6 +297,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     func beginListingRequest(for url: URL) -> UUID {
+        browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
             watcherLocation = nil
@@ -307,7 +309,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    func stop() { stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func stop() { browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
     func closePane() { isClosed = true; stop() }
     func releaseVolume(_ url: URL) {
         guard !isClosed else { return }

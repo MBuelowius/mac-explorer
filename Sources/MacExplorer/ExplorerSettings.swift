@@ -59,6 +59,7 @@ struct ExplorerSettingsValues {
     var confirmClosingMultipleTabs: Bool { defaults.object(forKey: "confirmClosingMultipleTabs") as? Bool ?? true }
     var showTabActions: Bool { defaults.object(forKey: "showTabActions") as? Bool ?? true }
     var rememberFolderLayout: Bool { defaults.bool(forKey: "rememberFolderLayout") }
+    var automaticallyFitsDetailsColumns: Bool { defaults.bool(forKey: "automaticallyFitsDetailsColumns") }
     var defaultDetailsColumns: [String: Bool] {
         Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map {
             ($0.rawValue, Self.columnBool(defaults.object(forKey: "column.\($0.rawValue)")) ?? $0.defaultVisible)
@@ -185,6 +186,9 @@ struct ExplorerSettingsValues {
             if key == nil || key == "showDetailsPane" { controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane") }
         }
         for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
+            if key == nil || key == "automaticallyFitsDetailsColumns" {
+                browser.setAutomaticallyFitsDetailsColumns(automaticallyFitsDetailsColumns)
+            }
             if key == "rememberFolderLayout", let folder = browser.acceptedColumnFolder {
                 browser.acceptDetailsColumns(folder: folder, explicit: detailsColumnOverride(for: folder), defaults: defaultDetailsColumns)
                 browser.acceptDetailsWidths(detailsColumnWidths(for: folder))
@@ -195,6 +199,7 @@ struct ExplorerSettingsValues {
             }
             if key == nil || key == "explorerTextSize" || key == "hideExtensions" || key == "compactRows" {
                 browser.invalidateDetailsSizing()
+                browser.scheduleAutomaticDetailsFit()
             }
         }
         if key == nil || key == "folderBackgrounds" {
@@ -597,7 +602,8 @@ final class ExplorerSettings: NSWindowController {
         let folder = group("Folder layout", [
             grid([("Default view:", choiceControl(key: "defaultViewMode", options: FileBrowser.ViewMode.allCases.map { ($0.title, $0.rawValue) }, fallback: "details"))]),
             toggle("Remember layout and sorting for each folder", key: "rememberFolderLayout"),
-            toggle("Choose layout based on folder contents", key: "adaptiveLayout")
+            toggle("Choose layout based on folder contents", key: "adaptiveLayout"),
+            toggle("Automatically fit Details columns", key: "automaticallyFitsDetailsColumns")
         ])
         dateUnitPicker = choiceControl(key: "defaultGroupDateUnit", options: FileGroupDateUnit.allCases.map { ($0.title, $0.rawValue) }, fallback: "year")
         dateUnitPicker.isEnabled = values.grouping(for: nil).isDate

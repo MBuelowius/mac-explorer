@@ -241,6 +241,13 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private(set) var detailsModeIdentity = UUID()
     private var headerTracking: (context: DetailsWidthEditContext, revision: UUID, candidate: DetailsSizingColumn?, fit: DetailsSizingColumn?)?
     private(set) var detailsFitTask: Task<Void, Never>?
+    private(set) var automaticDetailsFitTask: Task<Void, Never>?
+    var detailsAutoFit = DetailsAutoFit() {
+        willSet { cancelAutomaticDetailsFit() }
+    }
+    private(set) var automaticallyFitsDetailsColumns = false
+    private var automaticFitIdentity = UUID()
+    private var automaticListingAccepted = false
     private struct DetailsFitSnapshot {
         let revision: UUID
         let entries: [FileEntry]
@@ -266,6 +273,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             guard isViewLoaded, viewMode != oldValue else { return }
             applyViewMode(previous: oldValue)
             viewModeChanged?(viewMode)
+            scheduleAutomaticDetailsFit()
         }
     }
     var viewModeChanged: ((ViewMode) -> Void)?
@@ -304,6 +312,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             guard isViewLoaded else { return }
             sizeSlider.doubleValue = Double(iconSize)
             updateItemSize()
+            if iconSize != oldValue { scheduleAutomaticDetailsFit() }
         }
     }
     private let columnsScroll = NSScrollView()
@@ -373,6 +382,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var selected: [FileEntry] { isSuspended ? [] : showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
 
     func suspendFolderSurface() {
+        revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
         isSuspended = true
         springTask?.cancel()
@@ -606,6 +616,61 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         sizingRevision = UUID()
         detailsFitTask?.cancel()
         detailsFitTask = nil
+        cancelAutomaticDetailsFit()
+    }
+
+    func setAutomaticallyFitsDetailsColumns(_ enabled: Bool) {
+        guard automaticallyFitsDetailsColumns != enabled else { return }
+        automaticallyFitsDetailsColumns = enabled
+        if enabled { scheduleAutomaticDetailsFit() }
+        else { cancelAutomaticDetailsFit() }
+    }
+
+    func revokeAutomaticDetailsFitListing() {
+        automaticListingAccepted = false
+        cancelAutomaticDetailsFit()
+    }
+
+    func acceptAutomaticDetailsFitListing() {
+        automaticListingAccepted = true
+    }
+
+    func cancelAutomaticDetailsFit() {
+        automaticFitIdentity = UUID()
+        detailsAutoFit.cancel()
+        automaticDetailsFitTask?.cancel()
+        automaticDetailsFitTask = nil
+    }
+
+    func scheduleAutomaticDetailsFit(yield: @escaping @MainActor () async -> Void = { await Task.yield() }) {
+        cancelAutomaticDetailsFit()
+        guard automaticallyFitsDetailsColumns, automaticListingAccepted, headerTracking == nil,
+              viewMode == .details, !showingHome, !isSuspended, !entries.isEmpty,
+              let folder = acceptedColumnFolder, directoryURL?.standardizedFileURL == folder,
+              let origin = detailsWidthEditContext?(), origin.isCurrent() else { return }
+        let token = automaticFitIdentity
+        let revision = sizingRevision
+        let context = DetailsWidthEditContext(isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.automaticallyFitsDetailsColumns && self.automaticListingAccepted
+                && self.automaticFitIdentity == token && self.sizingRevision == revision
+                && self.acceptedColumnFolder == folder && self.directoryURL?.standardizedFileURL == folder
+                && !self.showingHome && !self.isSuspended && origin.isCurrent()
+        }, save: origin.save)
+        detailsAutoFit.schedule { [weak self] in
+            guard let self, context.isCurrent(),
+                  let snapshot = self.captureDetailsFit(columns: DetailsSizingColumn.allCases, context: context) else { return }
+            self.automaticDetailsFitTask = Task { [weak self] in
+                await self?.fitDetailsColumns(snapshot, yield: yield)
+                if self?.automaticFitIdentity == token { self?.automaticDetailsFitTask = nil }
+            }
+        }
+    }
+
+    isolated deinit {
+        detailsAutoFit.cancel()
+        automaticDetailsFitTask?.cancel()
+        detailsFitTask?.cancel()
     }
 
     func acceptDetailsWidths(_ widths: [String: CGFloat]) {
@@ -725,6 +790,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     private func startDetailsFit(columns: [DetailsSizingColumn] = DetailsSizingColumn.allCases, context: DetailsWidthEditContext) {
+        cancelAutomaticDetailsFit()
         detailsFitTask?.cancel()
         guard let snapshot = captureDetailsFit(columns: columns, context: context) else { return }
         detailsFitTask = Task { [weak self] in
@@ -736,6 +802,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func fitDetailsColumns(columns: [DetailsSizingColumn] = DetailsSizingColumn.allCases,
                            context: DetailsWidthEditContext,
                            yield: @MainActor () async -> Void = { await Task.yield() }) async {
+        cancelAutomaticDetailsFit()
         guard let snapshot = captureDetailsFit(columns: columns, context: context) else { return }
         await fitDetailsColumns(snapshot, yield: yield)
     }
@@ -771,7 +838,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         commitDetailsWidths(fitted, context: context)
     }
 
-    private func projectDetailsColumns() {
+    private func projectDetailsColumns(rescheduleAutomaticFit: Bool = true) {
         invalidateDetailsSizing()
         guard isViewLoaded else { return }
         widthSuppression += 1
@@ -782,6 +849,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil))
         }
         projectDetailsWidths()
+        if rescheduleAutomaticFit { scheduleAutomaticDetailsFit() }
     }
 
     func makeDetailsColumnMenu(isCurrent: @escaping () -> Bool,
@@ -903,8 +971,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             updateColumnsGeometry(scrollToEnd: true)
         }
         if restoreFocus { view.window?.makeFirstResponder(preferredFirstResponder) }
+        scheduleAutomaticDetailsFit()
     }
     func updateGit(_ snapshot: GitSnapshot?) {
+        let wasFitting = detailsAutoFit.isPending || automaticDetailsFitTask != nil
         let snapshotChanged = git?.root != snapshot?.root || git?.changes != snapshot?.changes
         let previousStatuses = detailsGitStatuses
         git = snapshot
@@ -914,12 +984,13 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let changed = snapshotChanged || previousStatuses != detailsGitStatuses
         if changed { invalidateDetailsSizing() }
         guard isViewLoaded else { return }
-        if changed { projectDetailsColumns() }
+        if changed { projectDetailsColumns(rescheduleAutomaticFit: false) }
         if changed, !showingHome {
             if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "git" }) { table.reloadData(forRowIndexes: IndexSet(entries.indices), columnIndexes: IndexSet(integer: column)) }
             collection.reloadData()
             synchronizeSelection()
         }
+        if changed, desiredDetailsColumns["git"] == true || wasFitting { scheduleAutomaticDetailsFit() }
     }
 
     private func cacheDetailsGitStatuses() {
@@ -940,9 +1011,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         collection.reloadData()
         synchronizeSelection()
         home.refreshLabels()
+        scheduleAutomaticDetailsFit()
     }
 
     func displayHome(application: ExplorerApp) {
+        revokeAutomaticDetailsFitListing()
         guard !isSuspended else { return }
         let responder = view.window?.firstResponder as? NSView
         let restoreFocus = responder === table || responder === collection || responder?.isDescendant(of: columnsStack) == true

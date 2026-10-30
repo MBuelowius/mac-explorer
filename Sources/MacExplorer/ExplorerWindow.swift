@@ -612,6 +612,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         self.loading = !snapshot.finished
                         if snapshot.finished { self.applyAdaptiveLayout(to: self.browser, entries: snapshot.entries, folder: url) }
                         let text = snapshot.entries.isEmpty && snapshot.finished ? (requested.query.isEmpty && requested.kind == .all && requested.modifiedWithinDays == nil && requested.tag == nil ? "This folder is empty.\nUse New to create a file or folder." : "No matches in this folder.\nClear or change your search filters.") : ""
+                        self.browser.acceptAutomaticDetailsFitListing()
                         self.browser.display(snapshot.entries, message: text, directory: url)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if snapshot.finished { self.application.rememberTags(snapshot.entries.flatMap(\.tags)) }
@@ -643,6 +644,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     func showHome(proposedHistory: NavigationHistory? = nil) {
         guard !isClosed else { return }
+        browser.revokeAutomaticDetailsFitListing()
         secondaryIsActive = false
         navigationIdentity = UUID()
         scopedTagSearch.stop()
@@ -798,6 +800,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             scopedTagSearch.unavailable(scope, reason: reason)
         }
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
+            browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
             generation = UUID()
@@ -855,6 +858,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func beginListingRequest(for url: URL) -> UUID {
+        browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
             watcherLocation = nil
@@ -1132,6 +1136,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let pane else { return nil }
             return self?.detailsColumnContext(for: pane)
         }
+        pane.browser.setAutomaticallyFitsDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).automaticallyFitsDetailsColumns)
         if let savedOptions {
             pane.options = savedOptions
             pane.tagSelectionActive = savedOptions.tag != nil
@@ -1753,6 +1758,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func windowDidExitFullScreen(_ notification: Notification) { updateChromeAlignment(); application.saveSession() }
     func windowWillClose(_ notification: Notification) {
         guard !isClosed else { return }
+        browser.revokeAutomaticDetailsFitListing()
         isClosed = true
         navigationIdentity = UUID()
         scopedTagSearch.stop()
