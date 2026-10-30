@@ -134,9 +134,10 @@
       "source": "src/Files.App/Views/Settings/LayoutPage.xaml",
       "destination": [
         "Sources/MacExplorer/ExplorerSettings.swift",
-        "Sources/MacExplorer/ExplorerWindow.swift"
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/FileBrowser.swift"
       ],
-      "adaptation": "Native settings sections and controls for supported layout, sorting, grouping, visibility and column preferences. Destination layout and sort preferences remain request-local until the first accepted listing snapshot. Failed, cancelled or superseded navigation preserves the current folder's presentation; accepted partial listings commit preferences once. This is a native navigation consistency adaptation."
+      "adaptation": "Native settings sections and controls for supported layout, sorting, grouping, visibility and column preferences. Date Created is an optional Details column, disabled by default, with a native Settings visibility control applied to both panes in existing windows. Destination layout and sort preferences remain request-local until the first accepted listing snapshot. Failed, cancelled or superseded navigation preserves the current folder's presentation; accepted partial listings commit preferences once. This is a native navigation consistency adaptation."
     },
     {
       "source": "src/Files.App/UserControls/TabBar/TabBar.xaml",
@@ -174,6 +175,24 @@
   ],
   "swiftDestinationsBase": "repository root",
   "additionalBehaviorReferences": [
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/ViewModels/Settings/LayoutViewModel.cs",
+        "src/Files.App/Services/Settings/LayoutSettingsService.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/ViewModels/Settings/LayoutViewModel.cs": "MIT",
+        "src/Files.App/Services/Settings/LayoutSettingsService.cs": "MIT"
+      },
+      "destinations": ["Sources/MacExplorer/FileBrowser.swift", "Sources/MacExplorer/ExplorerSettings.swift"],
+      "adaptation": "The optional Date Created Details column uses the existing native creation timestamp, date formatter and Created sort field. Its stable created identifier and default-off column.created preference adapt the upstream header/cell binding and persisted visibility setting. Settings visibility changes reach primary and companion panes across windows without reloading listings or restoring unrelated layouts. Reduced views retain the identifier-keyed Details visibility for returning to that view. Column headers and date cells preserve native accessibility names, and existing AppKit header dragging remains available. The full upstream column catalog, header visibility flyout and general column order or width persistence remain outside this slice."
+    },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [

@@ -85,12 +85,15 @@ private final class CreatedColumnFixture {
         return controller
     }
 
-    func settings() -> ExplorerSettings {
+    func settings() throws -> ExplorerSettings {
         let settings = ExplorerSettings(defaults: defaults, terminalApps: [], currentFolder: { nil }) { [weak self] values, key in
             self?.changedKeys.append(key)
             self?.application.applySettings(values, changedKey: key)
         }
         settingsWindows.append(settings)
+        let content = try #require(settings.window?.contentView)
+        let tabs = try #require(content.subviews.compactMap { $0 as? NSTabView }.first)
+        tabs.selectTabViewItem(withIdentifier: "Layout")
         return settings
     }
 
@@ -226,8 +229,9 @@ struct DetailsCreatedColumnTests {
             fixture.defaults.set(false, forKey: "column.modified")
             fixture.defaults.set(false, forKey: "column.size")
             fixture.defaults.set(false, forKey: "column.name")
-            let settings = fixture.settings()
-            let toggle = try #require(createdColumnToggle(in: try #require(settings.window?.contentView)))
+            let settings = try fixture.settings()
+            let content = try #require(settings.window?.contentView)
+            let toggle = try #require(createdColumnToggle(in: content))
             #expect(toggle.state == .off)
             #expect(fixture.defaults.object(forKey: "column.created") == nil)
             #expect(toggle.isEnabled)
@@ -246,8 +250,9 @@ struct DetailsCreatedColumnTests {
             #expect(restored.browser.table.tableColumn(withIdentifier: .init("modified"))?.isHidden == true)
             #expect(restored.browser.table.tableColumn(withIdentifier: .init("size"))?.isHidden == true)
             #expect(restored.browser.table.tableColumn(withIdentifier: .init("name"))?.isHidden == false)
-            let reopened = fixture.settings()
-            let persistedToggle = try #require(createdColumnToggle(in: try #require(reopened.window?.contentView)))
+            let reopened = try fixture.settings()
+            let reopenedContent = try #require(reopened.window?.contentView)
+            let persistedToggle = try #require(createdColumnToggle(in: reopenedContent))
             #expect(persistedToggle.state == .on)
             persistedToggle.state = .off
             NSApp.sendAction(try #require(persistedToggle.action), to: persistedToggle.target, from: persistedToggle)
@@ -306,8 +311,9 @@ struct DetailsCreatedColumnTests {
                 controller.browser.selectionChanged = { _ in displayChanges += 1 }
                 controller.companion?.browser.selectionChanged = { _ in displayChanges += 1 }
             }
-            let settings = fixture.settings()
-            let toggle = try #require(createdColumnToggle(in: try #require(settings.window?.contentView)))
+            let settings = try fixture.settings()
+            let content = try #require(settings.window?.contentView)
+            let toggle = try #require(createdColumnToggle(in: content))
             for enabled in [true, false] {
                 toggle.state = enabled ? .on : .off
                 NSApp.sendAction(try #require(toggle.action), to: toggle.target, from: toggle)
@@ -333,8 +339,9 @@ struct DetailsCreatedColumnTests {
         try await withCreatedColumnFixture { fixture in
             let controller = fixture.window()
             let column = try #require(controller.browser.table.tableColumn(withIdentifier: .init("created")))
-            let settings = fixture.settings()
-            let toggle = try #require(createdColumnToggle(in: try #require(settings.window?.contentView)))
+            let settings = try fixture.settings()
+            let content = try #require(settings.window?.contentView)
+            let toggle = try #require(createdColumnToggle(in: content))
             for enabled in [true, false] {
                 controller.browser.viewMode = mode
                 toggle.state = enabled ? .on : .off
