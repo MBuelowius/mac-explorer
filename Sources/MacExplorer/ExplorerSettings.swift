@@ -87,32 +87,57 @@ struct ExplorerSettingsValues {
         for window in NSApp.windows { window.appearance = appearance }
     }
 
-    @MainActor func apply(to controller: ExplorerWindow, includeLayout: Bool = true) {
-        controller.window?.appearance = appearance
-        controller.browser.table.rowHeight = max(compactRows ? 23 : 30, textSize + 10)
-        controller.browser.iconSize = iconSize
+    @MainActor func apply(to controller: ExplorerWindow, includeLayout: Bool = true, changedKey key: String? = nil) {
+        // A nil key applies the full snapshot; live edits must not restore unrelated pane state.
+        if key == nil || key == "explorerTheme" { controller.window?.appearance = appearance }
+        if key == nil || key == "explorerTextSize" || key == "compactRows" {
+            controller.browser.table.rowHeight = max(compactRows ? 23 : 30, textSize + 10)
+        }
+        if key == nil || key == "explorerIconSize" { controller.browser.iconSize = iconSize }
         if includeLayout {
             let folder = controller.history.current?.standardizedFileURL.path
             let saved = rememberFolderLayout ? defaults.dictionary(forKey: "folderLayouts")?[folder ?? ""] as? [String: Any] : nil
-            controller.browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? "details") ?? .details
-            controller.browser.iconGrouping = grouping(for: controller.history.current)
-            controller.browser.groupDirection = groupDirection(for: controller.history.current)
-            controller.browser.groupDateUnit = groupDateUnit(for: controller.history.current)
-            if let companion = controller.companion {
-                companion.browser.groupDateUnit = groupDateUnit(for: companion.location)
+            let restoreLayout = key == nil || key == "rememberFolderLayout"
+            if restoreLayout || key == "defaultViewMode" {
+                controller.browser.viewMode = FileBrowser.ViewMode(rawValue: saved?["view"] as? String ?? defaults.string(forKey: "defaultViewMode") ?? "details") ?? .details
             }
-            controller.options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? "name") ?? .name
-            controller.options.ascending = saved?["ascending"] as? Bool ?? (defaults.object(forKey: "defaultSortAscending") as? Bool ?? true)
-            controller.options.foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
-            controller.options.showHidden = defaults.bool(forKey: "showHiddenFiles")
-            controller.splits.splitViewItems.first?.isCollapsed = !(defaults.object(forKey: "showSidebar") as? Bool ?? true)
-            controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane")
+            if restoreLayout || key == "defaultIconGrouping" {
+                controller.browser.iconGrouping = grouping(for: controller.history.current)
+                controller.browser.groupDirection = groupDirection(for: controller.history.current)
+            }
+            if restoreLayout || key == "defaultGroupDateUnit" {
+                controller.browser.groupDateUnit = groupDateUnit(for: controller.history.current)
+                if let companion = controller.companion {
+                    companion.browser.groupDateUnit = groupDateUnit(for: companion.location)
+                }
+            }
+            if restoreLayout || key == "defaultSortField" {
+                controller.options.sort = SortField(rawValue: saved?["sort"] as? String ?? defaults.string(forKey: "defaultSortField") ?? "name") ?? .name
+            }
+            if restoreLayout || key == "defaultSortAscending" {
+                controller.options.ascending = saved?["ascending"] as? Bool ?? (defaults.object(forKey: "defaultSortAscending") as? Bool ?? true)
+            }
+            if key == nil || key == "foldersFirst" {
+                controller.options.foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
+            }
+            if key == nil || key == "showHiddenFiles" { controller.options.showHidden = defaults.bool(forKey: "showHiddenFiles") }
+            if key == nil || key == "showSidebar" {
+                controller.splits.splitViewItems.first?.isCollapsed = !(defaults.object(forKey: "showSidebar") as? Bool ?? true)
+            }
+            if key == nil || key == "showDetailsPane" { controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane") }
             for column in controller.browser.table.tableColumns where column.identifier.rawValue != "name" {
-                column.isHidden = !(defaults.object(forKey: "column.\(column.identifier.rawValue)") as? Bool ?? (column.identifier.rawValue != "git"))
+                if key == nil || key == "column.\(column.identifier.rawValue)" {
+                    column.isHidden = !(defaults.object(forKey: "column.\(column.identifier.rawValue)") as? Bool ?? (column.identifier.rawValue != "git"))
+                }
             }
         }
-        FolderAppearance.apply(to: controller.browser, folder: controller.history.current, defaults: defaults)
-        applyTextSize(in: controller.browser.table)
+        if key == nil || key == "folderBackgrounds" {
+            FolderAppearance.apply(to: controller.browser, folder: controller.history.current, defaults: defaults)
+            if key != nil, let companion = controller.companion {
+                FolderAppearance.apply(to: companion.browser, folder: companion.location, defaults: defaults)
+            }
+        }
+        if key == nil || key == "explorerTextSize" { applyTextSize(in: controller.browser.table) }
     }
 
     @MainActor func applyTextSize(in view: NSView) {

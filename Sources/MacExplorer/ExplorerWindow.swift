@@ -667,13 +667,33 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func customizeToolbar(_ sender: Any?) { commandBar.showCustomizationMenu(relativeTo: commandBar) }
-    func applyPresentationSettings(_ values: ExplorerSettingsValues) {
-        browser.iconSize = CGFloat(UserDefaults.standard.integer(forKey: "explorerIconSize") == 0 ? 48 : UserDefaults.standard.integer(forKey: "explorerIconSize"))
-        companion?.browser.iconSize = browser.iconSize
-        companion?.browser.table.rowHeight = browser.table.rowHeight
-        if UserDefaults.standard.object(forKey: "showPreviewPane") != nil { previewPaneItem.isCollapsed = !UserDefaults.standard.bool(forKey: "showPreviewPane") }
-        values.applyTextSize(in: browser.view)
-        if let companion { values.applyTextSize(in: companion.view) }
+    func applyPresentationSettings(_ values: ExplorerSettingsValues, changedKey key: String? = nil) {
+        if key == nil || key == "explorerIconSize" {
+            browser.iconSize = values.iconSize
+            companion?.browser.iconSize = values.iconSize
+        }
+        if key == nil || key == "explorerTextSize" || key == "compactRows" {
+            companion?.browser.table.rowHeight = browser.table.rowHeight
+            if key != nil {
+                for pane in [browser, companion?.browser].compactMap({ $0 }) where pane.viewMode == .list {
+                    if let layout = pane.collection.collectionViewLayout as? NSCollectionViewFlowLayout {
+                        layout.itemSize.height = pane.table.rowHeight
+                        layout.invalidateLayout()
+                    }
+                }
+            }
+        }
+        if key == nil || key == "showPreviewPane", values.defaults.object(forKey: "showPreviewPane") != nil {
+            previewPaneItem.isCollapsed = !values.defaults.bool(forKey: "showPreviewPane")
+            if key != nil {
+                if previewPaneItem.isCollapsed { filePreview.clearPreview() }
+                else { filePreview.updateSelection(commandBrowser.selected) }
+            }
+        }
+        if key == nil || key == "explorerTextSize" {
+            values.applyTextSize(in: browser.view)
+            if let companion { values.applyTextSize(in: companion.view) }
+        }
     }
     func applyAdaptiveLayout(to browser: FileBrowser, entries: [FileEntry], folder: URL) {
         guard adaptiveLayoutEnabled(folder), !entries.isEmpty else { return }

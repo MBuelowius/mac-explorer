@@ -642,20 +642,29 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showSettings(_ sender: Any?) {
         if let settingsController { settingsController.showWindow(nil); settingsController.window?.makeKeyAndOrderFront(nil); return }
         let controller = ExplorerSettings(terminalApps: terminalApps, currentFolder: { [weak self] in self?.active?.commandLocation }) { [weak self] values, key in
-            guard let self else { return }
-            values.applyAppearance()
-            for controller in self.controllers {
-                values.apply(to: controller, includeLayout: true)
-                controller.applyPresentationSettings(values)
-                controller.refresh(nil)
-                controller.companion?.refresh()
-            }
-            self.refreshTabHeaders()
-            self.saveSession()
+            self?.applySettings(values, changedKey: key)
         }
         settingsController = controller
         settingsPanel = controller.window
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
+    }
+    func applySettings(_ values: ExplorerSettingsValues, changedKey key: String) {
+        if key == "explorerTheme" { values.applyAppearance() }
+        let reloadListing = ["defaultSortField", "defaultSortAscending", "foldersFirst", "showHiddenFiles",
+                             "rememberFolderLayout", "adaptiveLayout"].contains(key)
+        for controller in controllers {
+            values.apply(to: controller, changedKey: key)
+            controller.applyPresentationSettings(values, changedKey: key)
+            if reloadListing {
+                controller.refresh(nil)
+                controller.companion?.refresh()
+            } else if key == "hideExtensions" {
+                controller.browser.refreshLabels(application: self)
+                controller.companion?.browser.refreshLabels(application: self)
+            }
+        }
+        refreshTabHeaders()
+        saveSession()
     }
     @objc private func toggleRestore(_ sender: NSButton) { UserDefaults.standard.set(sender.state != .on, forKey: "disableRestore") }
     @objc private func selectTerminal(_ sender: NSMenuItem) { UserDefaults.standard.set((sender.representedObject as! URL).path, forKey: "terminalApp") }
