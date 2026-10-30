@@ -691,6 +691,138 @@ struct ScopedTagNavigationTests {
         }
     }
 
+    @Test(arguments: ["primary", "companion", "both"])
+    func validScopedSessionRestoresVisibleSelectedWindowsThroughQueryDelivery(_ scopedPanes: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let a = UUID(), b = UUID()
+            let groups = [a, b, a, b]
+            let selected = [true, false, false, true]
+            let active = [true, false, false, false]
+            let primaryScopes = try groups.indices.map { try fixture.scope("Work \($0)") }
+            let companionScopes = try groups.indices.map { try fixture.scope("Other \($0)", roots: [fixture.otherFolder]) }
+            fixture.metadata.state.withLock { $0.names = (primaryScopes + companionScopes).map(\.tag) }
+            let tabs = groups.indices.map { index in
+                SavedTab(path: scopedPanes == "companion" ? fixture.folder.path : nil,
+                         options: BrowseOptions(), icons: false, group: groups[index],
+                         companionPath: scopedPanes == "primary" ? fixture.otherFolder.path : nil,
+                         companionOptions: BrowseOptions(), isSelected: selected[index], isActive: active[index],
+                         isMiniaturized: false, scopedTag: scopedPanes == "companion" ? nil : primaryScopes[index],
+                         companionScopedTag: scopedPanes == "primary" ? nil : companionScopes[index])
+            }
+            let decoded = try JSONDecoder().decode([SavedTab].self, from: JSONEncoder().encode(tabs))
+            let application = fixture.application
+            application.restoreSession(decoded)
+            let controllers = application.controllers
+            try #require(controllers.count == tabs.count)
+
+            func expectSelectedWindowsVisible() throws {
+                #expect(application.controllers.map(\.id) == controllers.map(\.id))
+                #expect(controllers.map(\.group) == groups)
+                #expect(application.selectedTabs[a] == controllers[0].id)
+                #expect(application.selectedTabs[b] == controllers[3].id)
+                #expect(application.activeTabID == controllers[0].id)
+                for (index, controller) in controllers.enumerated() {
+                    let window = try #require(controller.window)
+                    #expect(window.isVisible == selected[index])
+                    #expect(!window.isMiniaturized && !controller.isClosed)
+                    #expect(window.delegate === controller)
+                }
+                let saved = application.sessionTabs(keyWindow: nil, mainWindow: nil)
+                #expect(saved.map(\.group) == groups.map(Optional.some))
+                #expect(saved.map(\.isSelected) == selected.map(Optional.some))
+                #expect(saved.map(\.isActive) == active.map(Optional.some))
+                #expect(saved.map(\.scopedTag) == tabs.map(\.scopedTag))
+                #expect(saved.map(\.companionScopedTag) == tabs.map(\.companionScopedTag))
+            }
+
+            try expectSelectedWindowsVisible()
+            for controller in controllers {
+                await controller.listingTask?.value
+                await controller.companion?.task?.value
+                fixture.retainWork(controller)
+                try expectSelectedWindowsVisible()
+            }
+
+            let searches = controllers.flatMap { controller in
+                [controller.scopedTagSearch, controller.companion?.scopedTagSearch]
+                    .compactMap { $0 }.filter { $0.location != nil }
+            }
+            let owners = try searches.map { try #require($0.queryOwner) }
+            #expect(searches.count == controllers.count * (scopedPanes == "both" ? 2 : 1))
+            #expect(Set(owners.map(ObjectIdentifier.init)).count == searches.count)
+            #expect(fixture.owners.count == searches.count && fixture.sources.count == searches.count)
+            for source in fixture.sources { await source.waitUntilStarted() }
+            #expect(searches.allSatisfy { $0.state.phase == .loading && $0.state.result == nil })
+
+            func expectRestoredRoutesAndTitles() throws {
+                let saved = application.sessionTabs(keyWindow: nil, mainWindow: nil)
+                #expect(saved.map(\.path) == tabs.map(\.path))
+                #expect(saved.map(\.companionPath) == tabs.map(\.companionPath))
+                for (index, controller) in controllers.enumerated() {
+                    let pane = try #require(controller.companion)
+                    let primary = tabs[index].scopedTag
+                    let companion = tabs[index].companionScopedTag
+                    #expect(controller.history.location == (primary.map { .scopedTag($0) } ?? .folder(fixture.folder)))
+                    #expect(pane.route == (companion.map { .scopedTag($0) } ?? .folder(fixture.otherFolder)))
+                    #expect(controller.address.scopedTag == primary && pane.address.scopedTag == companion)
+                    for (scope, address, search, browser) in [
+                        (primary, controller.address, controller.scopedTagSearch, controller.browser),
+                        (companion, pane.address, pane.scopedTagSearch, pane.browser)
+                    ] {
+                        if let scope {
+                            #expect(address.current == nil && address.folderTasks.isEmpty)
+                            #expect(Self.textFields(in: address).map(\.stringValue).contains(scope.title))
+                            #expect(!Self.buttons(in: address).contains { $0.title == "Home" })
+                            #expect(!search.view.isHiddenOrHasHiddenAncestor && search.view.window === controller.window)
+                            #expect(browser.isSuspended && browser.view.isHidden && !browser.showingHome)
+                        }
+                    }
+                    let title = (primary?.title ?? fixture.folder.lastPathComponent)
+                        + (companion.map { " | " + $0.title } ?? "")
+                    #expect(controller.window?.title == title && title != "Home")
+                    let tabButtons = Self.buttons(in: controller.headerTabs)
+                        .filter { $0.action == NSSelectorFromString("selectTab:") }.sorted { $0.tag < $1.tag }
+                    let groupWindows = controllers.filter { $0.group == controller.group }
+                    #expect(tabButtons.map { $0.accessibilityLabel() } == groupWindows.map { $0.window?.title })
+                    #expect(tabButtons.allSatisfy { !$0.title.isEmpty && $0.title != "Home" })
+                    #expect(controller.restorationNotice.isHidden)
+                }
+            }
+
+            try expectRestoredRoutesAndTitles()
+            for (index, search) in searches.enumerated() {
+                let owner = owners[index]
+                let sourceIndex = try #require(fixture.owners.firstIndex { $0 === owner })
+                let source = fixture.sources[sourceIndex]
+                let scope = try #require(search.location)
+                let delivery = try #require(search.deliveryTask)
+                #expect(source.starts == 1 && source.roots == scope.roots)
+                let match = try #require(scope.roots.first).appendingPathComponent("one.txt")
+                let barrier = ScopedNavigationBarrier()
+                fixture.barriers.append(barrier)
+                fixture.metadata.state.withLock { $0.tagBarrier = barrier }
+                source.values = [match]
+                source.emit()
+                await barrier.waitUntilReached()
+                #expect(search.state.phase == .loading && search.state.result == nil)
+                try expectSelectedWindowsVisible()
+                try expectRestoredRoutesAndTitles()
+                await barrier.release()
+                await delivery.value
+                let result = try #require(search.state.result)
+                #expect(search.state.phase == .finished(result) && result.urls == [match])
+                #expect(search.resultsView.state.result == result && search.resultsView.table.numberOfRows == 1)
+                for (otherIndex, otherSearch) in searches.enumerated() {
+                    #expect(otherSearch.queryOwner === owners[otherIndex])
+                    if otherIndex > index { #expect(otherSearch.state.phase == .loading && otherSearch.state.result == nil) }
+                }
+                try expectSelectedWindowsVisible()
+                try expectRestoredRoutesAndTitles()
+            }
+            #expect(fixture.pickerCompletions.isEmpty && fixture.finderCalls.isEmpty)
+        }
+    }
+
     @Test(arguments: ["scopedTag", "companionScopedTag"])
     func malformedSessionFallsBackOnlyForTheAffectedRouteAndRetainsOtherTabs(_ key: String) async throws {
         try await withScopedNavigationFixture { fixture in
