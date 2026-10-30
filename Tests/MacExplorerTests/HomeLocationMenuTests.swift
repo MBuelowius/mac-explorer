@@ -49,6 +49,7 @@ private final class HomeMenuFixture {
         "favorites": [String](), "recent": [String](), "recentFolders": [String](),
         "home.widgets.hidden": ["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"],
         "home.widgets.order": [String](), "newTabPlacement": "afterCurrent", "switchToNewTab": false,
+        "sidebar.sections.hidden": [String](), "sidebar.sections.order": [String](),
         "alwaysOpenDualPane": false, "openFoldersInTabs": true, "rememberFolderLayout": false, "adaptiveLayout": false,
         "defaultViewMode": "details", "defaultIconGrouping": "none", "showPreviewPane": false,
         "showDetailsPane": false, "fileCommandOrder": [String](), "hiddenFileCommandIDs": [String](),
