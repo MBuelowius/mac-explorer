@@ -361,11 +361,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.autoresizingMask = [.width]
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.rowHeight = 30
-        for (name, field, width) in [("Name", SortField.name, 250.0), ("Date Modified", .modified, 140.0), ("Kind", .kind, 110.0), ("Size", .size, 70.0)] {
+        for (name, field, width) in [("Name", SortField.name, 250.0), ("Date Modified", .modified, 140.0), ("Date Created", .created, 140.0), ("Kind", .kind, 110.0), ("Size", .size, 70.0)] {
             let column = NSTableColumn(identifier: .init(field.rawValue))
             column.title = name
             column.width = width
             column.minWidth = field == .name ? 150 : 70
+            column.isHidden = field == .created && !UserDefaults.standard.bool(forKey: "column.created")
             column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
             table.addTableColumn(column)
         }
@@ -503,6 +504,16 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         ])
         detailsHeader = table.headerView
         applyViewMode(previous: .details)
+    }
+
+    func setDetailsColumnVisibility(_ column: NSTableColumn, isVisible: Bool) {
+        if [.gallery, .list, .columns].contains(viewMode) {
+            // Keep the Details preference while this mode only displays the Name column.
+            detailColumnVisibility[column.identifier] = !isVisible
+            column.isHidden = true
+        } else {
+            column.isHidden = !isVisible
+        }
     }
 
     private func applyViewMode(previous: ViewMode) {
@@ -746,6 +757,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         switch field {
         case "name": text = entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions"))
         case "modified": text = dateFormatter.string(from: entry.modified)
+        case "created": text = dateFormatter.string(from: entry.created)
         case "kind": text = entry.kind
         case "tags": text = entry.tags.map(\.name).joined(separator: ", ")
         case "git": text = git?.status(for: entry.url) ?? ""
@@ -754,6 +766,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let cell = FileCell()
         cell.metadata = field != "name"
         let label = NSTextField(labelWithString: text)
+        if field == "created" { label.setAccessibilityLabel("Date Created") }
         label.lineBreakMode = .byTruncatingMiddle
         label.font = .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize)
         if field != "name" { label.textColor = .secondaryLabelColor }

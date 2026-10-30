@@ -125,9 +125,13 @@ struct ExplorerSettingsValues {
                 controller.splits.splitViewItems.first?.isCollapsed = !(defaults.object(forKey: "showSidebar") as? Bool ?? true)
             }
             if key == nil || key == "showDetailsPane" { controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane") }
-            for column in controller.browser.table.tableColumns where column.identifier.rawValue != "name" {
+        }
+        for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
+            for column in browser.table.tableColumns where column.identifier.rawValue != "name" {
                 if key == nil || key == "column.\(column.identifier.rawValue)" {
-                    column.isHidden = !(defaults.object(forKey: "column.\(column.identifier.rawValue)") as? Bool ?? (column.identifier.rawValue != "git"))
+                    let visible = defaults.object(forKey: "column.\(column.identifier.rawValue)") as? Bool
+                        ?? !["git", "created"].contains(column.identifier.rawValue)
+                    browser.setDetailsColumnVisibility(column, isVisible: visible)
                 }
             }
         }
@@ -540,7 +544,7 @@ final class ExplorerSettings: NSWindowController {
         let columnGrid = NSGridView(views: [
             [toggle("Kind", key: "column.kind", fallback: true), toggle("Size", key: "column.size", fallback: true)],
             [toggle("Date Modified", key: "column.modified", fallback: true), toggle("Tags", key: "column.tags", fallback: true)],
-            [toggle("Git", key: "column.git"), NSGridCell.emptyContentView]
+            [toggle("Date Created", key: "column.created"), toggle("Git", key: "column.git")]
         ])
         columnGrid.rowSpacing = 8
         columnGrid.columnSpacing = 32
