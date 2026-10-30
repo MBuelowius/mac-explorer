@@ -3,11 +3,11 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
+@MainActor
 private struct GroupingFixture {
     let root: URL
     init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("CollectionGrouping-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        root = try AppKitWindowTests.temporaryRoot("CollectionGrouping-\(UUID().uuidString)")
     }
     func file(_ name: String, bytes: Int = 1) throws -> FileEntry {
         let url = root.appendingPathComponent(name)
@@ -18,29 +18,48 @@ private struct GroupingFixture {
 }
 
 @MainActor
-private func withGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
+private func withGroupingWindow(saved: SavedTab? = nil, _ body: @MainActor (ExplorerWindow, UserDefaults) async throws -> Void) async throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
-    let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let suite = "CollectionGrouping-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
+    let isolated: [String: Any] = [
+        "tabs": Data(), "favorites": [String](), "recent": [String](), "recentFolders": [String](),
+        "tagNames": [String](), "tagColors": [String: Int](),
+        "home.widgets.hidden": ["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"],
+        "sidebar.sections.hidden": ["Useful Locations", "Cloud Drives", "Locations", "Tags"],
+        "adaptiveLayout": false, "adaptiveFolderLayouts": [String: Bool](),
+        "alwaysOpenDualPane": false, "showPreviewPane": false
+    ]
+    let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+    for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
     defaults.set(true, forKey: "rememberFolderLayout")
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
+    controller.window?.isReleasedWhenClosed = false
+    controller.address.readFolders = { _, _ in [] }
+    controller.companion?.address.readFolders = { _, _ in [] }
     defer {
-        defer { withExtendedLifetime(delegate) {} }
-        controller.showHome()
-        controller.companion?.stop()
-        controller.companion?.address.current = nil
-        controller.headerTabs.stopTracking()
+        application.delegate = previousDelegate
+        for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
+        defaults.removePersistentDomain(forName: suite)
+        withExtendedLifetime(delegate) {}
+    }
+    @MainActor func closeWindow() async {
+        var tasks = [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        tasks += Array(controller.address.folderTasks.values)
+        if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         controller.window?.delegate = nil
         controller.close()
-        application.delegate = previousDelegate
-        UserDefaults.standard.set(previousTabs, forKey: "tabs")
-        defaults.removePersistentDomain(forName: suite)
+        for task in tasks { task.cancel() }
+        for task in tasks { await task.value }
     }
-    try body(controller, defaults)
+    await controller.companion?.task?.value
+    do { try await body(controller, defaults) }
+    catch { await closeWindow(); throw error }
+    await closeWindow()
 }
 
 @MainActor
@@ -64,9 +83,15 @@ private func groupingLayoutButton(in view: NSView, mode: String) -> NSButton? {
 extension AppKitWindowTests {
 @Suite(.serialized) @MainActor
 struct CollectionGroupingTests {
-    @Test func companionLayoutControlTracksExternalChangesAndInitialState() throws {
-        try withGroupingWindow { _, _ in
-            let pane = CompanionPane()
+    @Test func companionLayoutControlTracksExternalChangesAndInitialState() async throws {
+        let fixture = try GroupingFixture(); defer { try? fixture.cleanup() }
+        try await withGroupingWindow { controller, _ in
+            let pane = CompanionPane(standardLocations: { [] })
+            controller.companion = pane
+            pane.address.readFolders = { _, _ in [] }
+            pane.navigate(fixture.root)
+            await pane.task?.value
+            try #require(pane.location == fixture.root)
             pane.browser.viewMode = .tiles
             pane.loadViewIfNeeded()
             let popup = try #require(groupingPopup(in: pane.view, label: "Second pane layout"))
@@ -81,8 +106,12 @@ struct CollectionGroupingTests {
         }
     }
 
-    @Test func pickerReflectsTheActualLayoutAfterGroupingChangesIt() throws {
-        try withGroupingWindow { controller, _ in
+    @Test func pickerReflectsTheActualLayoutAfterGroupingChangesIt() async throws {
+        let fixture = try GroupingFixture(); defer { try? fixture.cleanup() }
+        try await withGroupingWindow { controller, _ in
+            controller.navigate(fixture.root)
+            await controller.listingTask?.value
+            try #require(controller.history.current == fixture.root)
             controller.browser.viewMode = .details
             let picker = controller.makeLayoutPicker()
             picker.loadViewIfNeeded()
@@ -162,16 +191,24 @@ struct CollectionGroupingTests {
         #expect(header.countLabel.stringValue == "1 item")
     }
 
-    @Test func menuAndPickerDispatchOnlyToTheActivePane() throws {
+    @Test func menuAndPickerDispatchOnlyToTheActivePane() async throws {
         let fixture = try GroupingFixture(); defer { try? fixture.cleanup() }
-        try withGroupingWindow { controller, defaults in
-            controller.history.visit(fixture.root)
+        try await withGroupingWindow { controller, defaults in
+            controller.navigate(fixture.root)
+            await controller.listingTask?.value
+            try #require(controller.history.current == fixture.root)
             controller.browser.viewMode = .tiles
             controller.browser.iconGrouping = .kind
-            let secondary = CompanionPane()
+            let secondary = CompanionPane(standardLocations: { [] })
+            controller.companion = secondary
+            secondary.address.readFolders = { _, _ in [] }
+            let secondaryFolder = fixture.root.appendingPathComponent("Second", isDirectory: true)
+            try FileManager.default.createDirectory(at: secondaryFolder, withIntermediateDirectories: false)
+            secondary.navigate(secondaryFolder)
+            await secondary.task?.value
+            try #require(secondary.location == secondaryFolder)
             secondary.browser.viewMode = .list
             secondary.browser.iconGrouping = .dateModified
-            controller.companion = secondary
             let menu = fileGroupingMenu(target: controller)
             let fields = menu.items.filter { $0.action == #selector(ExplorerWindow.changeIconGrouping(_:)) }
             #expect(fields.map(\.title) == ["None", "Kind", "Date Modified", "Name", "Size", "Date Created", "Tag", "Folder Path"])
@@ -215,9 +252,9 @@ struct CollectionGroupingTests {
         }
     }
 
-    @Test func settingsAndFolderPreferencesKeepNewAndLegacyRawValues() throws {
+    @Test func settingsAndFolderPreferencesKeepNewAndLegacyRawValues() async throws {
         let fixture = try GroupingFixture(); defer { try? fixture.cleanup() }
-        try withGroupingWindow { controller, defaults in
+        try await withGroupingWindow { controller, defaults in
             let previousAppearance = NSApp.appearance
             defer { NSApp.appearance = previousAppearance }
             var changes: [String] = []
@@ -257,11 +294,11 @@ struct CollectionGroupingTests {
         }
     }
 
-    @Test func companionGroupingRestoresAndSavesIndependently() throws {
+    @Test func companionGroupingRestoresAndSavesIndependently() async throws {
         let fixture = try GroupingFixture(); defer { try? fixture.cleanup() }
         let saved = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, viewMode: "icons", iconGrouping: "name", companionViewMode: "list", companionIconGrouping: "size")
         let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(saved))
-        try withGroupingWindow(saved: decoded) { controller, defaults in
+        try await withGroupingWindow(saved: decoded) { controller, defaults in
             let pane = try #require(controller.companion)
             #expect(controller.browser.iconGrouping == .name)
             #expect(pane.browser.iconGrouping == .size)
@@ -279,7 +316,7 @@ struct CollectionGroupingTests {
             #expect(controller.saved.companionIconGrouping == "dateModified")
         }
         let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: false, companionPath: fixture.root.path, iconGrouping: "kind")
-        try withGroupingWindow(saved: legacy) { controller, _ in
+        try await withGroupingWindow(saved: legacy) { controller, _ in
             #expect(controller.browser.iconGrouping == .kind)
             #expect(controller.companion?.browser.iconGrouping == FileGrouping.none)
         }

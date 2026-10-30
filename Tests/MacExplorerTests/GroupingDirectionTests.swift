@@ -3,11 +3,11 @@ import ExplorerCore
 import Testing
 @testable import MacExplorer
 
+@MainActor
 private struct DirectionFixture {
     let root: URL
     init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("GroupingDirection-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        root = try AppKitWindowTests.temporaryRoot("GroupingDirection-\(UUID().uuidString)")
     }
     func entry(_ name: String) throws -> FileEntry {
         let url = root.appendingPathComponent(name)
@@ -18,33 +18,51 @@ private struct DirectionFixture {
 }
 
 @MainActor
-private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: (ExplorerWindow, UserDefaults) throws -> Void) throws {
+private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefaults) -> Void = { _ in }, _ body: @MainActor (ExplorerWindow, UserDefaults) async throws -> Void) async throws {
     let application = NSApplication.shared
     let previousDelegate = application.delegate
-    let previousTabs = UserDefaults.standard.object(forKey: "tabs")
     let suite = "GroupingDirection-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
+    let isolated: [String: Any] = [
+        "tabs": Data(), "favorites": [String](), "recent": [String](), "recentFolders": [String](),
+        "tagNames": [String](), "tagColors": [String: Int](),
+        "home.widgets.hidden": ["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"],
+        "sidebar.sections.hidden": ["Useful Locations", "Cloud Drives", "Locations", "Tags"],
+        "adaptiveLayout": false, "adaptiveFolderLayouts": [String: Bool](),
+        "alwaysOpenDualPane": false, "showPreviewPane": false
+    ]
+    let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+    for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
     defaults.set(true, forKey: "rememberFolderLayout")
     configure(defaults)
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
     let window = try #require(controller.window)
-    controller.companion?.stop()
+    window.isReleasedWhenClosed = false
+    controller.address.readFolders = { _, _ in [] }
+    controller.companion?.address.readFolders = { _, _ in [] }
     defer {
-        defer { withExtendedLifetime(delegate) {} }
-        controller.showHome()
-        controller.companion?.stop()
-        controller.companion?.address.current = nil
-        controller.headerTabs.stopTracking()
+        application.delegate = previousDelegate
+        for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
+        defaults.removePersistentDomain(forName: suite)
+        withExtendedLifetime(delegate) {}
+    }
+    @MainActor func closeWindow() async {
+        var tasks = [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        tasks += Array(controller.address.folderTasks.values)
+        if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         window.delegate = nil
         controller.close()
-        application.delegate = previousDelegate
-        UserDefaults.standard.set(previousTabs, forKey: "tabs")
-        defaults.removePersistentDomain(forName: suite)
+        for task in tasks { task.cancel() }
+        for task in tasks { await task.value }
     }
     #expect(!window.isReleasedWhenClosed)
-    try body(controller, defaults)
+    await controller.companion?.task?.value
+    do { try await body(controller, defaults) }
+    catch { await closeWindow(); throw error }
+    await closeWindow()
 }
 
 @MainActor
@@ -59,12 +77,12 @@ private func directionPopup(in view: NSView, label: String) -> NSPopUpButton? {
 extension AppKitWindowTests {
 @Suite(.serialized) @MainActor
 struct GroupingDirectionTests {
-    @Test func emptyPrimarySearchFocusRoutesCommandsBackFromCompanion() throws {
+    @Test func emptyPrimarySearchFocusRoutesCommandsBackFromCompanion() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
-        try withDirectionWindow { controller, _ in
+        try await withDirectionWindow { controller, _ in
             controller.history.visit(fixture.root)
             controller.browser.iconGrouping = .dateModified
-            let pane = CompanionPane()
+            let pane = CompanionPane(standardLocations: { [] })
             pane.browser.iconGrouping = .name
             controller.companion = pane
             controller.search.searchField.isEnabled = true
@@ -137,19 +155,27 @@ struct GroupingDirectionTests {
         #expect(browser.selected.isEmpty)
     }
 
-    @Test func menuAndPickerRouteDirectionOnlyToTheActivePane() throws {
+    @Test func menuAndPickerRouteDirectionOnlyToTheActivePane() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
-        try withDirectionWindow { controller, defaults in
-            controller.history.visit(fixture.root)
+        try await withDirectionWindow { controller, defaults in
+            controller.navigate(fixture.root)
+            await controller.listingTask?.value
+            try #require(controller.history.current == fixture.root)
             controller.browser.iconGrouping = .name
             controller.browser.viewMode = .tiles
             controller.options.ascending = false
-            let secondary = CompanionPane()
+            let secondary = CompanionPane(standardLocations: { [] })
+            controller.companion = secondary
+            secondary.address.readFolders = { _, _ in [] }
+            let secondaryFolder = fixture.root.appendingPathComponent("Second", isDirectory: true)
+            try FileManager.default.createDirectory(at: secondaryFolder, withIntermediateDirectories: false)
+            secondary.navigate(secondaryFolder)
+            await secondary.task?.value
+            try #require(secondary.location == secondaryFolder)
             secondary.browser.iconGrouping = .size
             secondary.browser.viewMode = .list
             secondary.browser.groupDirection = .descending
             secondary.options.sort = .size
-            controller.companion = secondary
             let primaryOptions = controller.options
             let secondaryOptions = secondary.options
             let menu = fileGroupingMenu(target: controller)
@@ -205,9 +231,9 @@ struct GroupingDirectionTests {
         }
     }
 
-    @Test func noneDisablesDirectionAndRegroupingRetainsIt() throws {
+    @Test func noneDisablesDirectionAndRegroupingRetainsIt() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
-        try withDirectionWindow { controller, _ in
+        try await withDirectionWindow { controller, _ in
             controller.history.visit(fixture.root)
             controller.browser.groupDirection = .descending
             let menu = fileGroupingMenu(target: controller)
@@ -236,9 +262,9 @@ struct GroupingDirectionTests {
         }
     }
 
-    @Test func folderDirectionPersistenceKeepsSortSettingsAndLegacyDefaults() throws {
+    @Test func folderDirectionPersistenceKeepsSortSettingsAndLegacyDefaults() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
-        try withDirectionWindow { controller, defaults in
+        try await withDirectionWindow { controller, defaults in
             controller.history.visit(fixture.root)
             let other = fixture.root.appendingPathComponent("Other")
             let values = ExplorerSettingsValues(defaults: defaults)
@@ -268,6 +294,9 @@ struct GroupingDirectionTests {
             controller.browser.groupDirection = .descending
             controller.openCompanion(fixture.root)
             let pane = try #require(controller.companion)
+            pane.address.readFolders = { _, _ in [] }
+            await pane.task?.value
+            try #require(pane.location == fixture.root)
             pane.stop()
             #expect(pane.browser.groupDirection == .descending)
             pane.restoreGrouping?(fixture.root)
@@ -286,14 +315,14 @@ struct GroupingDirectionTests {
         }
     }
 
-    @Test func sessionRestoreDefaultsOldDirectionsAndKeepsPanesIndependent() throws {
+    @Test func sessionRestoreDefaultsOldDirectionsAndKeepsPanesIndependent() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
         for (primaryDirection, companionDirection) in [("ascending", "descending"), ("descending", "ascending"), ("unknown", "unknown")] {
             var options = BrowseOptions()
             options.ascending = false
             let saved = SavedTab(path: nil, options: options, icons: true, companionPath: fixture.root.path, iconGrouping: "name", companionOptions: BrowseOptions(), companionIconGrouping: "size", groupDirection: primaryDirection, companionGroupDirection: companionDirection)
             let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(saved))
-            try withDirectionWindow(saved: decoded) { controller, _ in
+            try await withDirectionWindow(saved: decoded) { controller, _ in
                 let pane = try #require(controller.companion)
                 #expect(controller.browser.groupDirection.rawValue == (primaryDirection == "unknown" ? "ascending" : primaryDirection))
                 #expect(pane.browser.groupDirection.rawValue == (companionDirection == "unknown" ? "ascending" : companionDirection))
@@ -305,7 +334,7 @@ struct GroupingDirectionTests {
         }
         let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, iconGrouping: "kind")
         let decoded = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(legacy))
-        try withDirectionWindow(saved: decoded, configure: { defaults in
+        try await withDirectionWindow(saved: decoded, configure: { defaults in
             defaults.set([fixture.root.path: ["groupDirection": "descending"]], forKey: "folderLayouts")
         }) { controller, _ in
             #expect(controller.browser.groupDirection == .ascending)
@@ -313,10 +342,10 @@ struct GroupingDirectionTests {
         }
     }
 
-    @Test func legacyDateLayoutsKeepNewestFirstUntilAnExplicitDirectionIsSaved() throws {
+    @Test func legacyDateLayoutsKeepNewestFirstUntilAnExplicitDirectionIsSaved() async throws {
         let fixture = try DirectionFixture(); defer { try? fixture.cleanup() }
         let legacy = SavedTab(path: nil, options: BrowseOptions(), icons: true, companionPath: fixture.root.path, iconGrouping: "dateModified", companionIconGrouping: "dateModified")
-        try withDirectionWindow(saved: legacy) { controller, defaults in
+        try await withDirectionWindow(saved: legacy) { controller, defaults in
             #expect(controller.browser.groupDirection == .descending)
             #expect(controller.companion?.browser.groupDirection == .descending)
             let values = ExplorerSettingsValues(defaults: defaults)
@@ -333,7 +362,7 @@ struct GroupingDirectionTests {
         var explicit = legacy
         explicit.groupDirection = "ascending"
         explicit.companionGroupDirection = "ascending"
-        try withDirectionWindow(saved: explicit) { controller, _ in
+        try await withDirectionWindow(saved: explicit) { controller, _ in
             #expect(controller.browser.groupDirection == .ascending)
             #expect(controller.companion?.browser.groupDirection == .ascending)
         }
