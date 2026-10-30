@@ -10,7 +10,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var activeTabID: UUID?
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
-    var cutPasteboardChange: Int?
+    let cutClipboard: CutClipboard
+    // Existing command-isolation assertions read this; the session owns all mutable Cut state.
+    var cutPasteboardChange: Int? { cutClipboard.ownedChangeCount }
     private(set) var operationTask: Task<Void, Never>?
     var isOperating: Bool { operationTask != nil }
     private(set) var records: [OperationRecord] = []
@@ -66,9 +68,14 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         self.init(operations: FileOperations(journal: support.appendingPathComponent("operations.json")))
     }
 
-    init(operations: FileOperations) {
+    init(operations: FileOperations, pasteboard: NSPasteboard = .general, cutClipboard: CutClipboard? = nil) {
         self.operations = operations
+        self.cutClipboard = cutClipboard ?? CutClipboard(pasteboard: pasteboard)
         super.init()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        cutClipboard.reconcile()
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {

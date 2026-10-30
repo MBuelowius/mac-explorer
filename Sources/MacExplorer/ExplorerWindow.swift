@@ -1490,21 +1490,25 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
     }
     @objc func copy(_ sender: Any?) {
+        writeSelectionToClipboard(cut: false)
+    }
+    @objc func cut(_ sender: Any?) {
+        writeSelectionToClipboard(cut: true)
+    }
+    private func writeSelectionToClipboard(cut: Bool) {
         guard fileCommandsAllowed else { return }
         let urls = commandSelection.map(\.url)
         guard !urls.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
-        application.cutPasteboardChange = nil
+        do { try application.cutClipboard.write(urls, cut: cut) }
+        catch { showError(error) }
         validateCommands()
     }
-    @objc func cut(_ sender: Any?) { guard fileCommandsAllowed else { return }; copy(sender); application.cutPasteboardChange = NSPasteboard.general.changeCount }
-    @objc func paste(_ sender: Any?) { guard fileCommandsAllowed else { return }; paste(move: application.cutPasteboardChange == NSPasteboard.general.changeCount) }
-    @objc func movePastedItems(_ sender: Any?) { guard fileCommandsAllowed else { return }; paste(move: true) }
-    private func paste(move: Bool) {
+    @objc func paste(_ sender: Any?) { paste(forceMove: false) }
+    @objc func movePastedItems(_ sender: Any?) { paste(forceMove: true) }
+    private func paste(forceMove: Bool) {
         guard fileCommandsAllowed else { return }
-        guard let current = commandLocation, let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return }
-        transfer(urls, to: current, mode: move ? .move : .copy)
+        guard let current = commandLocation, let paste = application.cutClipboard.capturePaste(forceMove: forceMove) else { return }
+        transfer(paste.urls, to: current, mode: paste.mode, clipboardPaste: paste)
     }
     @objc func duplicateItems(_ sender: Any?) {
         guard fileCommandsAllowed else { return }
@@ -1512,18 +1516,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         transfer(commandSelection.map(\.url), to: current, mode: .copy, keepBoth: true)
     }
 
-    func transfer(_ urls: [URL], to destination: URL, mode: TransferMode, keepBoth: Bool = false) {
+    func transfer(_ urls: [URL], to destination: URL, mode: TransferMode, keepBoth: Bool = false,
+                  clipboardPaste: CutClipboard.Paste? = nil) {
         guard fileCommandsAllowed, !urls.isEmpty, !application.isOperating else { return }
         let application = application
         application.runOperation { [weak self, operations = application.operations] in
+            if let clipboardPaste {
+                guard clipboardPaste.urls == urls, clipboardPaste.mode == mode,
+                      application.cutClipboard.isCurrent(clipboardPaste) else { return }
+            }
             let result = try await operations.transfer(urls, to: destination, mode: mode, collision: { [weak self] source, target in
                 if keepBoth { return .keepBoth }
                 return await self?.resolveCollision(source, target) ?? .cancel
             }, progress: { record in await application.updateOperation(record) })
             if !result.undo.isEmpty { application.undoStack.append(result.undo) }
-            if mode == .move { application.cutPasteboardChange = nil }
             application.updateOperation(result.record)
             if result.record.failed > 0 { application.showActivity(nil) }
+            if let clipboardPaste { try application.cutClipboard.complete(clipboardPaste, items: result.record.items) }
         }
     }
     private func resolveCollision(_ source: URL, _ destination: URL) async -> CollisionChoice {
@@ -1647,7 +1656,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func showError(_ error: Error) { NSAlert(error: error).beginSheetModal(for: window!) }
     func validateCommands() {
         commandBar?.update(hasLocation: commandLocation != nil, selectionCount: commandSelection.count,
-                           canPaste: NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]),
+                           canPaste: application.cutClipboard.capturePaste() != nil,
                            isOperating: application.isOperating || !application.ejecting.isEmpty)
 
     }
@@ -1686,7 +1695,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         case #selector(swapPanes(_:)), #selector(arrangePanesHorizontally(_:)), #selector(arrangePanesVertically(_:)): return companion != nil
         case #selector(newFolder(_:)), #selector(newFile(_:)): return current != nil && !operating
         case #selector(editTags(_:)), #selector(toggleTag(_:)): return !selected.isEmpty && !operating
-        case #selector(paste(_:)), #selector(movePastedItems(_:)): return current != nil && !operating && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        case #selector(paste(_:)), #selector(movePastedItems(_:)): return current != nil && !operating && application.cutClipboard.capturePaste() != nil
         case #selector(duplicateItems(_:)): return !selected.isEmpty && !operating && current != nil
         case #selector(trashItems(_:)), #selector(cut(_:)): return !selected.isEmpty && !operating
         case #selector(copy(_:)), #selector(shareItems(_:)), #selector(openSelection(_:)), #selector(openWith(_:)), #selector(revealInFinder(_:)), #selector(quickLook(_:)): return !selected.isEmpty
