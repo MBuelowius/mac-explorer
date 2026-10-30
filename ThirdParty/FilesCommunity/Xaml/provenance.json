@@ -178,6 +178,22 @@
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
+        "src/Files.App/Utils/Git/GitHelpers.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Utils/Git/GitHelpers.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT"
+      },
+      "destinations": [
+        "Sources/ExplorerCore/GitRepository.swift"
+      ],
+      "adaptation": "Existing native repository inspection uses the local Git executable for branch, status and repository HEAD summary. Each command now owns an asynchronous process lifecycle: cancellation before launch prevents it, cancellation during launch requests termination after launch succeeds, and active cancellation requests SIGTERM while output drains and the exact child is reaped. Cancellation takes precedence over worker errors and prevents subsequent inspection commands. Process launch, reading and waiting run off the repository actor, with independent children for overlapping calls. Filesystem preflight remains synchronous; ignored signals, blocked OS I/O and inherited open pipes can delay completion. No upstream LibGit2 implementation is copied. Upstream GitHelpers supplies per-item last-affecting-commit author date, short message, author and SHA to the Details columns; the existing native HEAD summary does not implement those columns. The live GitHelpers blob71984e7d50fad499cfa0923015d2f61026b0dcc2 matches the pinned reference, and the source pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
         "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
         "src/Files.App/Data/Models/ColumnsViewModel.cs",
         "src/Files.App/Data/Items/DetailsLayoutColumnItem.cs",

@@ -423,8 +423,9 @@ private struct GitInspectionFolder: Sendable {
     let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("GitInspectionCancellation-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent("GitInspectionCancellation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: location.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        root = URL(fileURLWithPath: location.path).resolvingSymlinksInPath()
     }
 
     var rootOutput: GitInspectionOutput { GitInspectionOutput(data: Data((root.path + "\n").utf8), status: 0) }
