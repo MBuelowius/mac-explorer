@@ -78,10 +78,6 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         cutClipboard.reconcile()
     }
 
-    func connectCutPresentation(_ browser: FileBrowser) {
-        browser.observeCutSources(cutClipboard)
-    }
-
     func applicationWillFinishLaunching(_ notification: Notification) {
         ExplorerSettingsValues(defaults: .standard).applyAppearance()
     }

@@ -635,7 +635,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         // Standalone browsers retain the existing global-default behavior.
         updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: .standard).defaultDetailsColumns)
         applyViewMode(previous: .details)
-        if cutClipboard == nil, let application = NSApp.delegate as? ExplorerApp { application.connectCutPresentation(self) }
+        if cutClipboard == nil, let application = NSApp.delegate as? ExplorerApp { observeCutSources(application.cutClipboard) }
     }
 
     func setDetailsColumnVisibility(_ column: NSTableColumn, isVisible: Bool) {
@@ -1332,14 +1332,15 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [git?.status(for: entry.url) ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
         return item
     }
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection(); refreshCutPresentation() }
-    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection(); refreshCutPresentation() }
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
         guard let index = entryIndex(at: indexPath) else { return }
         CutPresentation.apply(item, cut: cutSourceURLs.contains(entries[index].url))
     }
     private func updateIconSelection() {
         guard usesCollection, !updatingSelection else { return }
+        defer { refreshCutPresentation() }
         columnSelection = nil
         selectedIDs = Set(collection.selectionIndexPaths.compactMap { entryIndex(at: $0).map { entries[$0].id } })
         selectionChanged?(selected)

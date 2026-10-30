@@ -178,6 +178,29 @@
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
+        "src/Files.App/Constants.cs",
+        "src/Files.App/Data/Items/ListedItem.cs",
+        "src/Files.App/Data/Models/ItemManipulationModel.cs",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs",
+        "src/Files.App/Data/Models/AppModel.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Constants.cs": "MIT",
+        "src/Files.App/Data/Items/ListedItem.cs": "MIT",
+        "src/Files.App/Data/Models/ItemManipulationModel.cs": "MIT",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs": "MIT",
+        "src/Files.App/Data/Models/AppModel.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/CutClipboard.swift",
+        "Sources/MacExplorer/FileBrowser.swift"
+      ],
+      "adaptation": "The retained Details XAML binds icon and name opacity separately; the pinned constant is0.4 and ListedItem exposes observable opacity. Native table cells and collection items apply this opacity only to the owned Cut source's icon and text glyphs, retaining opaque selection backgrounds and unchanged metadata. Weak source observers repaint existing visible views without reloading listings or resetting selection; current state is applied when views are created, reused, selected or context-selected. Serial delivery switches to the newest snapshot if an observer changes Cut state. Columns inherit the same browser observer. The Windows Clipboard.ContentChanged event is not reproduced as an invented macOS notification: existing public change-count reconciliation on application activation and command paths clears stale native visuals. No clipboard polling, external Cut inference or filesystem reads are introduced for presentation. This does not implement upstream hidden-item opacity. The live Constants file differs in other content (blob45aa174610923c9ef6b2ea151628d4de6175f30a) while retaining DimItemOpacity0.4; the pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
         "src/Files.App/Helpers/TransferHelpers.cs",
         "src/Files.App/Helpers/UI/UIFilesystemHelpers.cs",
         "src/Files.App/Actions/FileSystem/Transfer/CutItemAction.cs",

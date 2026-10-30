@@ -1,5 +1,5 @@
 import AppKit
-import ExplorerCore
+@testable import ExplorerCore
 import Testing
 @testable import MacExplorer
 
@@ -40,6 +40,91 @@ private func withCutPresentation(_ body: (CutClipboard, PresentationContents, [F
 extension AppKitWindowTests {
 @Suite @MainActor
 struct CutPresentationTests {
+    @Test func reentrantOwnershipChangeLeavesEveryObserverOnTheNewestSnapshot() throws {
+        try withCutPresentation { clipboard, _, entries in
+            let owners = (0..<4).map { _ in NSObject() }
+            var received: [Int: [URL]] = [:]
+            var replaceOnDelivery = false
+            let tokens = owners.enumerated().map { index, owner in
+                clipboard.observeSources(owner: owner) { urls in
+                    received[index] = urls
+                    if replaceOnDelivery && urls == [entries[0].url] {
+                        replaceOnDelivery = false
+                        do { try clipboard.write([entries[1].url], cut: true) }
+                        catch { Issue.record(error) }
+                    }
+                }
+            }
+            defer { for token in tokens { clipboard.removeSourceObserver(token) } }
+            replaceOnDelivery = true
+            try clipboard.write([entries[0].url], cut: true)
+            #expect(received.count == owners.count)
+            #expect(received.values.allSatisfy { $0 == [entries[1].url] })
+            clipboard.reconcile()
+            #expect(received.values.allSatisfy { $0 == [entries[1].url] })
+            withExtendedLifetime(owners) {}
+        }
+    }
+
+    @Test(arguments: [FileBrowser.ViewMode.details, .icons, .list, .tiles])
+    func attachedViewsRepaintWithoutReloadAndContextSelectionRetainsDimming(_ mode: FileBrowser.ViewMode) throws {
+        try withCutPresentation { clipboard, _, entries in
+            let browser = FileBrowser()
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentViewController = browser
+            defer { window.contentViewController = nil; window.close() }
+            browser.viewMode = mode
+            browser.observeCutSources(clipboard)
+            browser.display(entries)
+            window.setContentSize(NSSize(width: 800, height: 500))
+            window.orderFront(nil)
+            window.layoutIfNeeded()
+            browser.view.layoutSubtreeIfNeeded()
+            browser.collection.layoutSubtreeIfNeeded()
+            browser.select(urls: [entries[1].url])
+            var selectionChanges = 0
+            browser.selectionChanged = { _ in selectionChanges += 1 }
+
+            let image: NSImageView
+            let label: NSTextField
+            let displayed: NSView
+            if mode == .details {
+                let cell = try #require(browser.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? FileCell)
+                image = try #require(cell.imageView)
+                label = try #require(cell.textField)
+                displayed = cell
+            } else {
+                let item = try #require(browser.collection.item(at: IndexPath(item: 0, section: 0)))
+                image = try #require(item.imageView)
+                label = try #require(item.textField)
+                displayed = item.view
+            }
+            #expect(displayed.window === window)
+            try clipboard.write([entries[0].url], cut: true)
+            #expect(image.alphaValue == 0.4 && label.textColor?.alphaComponent == 0.4)
+            #expect(selectionChanges == 0 && browser.selected.map(\.url) == [entries[1].url])
+            if mode != .details {
+                browser.collection.prepareContext?(IndexPath(item: 0, section: 0))
+                #expect(browser.selected.map(\.url) == [entries[0].url])
+                #expect(image.alphaValue == 0.4 && label.textColor?.alphaComponent == 0.4)
+                browser.collection.prepareContext?(nil)
+                #expect(browser.selected.isEmpty)
+                #expect(image.alphaValue == 0.4 && label.textColor?.alphaComponent == 0.4)
+            }
+            let changes = selectionChanges
+            try clipboard.write([entries[1].url], cut: false)
+            #expect(image.alphaValue == 1 && label.textColor?.alphaComponent == 1)
+            #expect(selectionChanges == changes && browser.entries == entries)
+            if mode == .details {
+                #expect(browser.table.view(atColumn: 0, row: 0, makeIfNecessary: false) === displayed)
+            } else {
+                #expect(browser.collection.item(at: IndexPath(item: 0, section: 0))?.view === displayed)
+            }
+        }
+    }
+
     @Test(arguments: [FileBrowser.ViewMode.details, .icons, .list, .tiles])
     func sourceAndNonSourceAcrossSelectionAndRefresh(_ mode: FileBrowser.ViewMode) throws {
         try withCutPresentation { clipboard, _, entries in
@@ -149,7 +234,7 @@ struct CutPresentationTests {
             let application = ExplorerApp(operations: FileOperations(), pasteboard: pasteboard, cutClipboard: clipboard)
             let browser = FileBrowser()
             try clipboard.write([entries[0].url], cut: true)
-            application.connectCutPresentation(browser)
+            browser.observeCutSources(application.cutClipboard)
             #expect(browser.cutSourceURLs == [entries[0].url])
             contents.changeCount += 1
             application.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))

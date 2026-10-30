@@ -55,6 +55,7 @@ final class CutClipboard {
     }
     private var observers: [UUID: Observer] = [:]
     private var deliveredURLs: [URL] = []
+    private var deliveringSources = false
 
     func observeSources(owner: AnyObject, changed: @escaping ([URL]) -> Void) -> UUID {
         reconcile()
@@ -67,11 +68,19 @@ final class CutClipboard {
     func removeSourceObserver(_ id: UUID) { observers[id] = nil }
 
     private func deliverSources() {
+        guard !deliveringSources else { return }
+        deliveringSources = true
+        defer { deliveringSources = false }
         observers = observers.filter { $0.value.owner != nil }
-        let urls = session?.urls ?? []
-        guard urls != deliveredURLs else { return }
-        deliveredURLs = urls
-        for observer in Array(observers.values) where observer.owner != nil { observer.changed(urls) }
+        while deliveredURLs != (session?.urls ?? []) {
+            let urls = session?.urls ?? []
+            deliveredURLs = urls
+            for (id, observer) in Array(observers) where observer.owner != nil {
+                // A callback may replace Cut state; resume delivery with that newer snapshot.
+                guard urls == (session?.urls ?? []) else { break }
+                if observers[id] != nil { observer.changed(urls) }
+            }
+        }
     }
 
     init(pasteboard: NSPasteboard) {

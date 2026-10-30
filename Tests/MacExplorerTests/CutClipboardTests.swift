@@ -172,8 +172,9 @@ struct CutClipboardWindowTests {
             #expect(fixture.application.cutClipboard.capturePaste()?.mode == .copy)
 
             let sheet = try #require(controller.window?.attachedSheet)
-            func text(in view: NSView) -> [String] {
-                (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap { text(in: $0) }
+            @MainActor func text(in view: NSView) -> [String] {
+                if let field = view as? NSTextField { return [field.stringValue] }
+                return view.subviews.flatMap { text(in: $0) }
             }
             let messages = text(in: try #require(sheet.contentView))
             #expect(messages.contains(CutClipboard.WriteError.rejected.localizedDescription))
