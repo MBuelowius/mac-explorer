@@ -568,6 +568,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         guard let self, self.generation == token, !Task.isCancelled else { return }
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
+                        if firstSnapshot { self.browser.acceptDetailsSearchContext(requested) }
                         if firstSnapshot, restoreColumns {
                             let settings = ExplorerSettingsValues(defaults: self.layoutDefaults)
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
@@ -954,11 +955,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
               primary || (companion === pane && pane?.canEditDetailsColumns == true) else { return nil }
         let identity = pane?.navigationIdentity ?? navigationIdentity
         let mode = owner.viewMode
+        let searchResults = owner.acceptedSearchResults
         let modeIdentity = owner.detailsModeIdentity
         let isCurrent = { [weak self, weak pane, weak owner] in
             guard let self, let owner, !self.isClosed,
                   owner.acceptedColumnFolder == folder, !owner.showingHome, !owner.isSuspended,
-                  owner.viewMode == mode, owner.detailsModeIdentity == modeIdentity else { return false }
+                  owner.viewMode == mode, owner.detailsModeIdentity == modeIdentity,
+                  owner.acceptedSearchResults == searchResults else { return false }
             if primary {
                 return self.browser === owner && self.navigationIdentity == identity && self.history.current?.standardizedFileURL == folder
             }
@@ -976,6 +979,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard let context = detailsColumnContext(for: pane), let folder = owner.acceptedColumnFolder else { return nil }
         let visibility = owner.desiredDetailsColumns
         let widths = owner.desiredDetailsWidths
+        let pathAvailable = owner.pathColumnAvailable
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner else { return }
             owner.editDetailsColumn(id, visible: visible)
@@ -983,7 +987,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }, setDefault: { [weak self] in
             guard let self, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
-            let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths)
+            let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths, pathAvailable: pathAvailable)
             for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })
     }

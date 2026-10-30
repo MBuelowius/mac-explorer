@@ -229,6 +229,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
+                        if firstSnapshot { self.browser.acceptDetailsSearchContext(requested) }
                         if firstSnapshot, restoreColumns, let settings = self.columnSettings?() {
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
                             self.browser.acceptDetailsWidths(settings.detailsColumnWidths(for: url), defaults: settings.defaultDetailsColumnWidths)

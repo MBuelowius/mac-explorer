@@ -3,13 +3,13 @@ import CoreFoundation
 import ExplorerCore
 
 enum DetailsSizingColumn: String, CaseIterable {
-    case name, modified, created, kind, size, tags, git
+    case name, modified, created, kind, size, tags, git, path
 
     static let defaultsKey = "defaultDetailsColumnWidths"
 
     // Files' pinned model supplies the maxima; native composite cells retain their defaults/minima.
     var minimum: CGFloat { self == .name ? 150 : 70 }
-    var maximum: CGFloat { self == .name ? 1000 : 800 }
+    var maximum: CGFloat { self == .path ? 500 : (self == .name ? 1000 : 800) }
     var defaultWidth: CGFloat {
         switch self {
         case .name: 250
@@ -17,6 +17,7 @@ enum DetailsSizingColumn: String, CaseIterable {
         case .kind, .git: 110
         case .size: 70
         case .tags: 100
+        case .path: 200
         }
     }
 
@@ -65,6 +66,7 @@ struct DetailsCellPresentation {
     func text(_ entry: FileEntry, column: DetailsSizingColumn) -> String {
         switch column {
         case .name: return entry.displayName(hidingExtension: hidesExtensions)
+        case .path: return entry.url.path
         case .modified: return dateFormatter.string(from: entry.modified)
         case .created: return dateFormatter.string(from: entry.created)
         case .kind: return entry.kind

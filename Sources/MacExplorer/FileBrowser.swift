@@ -16,7 +16,7 @@ enum CutPresentation {
 }
 
 enum DetailsColumn: String, CaseIterable {
-    case modified, created, kind, size, tags, git
+    case modified, created, kind, size, tags, git, path
 
     var defaultVisible: Bool { self != .created && self != .git }
 }
@@ -282,6 +282,18 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private(set) var desiredDetailsColumns = Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map { ($0.rawValue, $0.defaultVisible) })
     private(set) var detailsColumnsAreExplicit = false
     private(set) var acceptedColumnFolder: URL?
+    private(set) var acceptedSearchResults = false
+    var pathColumnAvailable: Bool { acceptedSearchResults && !showingHome && !isSuspended }
+
+    // Files 37506839: DetailsLayoutPage.xaml.cs:402-405 (Files Community, MIT).
+    // Only the guarded first snapshot may replace the accepted request context.
+    func acceptDetailsSearchContext(_ options: BrowseOptions) {
+        let searchResults = !options.query.isEmpty || options.recursive
+        guard acceptedSearchResults != searchResults else { return }
+        acceptedSearchResults = searchResults
+        projectDetailsColumns()
+    }
+
     var detailsColumnMenu: (() -> NSMenu?)?
     var detailsWidthEditContext: (() -> DetailsWidthEditContext?)?
     private(set) var desiredDetailsWidths = DetailsSizingColumn.defaults
@@ -437,6 +449,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
         isSuspended = true
+        projectDetailsColumns()
         springTask?.cancel()
         springTask = nil
         springFolder = nil
@@ -464,7 +477,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func resumeFolderSurface() {
+        let wasSuspended = isSuspended
         isSuspended = false
+        if wasSuspended { projectDetailsColumns() }
         view.isHidden = false
     }
 
@@ -492,15 +507,15 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
             table.addTableColumn(column)
         }
-        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0)] {
+        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0), ("Path", "path", 200.0)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
             column.width = width
             column.minWidth = 70
             column.maxWidth = DetailsSizingColumn(rawValue: id)!.maximum
             column.resizingMask = .userResizingMask
-            column.isHidden = id == "git"
-            if id == "tags" { column.sortDescriptorPrototype = NSSortDescriptor(key: SortField.tags.rawValue, ascending: true) }
+            column.isHidden = id == "git" || id == "path"
+            if id == "tags" || id == "path" { column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true) }
             table.addTableColumn(column)
         }
         table.dataSource = self
@@ -917,7 +932,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let reduced = [.gallery, .list, .columns].contains(viewMode)
         for column in table.tableColumns {
             let id = column.identifier.rawValue
-            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil))
+            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil) || (id == "path" && !pathColumnAvailable))
         }
         projectDetailsWidths()
         if rescheduleAutomaticFit { scheduleAutomaticDetailsFit() }
@@ -936,11 +951,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             item.representedObject = action
             menu.addItem(item)
         }
-        for id in DetailsColumn.allCases where id != .git || git != nil {
+        for id in DetailsColumn.allCases where (id != .git || git != nil) && (id != .path || pathColumnAvailable) {
             guard let column = table.tableColumn(withIdentifier: .init(id.rawValue)) else { continue }
             let visible = desiredDetailsColumns[id.rawValue] == true
             add(column.title, state: visible ? .on : .off) { [weak self] in
-                guard id != .git || self?.git != nil else { return }
+                guard (id != .git || self?.git != nil), (id != .path || self?.pathColumnAvailable == true) else { return }
                 change(id, !visible)
             }
         }
@@ -1017,7 +1032,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         directoryURL = nextDirectory
         pendingDirectory = nil
         columnSelection = nil
+        let wasHome = showingHome
         showingHome = false
+        if wasHome { projectDetailsColumns() }
         sizeSlider.isHidden = false
         statusToActivity.isActive = false
         statusToSlider.isActive = true
@@ -1091,6 +1108,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let responder = view.window?.firstResponder as? NSView
         let restoreFocus = responder === table || responder === collection || responder?.isDescendant(of: columnsStack) == true
         showingHome = true
+        projectDetailsColumns()
         sizeSlider.isHidden = true
         statusToSlider.isActive = false
         statusToActivity.isActive = true
@@ -1222,6 +1240,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         cell.metadata = field != "name"
         let label = NSTextField(labelWithString: text)
         if field == "created" { label.setAccessibilityLabel("Date Created") }
+        if field == "path" { label.setAccessibilityLabel(text) }
         label.lineBreakMode = .byTruncatingMiddle
         label.font = presentation.font
         if field != "name" { label.textColor = .secondaryLabelColor }
