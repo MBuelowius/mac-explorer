@@ -16,9 +16,11 @@ enum CutPresentation {
 }
 
 enum DetailsColumn: String, CaseIterable {
-    case modified, created, kind, size, tags, git, path, gitAuthorDetails
+    case modified, created, kind, size, tags, git, path, gitAuthorDetails, gitDateDetails, gitMessageDetails, gitSHADetails
 
-    var defaultVisible: Bool { self != .created && self != .git && self != .gitAuthorDetails }
+    static let commitColumns: [Self] = [.gitDateDetails, .gitMessageDetails, .gitAuthorDetails, .gitSHADetails]
+    var isCommit: Bool { Self.commitColumns.contains(self) }
+    var defaultVisible: Bool { self != .created && self != .git && !isCommit }
 }
 
 @MainActor
@@ -269,58 +271,69 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    let gitAuthorDetails: GitAuthorDetails
-    private var authorListingToken: UUID?
-    private var authorListingFolder: URL?
-    private var authorListingSearch = false
-    private var authorViewportObserver: (any NSObjectProtocol)?
-    private var authorFitStrings: [Data: String] = [:]
+    let gitCommitDetails: GitCommitDetails
+    private var commitListingToken: UUID?
+    private var commitListingFolder: URL?
+    private var commitListingSearch = false
+    private var commitViewportObserver: (any NSObjectProtocol)?
+    private var commitFitStrings: [Data: [DetailsColumn: String]] = [:]
 
-    init(authorFactory: GitAuthorDetails.Factory = { GitAuthorDetails.make() }) {
-        gitAuthorDetails = authorFactory()
+    init(commitFactory: GitCommitDetails.Factory = { GitCommitDetails.make() }) {
+        gitCommitDetails = commitFactory()
         super.init(nibName: nil, bundle: nil)
-        gitAuthorDetails.changed = { [weak self] in self?.reloadAuthorCells() }
+        gitCommitDetails.refreshPresentation(dateFormatter: dateFormatter)
+        gitCommitDetails.changed = { [weak self] in self?.reloadCommitCells() }
     }
     required init?(coder: NSCoder) { fatalError("Programmatic file browser") }
 
-    var authorColumnAvailable: Bool {
-        !acceptedSearchResults && !showingHome && !isSuspended && !entries.isEmpty && gitAuthorDetails.columnAvailable
+    var commitColumnsAvailable: Bool {
+        !acceptedSearchResults && !showingHome && !isSuspended && !entries.isEmpty && gitCommitDetails.columnAvailable
     }
-    func resumeAcceptedAuthorPresentation() {
-        gitAuthorDetails.resumeAccepted()
-        updateAuthorViewport()
+    func resumeAcceptedCommitPresentation() {
+        gitCommitDetails.resumeAccepted()
+        updateCommitViewport()
     }
 
-    func updateAuthorViewport() {
+    func updateCommitViewport() {
         guard isViewLoaded else { return }
         // Projected settings/search context can precede display of the matching rows.
-        let matches = authorListingFolder.map(GitAuthorDetails.key) == acceptedColumnFolder.map(GitAuthorDetails.key)
-            && authorListingSearch == acceptedSearchResults
+        let matches = commitListingFolder.map(GitCommitDetails.key) == acceptedColumnFolder.map(GitCommitDetails.key)
+            && commitListingSearch == acceptedSearchResults
         let eligible = matches && viewMode == .details && !showingHome && !isSuspended
-            && desiredDetailsColumns["gitAuthorDetails"] == true
+            && DetailsColumn.commitColumns.contains { desiredDetailsColumns[$0.rawValue] == true }
         let rows = table.rows(in: table.visibleRect)
         let urls: [URL]
         if rows.location == NSNotFound { urls = [] }
         else { urls = (min(entries.count, max(0, rows.location))..<min(entries.count, NSMaxRange(rows))).prefix(64).map { entries[$0].url } }
-        gitAuthorDetails.update(visibleURLs: urls, eligible: eligible)
+        gitCommitDetails.update(visibleURLs: urls, eligible: eligible)
     }
 
-    private func reloadAuthorCells() {
-        let strings = gitAuthorDetails.strings
-        let stringsChanged = authorFitStrings != strings
-        authorFitStrings = strings
+    private func reloadCommitCells() {
+        guard isViewLoaded else { return }
+        let strings = gitCommitDetails.strings.mapValues { fields in
+            fields.filter { field in
+                desiredDetailsColumns[field.key.rawValue] == true && commitColumnsAvailable
+            }
+        }.filter { !$0.value.isEmpty }
+        let stringsChanged = commitFitStrings != strings
+        commitFitStrings = strings
         if stringsChanged { invalidateDetailsSizing() }
-        if let column = table.tableColumn(withIdentifier: .init("gitAuthorDetails")) {
-            widthSuppression += 1
-            column.isHidden = [.gallery, .list, .columns].contains(viewMode)
-                || desiredDetailsColumns["gitAuthorDetails"] != true || !authorColumnAvailable
-            widthSuppression -= 1
+        widthSuppression += 1
+        for id in DetailsColumn.commitColumns {
+            if let column = table.tableColumn(withIdentifier: .init(id.rawValue)) {
+                column.isHidden = [.gallery, .list, .columns].contains(viewMode)
+                    || desiredDetailsColumns[id.rawValue] != true || !commitColumnsAvailable
+            }
         }
+        widthSuppression -= 1
         let rows = table.rows(in: table.visibleRect)
-        if rows.location != NSNotFound,
-           let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "gitAuthorDetails" }) {
+        let columns = IndexSet(table.tableColumns.indices.filter {
+            let column = table.tableColumns[$0]
+            return DetailsColumn(rawValue: column.identifier.rawValue)?.isCommit == true && !column.isHidden
+        })
+        if rows.location != NSNotFound, !columns.isEmpty {
             table.reloadData(forRowIndexes: IndexSet(integersIn: (min(entries.count, max(0, rows.location))..<min(entries.count, NSMaxRange(rows)))),
-                             columnIndexes: IndexSet(integer: column))
+                             columnIndexes: columns)
         }
         if stringsChanged { scheduleAutomaticDetailsFit() }
     }
@@ -502,7 +515,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var selected: [FileEntry] { isSuspended ? [] : showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
 
     func suspendFolderSurface() {
-        gitAuthorDetails.stop()
+        gitCommitDetails.stop()
         revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
         isSuspended = true
@@ -537,7 +550,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let wasSuspended = isSuspended
         isSuspended = false
         if wasSuspended {
-            gitAuthorDetails.resumeSurface()
+            gitCommitDetails.resumeSurface()
             projectDetailsColumns()
         }
         view.isHidden = false
@@ -548,7 +561,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         surface.didLayout = { [weak self] in
             self?.updateColumnsGeometry()
             self?.projectReducedNameWidth()
-            self?.updateAuthorViewport()
+            self?.updateCommitViewport()
         }
         view = surface
         table.style = .fullWidth
@@ -568,7 +581,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
             table.addTableColumn(column)
         }
-        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0), ("Last Commit Author", "gitAuthorDetails", 200.0), ("Path", "path", 200.0)] {
+        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0), ("Date Committed", "gitDateDetails", 200.0), ("Commit Message", "gitMessageDetails", 200.0), ("Last Commit Author", "gitAuthorDetails", 200.0), ("Commit SHA", "gitSHADetails", 200.0), ("Path", "path", 200.0)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
             column.width = width
@@ -709,9 +722,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.headerView = header
         detailsHeader = header
         tableScroll.contentView.postsBoundsChangedNotifications = true
-        authorViewportObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+        commitViewportObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
             object: tableScroll.contentView, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateAuthorViewport() }
+                MainActor.assumeIsolated { self?.updateCommitViewport() }
             }
         // Standalone browsers retain the existing global-default behavior.
         updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: .standard).defaultDetailsColumns)
@@ -802,8 +815,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     isolated deinit {
-        if let authorViewportObserver { NotificationCenter.default.removeObserver(authorViewportObserver) }
-        gitAuthorDetails.stop()
+        if let commitViewportObserver { NotificationCenter.default.removeObserver(commitViewportObserver) }
+        gitCommitDetails.stop()
         if let cutObservation { cutClipboard?.removeSourceObserver(cutObservation) }
         detailsAutoFit.cancel()
         automaticDetailsFitTask?.cancel()
@@ -925,7 +938,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func detailsPresentation() -> DetailsCellPresentation {
         DetailsCellPresentation(font: .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize),
                                 hidesExtensions: UserDefaults.standard.bool(forKey: "hideExtensions"),
-                                dateFormatter: dateFormatter.copy() as! DateFormatter, gitStatuses: detailsGitStatuses, gitAuthors: gitAuthorDetails.strings,
+                                dateFormatter: dateFormatter.copy() as! DateFormatter, gitStatuses: detailsGitStatuses, gitCommits: gitCommitDetails.strings,
                                 iconSize: iconSize, rowHeight: table.rowHeight)
     }
 
@@ -962,8 +975,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private func captureDetailsFit(columns: [DetailsSizingColumn], context: DetailsWidthEditContext) -> DetailsFitSnapshot? {
         guard context.isCurrent(), viewMode == .details, !entries.isEmpty,
               acceptedColumnFolder != nil, !showingHome, !isSuspended else { return nil }
+        let commitText = gitCommitDetails.strings
         let visible = DetailsSizingColumn.allCases.filter { id in
-            columns.contains(id) &&
+            if let commit = DetailsColumn(rawValue: id.rawValue), commit.isCommit,
+               !commitText.values.contains(where: { $0[commit] != nil }) { return false }
+            return columns.contains(id) &&
             table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == false && (id != .git || git != nil)
         }
         let headers = Dictionary(uniqueKeysWithValues: visible.map {
@@ -992,7 +1008,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         commitDetailsWidths(fitted, context: context)
     }
 
-    private func projectDetailsColumns(rescheduleAutomaticFit: Bool = true, authorUpdate: Bool = true) {
+    private func projectDetailsColumns(rescheduleAutomaticFit: Bool = true, commitUpdate: Bool = true) {
         invalidateDetailsSizing()
         guard isViewLoaded else { return }
         widthSuppression += 1
@@ -1000,10 +1016,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let reduced = [.gallery, .list, .columns].contains(viewMode)
         for column in table.tableColumns {
             let id = column.identifier.rawValue
-            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil) || (id == "path" && !pathColumnAvailable) || (id == "gitAuthorDetails" && !authorColumnAvailable))
+            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil) || (id == "path" && !pathColumnAvailable) || (DetailsColumn(rawValue: id)?.isCommit == true && !commitColumnsAvailable))
         }
         projectDetailsWidths()
-        if authorUpdate { updateAuthorViewport() }
+        if commitUpdate { updateCommitViewport(); reloadCommitCells() }
         if rescheduleAutomaticFit { scheduleAutomaticDetailsFit() }
     }
 
@@ -1020,11 +1036,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             item.representedObject = action
             menu.addItem(item)
         }
-        for id in DetailsColumn.allCases where (id != .git || git != nil) && (id != .path || pathColumnAvailable) && (id != .gitAuthorDetails || authorColumnAvailable) {
+        for id in DetailsColumn.allCases where (id != .git || git != nil) && (id != .path || pathColumnAvailable) && (!id.isCommit || commitColumnsAvailable) {
             guard let column = table.tableColumn(withIdentifier: .init(id.rawValue)) else { continue }
             let visible = desiredDetailsColumns[id.rawValue] == true
             add(column.title, state: visible ? .on : .off) { [weak self] in
-                guard (id != .git || self?.git != nil), (id != .path || self?.pathColumnAvailable == true), (id != .gitAuthorDetails || self?.authorColumnAvailable == true) else { return }
+                guard (id != .git || self?.git != nil), (id != .path || self?.pathColumnAvailable == true), (!id.isCommit || self?.commitColumnsAvailable == true) else { return }
                 change(id, !visible)
             }
         }
@@ -1087,7 +1103,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         else { galleryPreview.clearPreview() }
     }
 
-    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, authorSearch: Bool? = nil) {
+    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil) {
         guard !isSuspended else { return }
         let restoreFocus = showingHome && (view.window?.firstResponder as? NSView)?.isDescendant(of: home.view) == true
         let nextDirectory = directory ?? pendingDirectory ?? entries.first?.url.deletingLastPathComponent()
@@ -1112,18 +1128,18 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         galleryPreview.isHidden = viewMode != .gallery
         updatingSelection = true
         self.entries = entries
-        let folderChanged = authorListingFolder.map(GitAuthorDetails.key) != nextDirectory.map(GitAuthorDetails.key)
-        let searchContext = authorSearch ?? acceptedSearchResults
-        let token = listingToken ?? (folderChanged || authorListingSearch != searchContext ? UUID() : authorListingToken ?? UUID())
-        authorListingToken = token
-        authorListingFolder = nextDirectory
-        authorListingSearch = searchContext
-        gitAuthorDetails.accept(folder: nextDirectory, search: authorListingSearch, generation: token)
+        let folderChanged = commitListingFolder.map(GitCommitDetails.key) != nextDirectory.map(GitCommitDetails.key)
+        let searchContext = commitSearch ?? acceptedSearchResults
+        let token = listingToken ?? (folderChanged || commitListingSearch != searchContext ? UUID() : commitListingToken ?? UUID())
+        commitListingToken = token
+        commitListingFolder = nextDirectory
+        commitListingSearch = searchContext
+        gitCommitDetails.accept(folder: nextDirectory, search: commitListingSearch, generation: token)
         rebuildIconSections()
         selectedIDs.formIntersection(Set(entries.map(\.id)))
-        projectDetailsColumns(rescheduleAutomaticFit: false, authorUpdate: false)
+        projectDetailsColumns(rescheduleAutomaticFit: false, commitUpdate: false)
         table.reloadData()
-        updateAuthorViewport()
+        updateCommitViewport()
         collection.reloadData()
         synchronizeSelection()
         updatingSelection = false
@@ -1169,6 +1185,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func refreshLabels(application: ExplorerApp) {
+        gitCommitDetails.refreshPresentation(dateFormatter: dateFormatter)
         invalidateDetailsSizing()
         guard isViewLoaded else { return }
         table.reloadData()
@@ -1179,7 +1196,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func displayHome(application: ExplorerApp) {
-        gitAuthorDetails.stop()
+        gitCommitDetails.stop()
         revokeAutomaticDetailsFitListing()
         guard !isSuspended else { return }
         let responder = view.window?.firstResponder as? NSView
@@ -1325,8 +1342,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         cell.textField = label
-        cell.toolTip = field == "gitAuthorDetails" ? gitAuthorDetails.cell(for: entry.url).tooltip : (field == "name" ? entry.name : text)
-        if field == "gitAuthorDetails" { label.setAccessibilityLabel("Last Commit Author") }
+        if let id = DetailsColumn(rawValue: field), id.isCommit {
+            cell.toolTip = gitCommitDetails.cell(for: entry.url, column: id).tooltip
+            label.setAccessibilityLabel(column!.title)
+        } else { cell.toolTip = field == "name" ? entry.name : text }
         if field == "name" {
             let image = FileThumbnail()
             image.display(entry, size: min(iconSize * 0.5, table.rowHeight - 4))

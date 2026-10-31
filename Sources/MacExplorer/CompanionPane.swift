@@ -70,8 +70,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     init(queryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
          standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
          finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
-         authorFactory: GitAuthorDetails.Factory = { GitAuthorDetails.make() }) {
-        browser = FileBrowser(authorFactory: authorFactory)
+         commitFactory: GitCommitDetails.Factory = { GitCommitDetails.make() }) {
+        browser = FileBrowser(commitFactory: commitFactory)
         scopedTagSearch = ScopedTagSearchController(queryFactory: queryFactory, finderDispatch: finderDispatch)
         super.init(nibName: nil, bundle: nil)
         browser.home.standardLocations = standardLocations
@@ -254,7 +254,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         else { self.address.finish() }
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, authorSearch: !requested.query.isEmpty || requested.recursive)
+                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         self.browser.status.stringValue = "\(snapshot.entries.count) \(snapshot.entries.count == 1 ? "item" : "items")" + (snapshot.skipped > 0 ? " · \(snapshot.skipped) unavailable" : "")
                         self.address.updateNavigation(self.history)
@@ -263,12 +263,12 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 }
             } catch is CancellationError {
                 guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
-                self.browser.resumeAcceptedAuthorPresentation()
+                self.browser.resumeAcceptedCommitPresentation()
                 return
             }
             catch {
                 guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
-                self.browser.resumeAcceptedAuthorPresentation()
+                self.browser.resumeAcceptedCommitPresentation()
                 if let retained = self.location,
                    self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
                     self.watch(retained)
@@ -305,7 +305,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     func beginListingRequest(for url: URL) -> UUID {
-        browser.gitAuthorDetails.beginNavigation()
+        browser.gitCommitDetails.beginNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
@@ -318,7 +318,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    func stop() { browser.gitAuthorDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func stop() { browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
     func closePane() { isClosed = true; stop() }
     func releaseVolume(_ url: URL) {
         guard !isClosed else { return }

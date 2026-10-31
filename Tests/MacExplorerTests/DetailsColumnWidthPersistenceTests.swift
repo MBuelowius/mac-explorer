@@ -130,7 +130,7 @@ final class DetailsWidthFixture {
         previousDelegate = nativeApplication.delegate
         previousAppearance = nativeApplication.appearance
         windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
-        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails"].map { "column.\($0)" }
+        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails", "gitDateDetails", "gitMessageDetails", "gitSHADetails"].map { "column.\($0)" }
         preferences = (Array(isolated.keys) + columnKeys).map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in columnKeys { UserDefaults.standard.removeObject(forKey: key) }
         for (key, value) in isolated {
@@ -152,7 +152,8 @@ final class DetailsWidthFixture {
         if let query = search.queryTask { queries.append(query) }
     }
 
-    func window(saved: SavedTab? = nil, listing: ControlledWidthListing? = nil) -> ExplorerWindow {
+    func window(saved: SavedTab? = nil, listing: ControlledWidthListing? = nil,
+                commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() }) -> ExplorerWindow {
         let queryFactory: ScopedTagSearchController.QueryFactory = {
             TagMetadataQuery(source: UnavailableWidthTagSource(), policy: TagMetadataReadPolicy(
                 location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
@@ -160,9 +161,9 @@ final class DetailsWidthFixture {
         }
         let controller: ExplorerWindow
         if let listing {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
         } else {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
         }
         controller.address.readFolders = { _, _ in [] }
         controller.gitReader = { _ in nil }
@@ -214,8 +215,8 @@ final class DetailsWidthFixture {
         for query in queries { query.cancel() }
         for task in tasks { await task.value }
         for controller in windows {
-            await controller.browser.gitAuthorDetails.shutdown()
-            await controller.companion?.browser.gitAuthorDetails.shutdown()
+            await controller.browser.gitCommitDetails.shutdown()
+            await controller.companion?.browser.gitCommitDetails.shutdown()
         }
         for query in queries { _ = await query.result }
         application.controllers = []

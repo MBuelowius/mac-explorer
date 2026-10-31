@@ -74,7 +74,7 @@ struct GlobalDetailsWidthDefaultsTests {
             let action = try #require(item.action)
             NSApp.sendAction(action, to: item.target, from: item)
             let settings = ExplorerSettingsValues(defaults: fixture.defaults)
-            #expect(settings.defaultDetailsColumnWidths == widths.merging(["created": 177, "tags": 188, "path": 200, "gitAuthorDetails": 200]) { _, width in width })
+            #expect(settings.defaultDetailsColumnWidths == widths.merging(["created": 177, "tags": 188, "path": 200, "gitAuthorDetails": 200, "gitDateDetails": 200, "gitMessageDetails": 200, "gitSHADetails": 200]) { _, width in width })
             #expect(settings.defaultDetailsColumns["git"] == true)
             #expect(settings.defaultDetailsColumns["tags"] == false)
             #expect(fixture.defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey)?["future"] as? String == "retained")

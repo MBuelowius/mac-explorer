@@ -101,13 +101,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var skipped = 0
     private var loading = false
     private var pendingLocation: URL?
-    private let authorFactory: GitAuthorDetails.Factory
+    private let commitFactory: GitCommitDetails.Factory
     private let layoutDefaults: UserDefaults
     var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
     var saved: SavedTab { SavedTab(path: history.location.scopedTag == nil ? (history.current ?? pendingLocation)?.path : nil, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue, scopedTag: history.location.scopedTag, companionScopedTag: companion?.route.scopedTag, companionIsHome: companion?.route == .home ? true : nil) }
 
     init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard,
-         authorFactory: @escaping GitAuthorDetails.Factory = { GitAuthorDetails.make() },
+         commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() },
          standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
          scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
          scopedTagDirectoryPicker: @escaping ScopedTagSearchController.DirectoryPicker = ScopedTagSearchController.pickDirectories,
@@ -115,8 +115,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
          readDirectory: @escaping DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
              try await reader.read(url, options: options, receive: receive)
          }) {
-        self.authorFactory = authorFactory
-        browser = FileBrowser(authorFactory: authorFactory)
+        self.commitFactory = commitFactory
+        browser = FileBrowser(commitFactory: commitFactory)
         self.layoutDefaults = layoutDefaults
         self.readDirectory = readDirectory
         self.standardLocations = standardLocations
@@ -618,7 +618,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         if snapshot.finished { self.applyAdaptiveLayout(to: self.browser, entries: snapshot.entries, folder: url) }
                         let text = snapshot.entries.isEmpty && snapshot.finished ? (requested.query.isEmpty && requested.kind == .all && requested.modifiedWithinDays == nil && requested.tag == nil ? "This folder is empty.\nUse New to create a file or folder." : "No matches in this folder.\nClear or change your search filters.") : ""
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: text, directory: url, listingToken: token, authorSearch: !requested.query.isEmpty || requested.recursive)
+                        self.browser.display(snapshot.entries, message: text, directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if snapshot.finished { self.application.rememberTags(snapshot.entries.flatMap(\.tags)) }
                         if snapshot.finished, !self.selectAfterListing.isEmpty {
@@ -634,12 +634,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 }
             } catch is CancellationError {
                 guard let self, self.generation == token, !self.isClosed else { return }
-                self.browser.resumeAcceptedAuthorPresentation()
+                self.browser.resumeAcceptedCommitPresentation()
                 return
             }
             catch {
                 guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
-                self.browser.resumeAcceptedAuthorPresentation()
+                self.browser.resumeAcceptedCommitPresentation()
                 self.loading = false
                 if let retained = self.history.current,
                    self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
@@ -810,7 +810,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             scopedTagSearch.unavailable(scope, reason: reason)
         }
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
-            browser.gitAuthorDetails.stop()
+            browser.gitCommitDetails.stop()
             browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
@@ -869,7 +869,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func beginListingRequest(for url: URL) -> UUID {
-        browser.gitAuthorDetails.beginNavigation()
+        browser.gitCommitDetails.beginNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
@@ -992,14 +992,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let widths = owner.desiredDetailsWidths
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner, context.isCurrent(),
-                  id != .gitAuthorDetails || owner.authorColumnAvailable else { return }
+                  !id.isCommit || owner.commitColumnsAvailable else { return }
             owner.editDetailsColumn(id, visible: visible)
             ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
         }, setDefault: { [weak self, weak owner] in
             guard let self, let owner, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
             let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths,
-                pathAvailable: owner.pathColumnAvailable, authorAvailable: owner.authorColumnAvailable)
+                pathAvailable: owner.pathColumnAvailable, commitAvailable: owner.commitColumnsAvailable)
             for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })
     }
@@ -1141,7 +1141,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             companion.closePane()
             if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
         }
-        let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch, authorFactory: authorFactory)
+        let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch, commitFactory: commitFactory)
         if let readDirectory { pane.readDirectory = readDirectory }
         pane.columnSettings = { [weak self] in ExplorerSettingsValues(defaults: self?.layoutDefaults ?? .standard) }
         pane.browser.updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).defaultDetailsColumns)
@@ -1786,7 +1786,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard !isClosed else { return }
         browser.revokeAutomaticDetailsFitListing()
         isClosed = true
-        browser.gitAuthorDetails.stop()
+        browser.gitCommitDetails.stop()
         navigationIdentity = UUID()
         scopedTagSearch.stop()
         clearFilePresentation()

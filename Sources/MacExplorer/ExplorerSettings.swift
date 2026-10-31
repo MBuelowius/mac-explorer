@@ -64,10 +64,10 @@ struct ExplorerSettingsValues {
         DetailsSizingColumn.defaults.merging(DetailsSizingColumn.decode(defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:])) { _, width in width }
     }
 
-    func promoteDetailsDefaults(visibility: [String: Bool], widths: [String: CGFloat], pathAvailable: Bool = false, authorAvailable: Bool = false) -> [String] {
+    func promoteDetailsDefaults(visibility: [String: Bool], widths: [String: CGFloat], pathAvailable: Bool = false, commitAvailable: Bool = false) -> [String] {
         var changedKeys: [String] = []
         let previousVisibility = defaultDetailsColumns
-        for id in DetailsColumn.allCases where (id != .path || pathAvailable) && (id != .gitAuthorDetails || authorAvailable) {
+        for id in DetailsColumn.allCases where (id != .path || pathAvailable) && (!id.isCommit || commitAvailable) {
             let key = "column.\(id.rawValue)"
             let visible = visibility[id.rawValue] ?? id.defaultVisible
             if Self.columnBool(defaults.object(forKey: key)) != visible {
@@ -77,7 +77,7 @@ struct ExplorerSettingsValues {
         }
         var saved = defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:]
         let previous = saved as NSDictionary
-        for (key, width) in DetailsSizingColumn.validated(widths) where (key != "path" || pathAvailable) && (key != "gitAuthorDetails" || authorAvailable) && (key == "name" || visibility[key] == true) {
+        for (key, width) in DetailsSizingColumn.validated(widths) where (key != "path" || pathAvailable) && (DetailsColumn(rawValue: key)?.isCommit != true || commitAvailable) && (key == "name" || visibility[key] == true) {
             saved[key] = Double(width)
         }
         if !previous.isEqual(to: saved) {
@@ -648,7 +648,8 @@ final class ExplorerSettings: NSWindowController {
             [toggle("Kind", key: "column.kind", fallback: true), toggle("Size", key: "column.size", fallback: true)],
             [toggle("Date Modified", key: "column.modified", fallback: true), toggle("Tags", key: "column.tags", fallback: true)],
             [toggle("Date Created", key: "column.created"), toggle("Git", key: "column.git")],
-            [toggle("Last Commit Author", key: "column.gitAuthorDetails"), NSView()]
+            [toggle("Date Committed", key: "column.gitDateDetails"), toggle("Commit Message", key: "column.gitMessageDetails")],
+            [toggle("Last Commit Author", key: "column.gitAuthorDetails"), toggle("Commit SHA", key: "column.gitSHADetails")]
         ])
         columnGrid.rowSpacing = 8
         columnGrid.columnSpacing = 32

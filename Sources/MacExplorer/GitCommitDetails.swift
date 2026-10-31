@@ -2,15 +2,15 @@ import Foundation
 import ExplorerCore
 
 // Files 37506839c60b405b5d6c4966052666842121bca9:
-// DetailsLayoutPage.xaml:673-678,1082-1097; .xaml.cs:385-405,1321-1335;
+// DetailsLayoutPage.xaml:627-713,1054-1107; .xaml.cs:385-405,1321-1335;
 // ShellViewModel.cs:2025-2031 (Files Community, MIT). Native opt-in, unsortable adaptation.
 @MainActor
-final class GitAuthorDetails {
+final class GitCommitDetails {
     typealias Reader = @Sendable (URL, [URL], GitItemHistoryCachePolicy) async throws -> GitItemHistory?
-    typealias Factory = @MainActor () -> GitAuthorDetails
-    static func make() -> GitAuthorDetails {
+    typealias Factory = @MainActor () -> GitCommitDetails
+    static func make() -> GitCommitDetails {
         let repository = GitRepository()
-        return GitAuthorDetails(reader: { folder, items, policy in
+        return GitCommitDetails(reader: { folder, items, policy in
             try await repository.itemHistory(in: folder, items: items, commitLimit: 128, cachePolicy: policy)
         })
     }
@@ -18,6 +18,10 @@ final class GitAuthorDetails {
     struct Cell: Equatable {
         var text = ""
         var tooltip: String
+    }
+    private enum Outcome {
+        case history(GitItemHistoryOutcome)
+        case loading, unavailable, nonrepository, uninspected
     }
     private struct Batch: Equatable {
         let generation: UUID
@@ -35,13 +39,51 @@ final class GitAuthorDetails {
     private var pendingNavigation = false
     private var stopped = false
     private(set) var repositoryAvailable: Bool?
-    private(set) var cells: [Data: Cell] = [:]
+    private var outcomes: [Data: Outcome] = [:]
+    private var dateFormatter = DateFormatter()
+    private(set) var cells: [Data: [DetailsColumn: Cell]] = [:]
     private(set) var task: Task<Void, Never>?
     private var drainTask: Task<Void, Never>?
     var changed: (() -> Void)?
-    var strings: [Data: String] {
-        cells.reduce(into: [:]) { result, pair in
-            if !pair.value.text.isEmpty { result[pair.key] = pair.value.text }
+    private(set) var strings: [Data: [DetailsColumn: String]] = [:]
+
+    func refreshPresentation(dateFormatter: DateFormatter) {
+        self.dateFormatter = dateFormatter.copy() as! DateFormatter
+        let previous = cells
+        projectCells()
+        if cells != previous { changed?() }
+    }
+
+    private func projectCells() {
+        cells = outcomes.mapValues { outcome in
+            Dictionary(uniqueKeysWithValues: DetailsColumn.commitColumns.map { column in
+                let cell: Cell
+                switch outcome {
+                case .history(.commit(let commit)):
+                    switch column {
+                    case .gitDateDetails:
+                        let text = dateFormatter.string(from: commit.authorDate)
+                        cell = Cell(text: text, tooltip: text)
+                    case .gitMessageDetails: cell = Cell(text: commit.subject, tooltip: commit.subject)
+                    case .gitSHADetails: cell = Cell(text: commit.displaySHA, tooltip: commit.fullSHA)
+                    default: cell = Cell(text: commit.authorName, tooltip: commit.authorName)
+                    }
+                case .history(.noCommit): cell = Cell(tooltip: "No commit found")
+                case .history(.historyLimit):
+                    cell = Cell(tooltip: column == .gitAuthorDetails ? "No author found within 128 commits" : "No commit found within 128 commits")
+                case .loading:
+                    cell = Cell(tooltip: column == .gitAuthorDetails ? "Loading last commit author" : "Loading last commit metadata")
+                case .unavailable:
+                    cell = Cell(tooltip: column == .gitAuthorDetails ? "Author unavailable. Use Refresh to retry." : "Commit metadata unavailable. Use Refresh to retry.")
+                case .uninspected: cell = Cell(tooltip: "Not inspected; at most 64 visible items are read")
+                case .nonrepository: cell = Cell(tooltip: "Not a Git repository")
+                }
+                return (column, cell)
+            })
+        }
+        strings = cells.reduce(into: [:]) { result, pair in
+            let text = pair.value.filter { !$0.value.text.isEmpty }.mapValues(\.text)
+            if !text.isEmpty { result[pair.key] = text }
         }
     }
     var columnAvailable: Bool { repositoryAvailable != false }
@@ -65,7 +107,9 @@ final class GitAuthorDetails {
             fresh = true
             attempted = nil
             repositoryAvailable = nil
+            outcomes = [:]
             cells = [:]
+            strings = [:]
         }
     }
 
@@ -109,7 +153,8 @@ final class GitAuthorDetails {
         cancel()
         attempted = batch
         let identity = request
-        cells = Dictionary(uniqueKeysWithValues: urls.map { (Self.key($0), Cell(tooltip: "Loading last commit author")) })
+        outcomes = Dictionary(uniqueKeysWithValues: urls.map { (Self.key($0), .loading) })
+        projectCells()
         let reader = reader
         let debounce = debounce
         task = Task { [weak self] in
@@ -143,27 +188,23 @@ final class GitAuthorDetails {
     private func deliver(_ result: GitItemHistory?, identity: UUID, batch: Batch) {
         guard request == identity, generation == batch.generation, !stopped, !pendingNavigation else { return }
         repositoryAvailable = result != nil
-        cells = [:]
+        outcomes = Dictionary(uniqueKeysWithValues: batch.paths.map { ($0, result == nil ? .nonrepository : .uninspected) })
         for entry in result?.items ?? [] where batch.paths.contains(Self.key(entry.url)) {
-            let cell: Cell
-            switch entry.outcome {
-            case .commit(let commit): cell = Cell(text: commit.authorName, tooltip: commit.authorName)
-            case .noCommit: cell = Cell(tooltip: "No commit found")
-            case .historyLimit: cell = Cell(tooltip: "No author found within 128 commits")
-            }
-            cells[Self.key(entry.url)] = cell
+            outcomes[Self.key(entry.url)] = .history(entry.outcome)
         }
+        projectCells()
         task = nil
         changed?()
     }
     private func deliverError(identity: UUID, batch: Batch) {
         guard request == identity, generation == batch.generation, !stopped, !pendingNavigation else { return }
-        cells = Dictionary(uniqueKeysWithValues: batch.paths.map { ($0, Cell(tooltip: "Author unavailable. Use Refresh to retry.")) })
+        outcomes = Dictionary(uniqueKeysWithValues: batch.paths.map { ($0, .unavailable) })
+        projectCells()
         task = nil
         changed?()
     }
-    func cell(for url: URL) -> Cell {
-        cells[Self.key(url)] ?? Cell(tooltip: "Not inspected; at most 64 visible items are read")
+    func cell(for url: URL, column: DetailsColumn = .gitAuthorDetails) -> Cell {
+        cells[Self.key(url)]?[column] ?? Cell(tooltip: "Not inspected; at most 64 visible items are read")
     }
     isolated deinit { task?.cancel() }
 }

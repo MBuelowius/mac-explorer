@@ -3,10 +3,10 @@ import Testing
 @testable import ExplorerCore
 @testable import MacExplorer
 
-private enum AuthorReadError: Error { case deadline }
+private enum CommitReadError: Error { case deadline }
 
 @MainActor
-final class AuthorReadGate {
+final class CommitReadGate {
     @MainActor
     final class Call {
         let folder: URL
@@ -26,7 +26,7 @@ final class AuthorReadGate {
     private(set) var calls: [Call] = []
     private var queued: [Call] = []
     private var waiter: (continuation: CheckedContinuation<Call, any Error>, deadline: DispatchWorkItem)?
-    var reader: GitAuthorDetails.Reader {
+    var reader: GitCommitDetails.Reader {
         { [self] folder, urls, policy in try await read(folder, urls, policy) }
     }
     private func read(_ folder: URL, _ urls: [URL], _ policy: GitItemHistoryCachePolicy) async throws -> GitItemHistory? {
@@ -52,7 +52,7 @@ final class AuthorReadGate {
                 MainActor.assumeIsolated {
                     guard let self, let pending = self.waiter else { return }
                     self.waiter = nil
-                    pending.continuation.resume(throwing: AuthorReadError.deadline)
+                    pending.continuation.resume(throwing: CommitReadError.deadline)
                 }
             }
             waiter = (continuation, deadline)
@@ -73,7 +73,7 @@ func authorHistory(_ urls: [URL], names: [String]? = nil) -> GitItemHistory {
 }
 
 @MainActor
-private final class AuthorDebounceGate {
+private final class CommitDebounceGate {
     private var entered = false
     private var arrival: CheckedContinuation<Void, Never>?
     private var completion: CheckedContinuation<Void, Never>?
@@ -91,24 +91,24 @@ private final class AuthorDebounceGate {
 
 extension AppKitWindowTests {
 @Suite @MainActor
-struct GitAuthorDetailsTests {
+struct GitCommitDetailsTests {
     let folder = URL(fileURLWithPath: "/author-fixture", isDirectory: true)
-    func owner(_ gate: AuthorReadGate) -> GitAuthorDetails {
-        GitAuthorDetails(reader: gate.reader, debounce: {})
+    func owner(_ gate: CommitReadGate) -> GitCommitDetails {
+        GitCommitDetails(reader: gate.reader, debounce: {})
     }
 
     @Test func independentOwnersCapDirectViewportAndPreserveByteDistinctNames() async throws {
-        let firstGate = AuthorReadGate(), secondGate = AuthorReadGate()
+        let firstGate = CommitReadGate(), secondGate = CommitReadGate()
         let first = owner(firstGate), second = owner(secondGate)
         let urls = [folder.appendingPathComponent("\u{2126}"), folder.appendingPathComponent("\u{03a9}")]
             + (0..<80).map { folder.appendingPathComponent("file\($0)") }
         for item in [first, second] { item.accept(folder: folder, search: false, generation: UUID()) }
-        first.update(visibleURLs: urls + [folder.appendingPathComponent("nested/offscreen")], eligible: true)
+        first.update(visibleURLs: Array(urls.prefix(2)) + urls + [folder.appendingPathComponent("nested/offscreen")], eligible: true)
         second.update(visibleURLs: [urls[2]], eligible: true)
         let a = try await firstGate.next(), b = try await secondGate.next()
         let at = first.task, bt = second.task
         #expect(a.urls.count == 64)
-        #expect(a.urls.map(GitAuthorDetails.key) == urls.prefix(64).map(GitAuthorDetails.key))
+        #expect(a.urls.map(GitCommitDetails.key) == urls.prefix(64).map(GitCommitDetails.key))
         #expect(b.urls == [urls[2]])
         a.finish(authorHistory(a.urls, names: a.urls.indices.map { "Author\($0)" }))
         b.finish(authorHistory(b.urls, names: ["Other pane"]))
@@ -123,7 +123,7 @@ struct GitAuthorDetailsTests {
 
     @Test(arguments: [false, true])
     func errorAndNonrepositoryLayoutAreNoOpsUntilNewGeneration(_ nonrepository: Bool) async throws {
-        let gate = AuthorReadGate()
+        let gate = CommitReadGate()
         let subject = owner(gate), urls = [folder.appendingPathComponent("file")]
         let generation = UUID()
         subject.accept(folder: folder, search: false, generation: generation)
@@ -148,7 +148,7 @@ struct GitAuthorDetailsTests {
     }
 
     @Test func partialListingKeepsFreshnessAndViewportHasExactSetNoOp() async throws {
-        let gate = AuthorReadGate(), subject = owner(gate), generation = UUID()
+        let gate = CommitReadGate(), subject = owner(gate), generation = UUID()
         let urls = (0..<3).map { folder.appendingPathComponent("file\($0)") }
         subject.accept(folder: folder, search: false, generation: generation)
         subject.update(visibleURLs: [urls[0]], eligible: true)
@@ -169,7 +169,7 @@ struct GitAuthorDetailsTests {
 
     @Test(arguments: ["scroll", "acceptedB", "hide", "stop", "search"])
     func lateReadCannotReplaceNewPresentation(_ transition: String) async throws {
-        let gate = AuthorReadGate(), subject = owner(gate)
+        let gate = CommitReadGate(), subject = owner(gate)
         let a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [a], eligible: true)
@@ -198,7 +198,7 @@ struct GitAuthorDetailsTests {
     }
 
     @Test func navigationFailureRetainsAcceptedSnapshotBeforeAndAfterPartial() async throws {
-        let gate = AuthorReadGate(), subject = owner(gate)
+        let gate = CommitReadGate(), subject = owner(gate)
         let a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [a], eligible: true)
@@ -225,9 +225,9 @@ struct GitAuthorDetailsTests {
     }
 
     @Test func cancellationAfterQueuedDebounceDoesNotCallReaderOrRetainOwner() async {
-        let gate = AuthorReadGate()
-        let debounce = AuthorDebounceGate()
-        var subject: GitAuthorDetails? = GitAuthorDetails(reader: gate.reader, debounce: { await debounce.pause() })
+        let gate = CommitReadGate()
+        let debounce = CommitDebounceGate()
+        var subject: GitCommitDetails? = GitCommitDetails(reader: gate.reader, debounce: { await debounce.pause() })
         weak var weakOwner = subject
         subject?.accept(folder: folder, search: false, generation: UUID())
         subject?.update(visibleURLs: [folder.appendingPathComponent("a")], eligible: true)
@@ -243,9 +243,9 @@ struct GitAuthorDetailsTests {
 }
 }
 
-extension AppKitWindowTests.GitAuthorDetailsTests {
+extension AppKitWindowTests.GitCommitDetailsTests {
     @Test func blankOutcomesEstablishRepositoryAndExplainBoundedCoverage() async throws {
-        let gate = AuthorReadGate(), subject = owner(gate)
+        let gate = CommitReadGate(), subject = owner(gate)
         let urls = [folder.appendingPathComponent("untracked"), folder.appendingPathComponent("older")]
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: urls, eligible: true)
@@ -259,5 +259,106 @@ extension AppKitWindowTests.GitAuthorDetailsTests {
         #expect(subject.cell(for: urls[0]).tooltip == "No commit found")
         #expect(subject.cell(for: urls[1]).tooltip.contains("128 commits"))
         subject.stop()
+    }
+}
+
+@MainActor
+func commitHistory(_ urls: [URL], commit: GitItemCommit) -> GitItemHistory {
+    GitItemHistory(root: urls[0].deletingLastPathComponent(), capturedHEAD: commit.fullSHA,
+                   examinedCommitCount: 2, items: urls.map { .init(url: $0, outcome: .commit(commit)) })
+}
+
+extension AppKitWindowTests.GitCommitDetailsTests {
+    @Test func oneBatchCachesAllFieldsAndReformatsAuthorDateWithoutReading() async throws {
+        let gate = CommitReadGate(), subject = owner(gate)
+        let url = folder.appendingPathComponent("unicode")
+        let commit = GitItemCommit(fullSHA: "1234567890abcdef1234567890abcdef12345678",
+            authorName: "Zoë 作者", authorDate: Date(timeIntervalSince1970: 1_500_000_000), subject: "Fix café — 修正")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        subject.refreshPresentation(dateFormatter: formatter)
+        subject.accept(folder: folder, search: false, generation: UUID())
+        subject.update(visibleURLs: [url, url], eligible: true)
+        let call = try await gate.next(), pending = subject.task
+        #expect(call.urls == [url])
+        call.finish(commitHistory([url], commit: commit)); await pending?.value
+        #expect(subject.cell(for: url, column: .gitDateDetails).text == formatter.string(from: commit.authorDate))
+        #expect(subject.cell(for: url, column: .gitMessageDetails).text == commit.subject)
+        #expect(subject.cell(for: url, column: .gitMessageDetails).tooltip == commit.subject)
+        #expect(!subject.cell(for: url, column: .gitMessageDetails).text.contains("\n"))
+        #expect(subject.cell(for: url).text == commit.authorName)
+        #expect(subject.cell(for: url, column: .gitSHADetails).text == "1234567")
+        #expect(subject.cell(for: url, column: .gitSHADetails).tooltip == commit.fullSHA)
+        #expect(subject.cells[GitCommitDetails.key(url)]?.count == 4)
+        #expect(subject.strings[GitCommitDetails.key(url)]?.count == 4)
+        formatter.dateFormat = "dd/MM/yyyy"
+        subject.refreshPresentation(dateFormatter: formatter)
+        #expect(subject.cell(for: url, column: .gitDateDetails).text == "14/07/2017")
+        subject.update(visibleURLs: [url], eligible: false)
+        subject.update(visibleURLs: [url], eligible: true)
+        #expect(gate.calls.count == 1)
+        await subject.shutdown()
+    }
+
+    @Test(arguments: ["nil", "unborn", "limit", "error", "missing"])
+    func everyFieldHasBlankTruthfulStates(_ state: String) async throws {
+        let gate = CommitReadGate(), subject = owner(gate)
+        let url = folder.appendingPathComponent("file")
+        subject.accept(folder: folder, search: false, generation: UUID())
+        for column in DetailsColumn.commitColumns {
+            #expect(subject.cell(for: url, column: column).text.isEmpty)
+            #expect(subject.cell(for: url, column: column).tooltip.contains("Not inspected"))
+        }
+        subject.update(visibleURLs: [url], eligible: true)
+        let call = try await gate.next(), pending = subject.task
+        for column in DetailsColumn.commitColumns {
+            #expect(subject.cell(for: url, column: column).text.isEmpty)
+            #expect(subject.cell(for: url, column: column).tooltip.contains("Loading"))
+        }
+        switch state {
+        case "nil": call.finish(nil)
+        case "error": call.fail(GitItemHistoryError.unavailableHistory)
+        default:
+            call.finish(GitItemHistory(root: folder, capturedHEAD: nil, examinedCommitCount: state == "limit" ? 128 : 0,
+                items: state == "missing" ? [] : [.init(url: url, outcome: state == "limit" ? .historyLimit : .noCommit)]))
+        }
+        await pending?.value
+        let explanation = ["nil": "Not a Git repository", "error": "unavailable", "limit": "128 commits",
+                           "unborn": "No commit found", "missing": "Not inspected"][state]!
+        for column in DetailsColumn.commitColumns {
+            #expect(subject.cell(for: url, column: column).text.isEmpty)
+            #expect(subject.cell(for: url, column: column).tooltip.contains(explanation))
+        }
+        subject.update(visibleURLs: [url], eligible: true)
+        #expect(gate.calls.count == 1)
+        #expect(subject.strings.isEmpty)
+        await subject.shutdown()
+    }
+
+    @Test func shutdownDrainsCurrentAndSupersededReadersWithoutLatePresentation() async throws {
+        let gate = CommitReadGate(), subject = owner(gate)
+        let a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
+        subject.accept(folder: folder, search: false, generation: UUID())
+        subject.update(visibleURLs: [a], eligible: true)
+        let first = try await gate.next()
+        subject.update(visibleURLs: [b], eligible: true)
+        let second = try await gate.next()
+        var drained = false
+        subject.stop()
+        let shutdown = Task { await subject.shutdown(); drained = true }
+        await Task.yield()
+        #expect(!drained)
+        second.finish(authorHistory([b], names: ["Late B"]))
+        await Task.yield()
+        #expect(!drained)
+        first.finish(authorHistory([a], names: ["Late A"]))
+        await shutdown.value
+        #expect(drained)
+        for column in DetailsColumn.commitColumns {
+            #expect(subject.cell(for: a, column: column).text.isEmpty)
+            #expect(subject.cell(for: b, column: column).text.isEmpty)
+        }
     }
 }

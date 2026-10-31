@@ -107,7 +107,7 @@ private final class DetailsVisibilityFixture {
         previousDelegate = nativeApplication.delegate
         previousAppearance = nativeApplication.appearance
         windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
-        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails"].map { "column.\($0)" }
+        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails", "gitDateDetails", "gitMessageDetails", "gitSHADetails"].map { "column.\($0)" }
         preferences = (Array(isolated.keys) + columnKeys).map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in columnKeys { UserDefaults.standard.removeObject(forKey: key) }
         for (key, value) in isolated {

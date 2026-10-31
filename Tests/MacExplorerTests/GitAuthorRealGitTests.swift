@@ -48,8 +48,8 @@ struct GitAuthorRealGitTests {
         browser.view.window?.contentView?.layoutSubtreeIfNeeded()
         browser.view.layoutSubtreeIfNeeded()
         browser.table.layoutSubtreeIfNeeded()
-        browser.updateAuthorViewport()
-        if let task = browser.gitAuthorDetails.task { await task.value }
+        browser.updateCommitViewport()
+        if let task = browser.gitCommitDetails.task { await task.value }
     }
 
     private func assertAuthor(_ author: String, name: String, browser: FileBrowser) throws {
@@ -58,7 +58,7 @@ struct GitAuthorRealGitTests {
         #expect(!browser.table.tableColumns[column].isHidden)
         let cell = try #require(browser.table.view(atColumn: column, row: row, makeIfNecessary: true) as? FileCell)
         #expect(cell.textField?.stringValue == author)
-        #expect(browser.gitAuthorDetails.cell(for: browser.entries[row].url).text == author)
+        #expect(browser.gitCommitDetails.cell(for: browser.entries[row].url).text == author)
     }
 
     @Test func actualGitAuthorsRemainPerItemAndIndependentInBothPanes() async throws {
@@ -85,7 +85,7 @@ struct GitAuthorRealGitTests {
             try assertAuthor("Bob Later", name: "beta.txt", browser: controller.browser)
             try assertAuthor("Carol HEAD", name: "noise.txt", browser: controller.browser)
             try assertAuthor("", name: "untracked.txt", browser: controller.browser)
-            #expect(controller.browser.gitAuthorDetails.cell(for: primary.root.appendingPathComponent("untracked.txt")).tooltip == "No commit found")
+            #expect(controller.browser.gitCommitDetails.cell(for: primary.root.appendingPathComponent("untracked.txt")).tooltip == "No commit found")
             controller.toggleDualPane(nil)
             let pane = try #require(controller.companion)
             pane.navigate(secondary.root)
@@ -94,7 +94,7 @@ struct GitAuthorRealGitTests {
             await settle(controller.browser)
             try assertAuthor("David Companion", name: "gamma.txt", browser: pane.browser)
             try assertAuthor("Alice Original", name: "alpha.txt", browser: controller.browser)
-            #expect(controller.browser.gitAuthorDetails !== pane.browser.gitAuthorDetails)
+            #expect(controller.browser.gitCommitDetails !== pane.browser.gitCommitDetails)
             #expect(controller.browser.selected.map(\.url) == primarySelection)
             #expect(controller.history == primaryHistory)
             #expect(pane.browser.entries.map(\.name) == ["gamma.txt"])
