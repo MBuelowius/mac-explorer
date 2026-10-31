@@ -17,6 +17,8 @@ struct StreamingRefreshSelectionTests {
     }
 
     private func panes(_ fixture: DetailsWidthFixture) async throws -> Panes {
+        UserDefaults.standard.set(DateTimeFormat.universal.rawValue, forKey: DateTimeFormat.preferenceKey)
+        fixture.defaults.set(DateTimeFormat.universal.rawValue, forKey: DateTimeFormat.preferenceKey)
         let primary = try fixture.entries(in: fixture.root.appendingPathComponent("Primary"))
         let secondary = try fixture.entries(in: fixture.root.appendingPathComponent("Companion"))
         // Prepare both metadata versions before constructors install directory watchers.
@@ -309,6 +311,29 @@ struct StreamingRefreshSelectionTests {
             #expect(browser.entries == accepted)
             #expect(browser.selected == selection)
             #expect(!browser.isDeliveringListingRefresh)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func smallerSearchSnapshotRejectsOrphanedTableRows(_ secondary: Bool) async throws {
+        try await withDetailsWidthFixture { fixture in
+            let setup = try await panes(fixture)
+            let browser = secondary ? setup.companion.browser : setup.owner.browser
+            let column = try #require(browser.table.tableColumns.first)
+            for row in browser.entries.indices {
+                _ = browser.table.rowView(atRow: row, makeIfNecessary: true)
+            }
+            if secondary { setup.companion.options.query = "File"; setup.companion.refresh() }
+            else { setup.owner.options.query = "File"; setup.owner.refresh(nil) }
+            let request = await setup.source.next()
+            await request.deliver([], finished: true)
+            request.finish()
+            await (secondary ? setup.companion.task : setup.owner.listingTask)?.value
+            #expect(browser.entries.isEmpty)
+            #expect(browser.table.numberOfRows == 0)
+            #expect(browser.tableView(browser.table, viewFor: column, row: 0) == nil)
+            #expect(browser.tableView(browser.table, viewFor: column, row: 1) == nil)
+            #expect(browser.tableView(browser.table, viewFor: column, row: -1) == nil)
         }
     }
 

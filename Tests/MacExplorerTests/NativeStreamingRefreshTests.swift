@@ -70,6 +70,8 @@ struct NativeStreamingRefreshTests {
         let fixture = try DetailsWidthFixture()
         let probe = NativeRefreshProbe()
         do {
+            UserDefaults.standard.set(DateTimeFormat.universal.rawValue, forKey: DateTimeFormat.preferenceKey)
+            fixture.defaults.set(DateTimeFormat.universal.rawValue, forKey: DateTimeFormat.preferenceKey)
             let folder = try fixture.folder("NativeStreaming")
             for index in 0..<300 {
                 try Data("Owned native refresh fixture\n".utf8).write(to:

@@ -49,7 +49,6 @@ private final class SidebarNavigationFixture {
                                       "sidebar.sections.hidden", "sidebar.sections.order", "adaptiveLayout", "adaptiveFolderLayouts",
                                       "showPreviewPane", "compactRows", "fileCommandOrder", "hiddenFileCommandIDs", "hiddenFileCommands"]
     private let previousStandardValues: [String: Any]
-    private var completion: CheckedContinuation<Void, any Error>?
 
     init(savedTab: ((URL) throws -> SavedTab)? = nil) throws {
         let suite = "SidebarNavigation-\(UUID().uuidString)"
@@ -103,16 +102,9 @@ private final class SidebarNavigationFixture {
         window.isReleasedWhenClosed = false
         controller.sidebar.volumes = [MountedVolume(url: volume)]
         controller.sidebar.reload()
-        let selectionChanged = controller.browser.selectionChanged
-        controller.browser.selectionChanged = { [weak self] entries in
-            selectionChanged?(entries)
-            // Primary fixtures stay below the reader's partial-listing threshold.
-            self?.finishNavigation()
-        }
     }
 
     func cleanup() {
-        finishNavigation(throwing: CancellationError())
         controller.showHome()
         controller.companion?.stop()
         controller.companion?.address.current = nil
@@ -131,36 +123,19 @@ private final class SidebarNavigationFixture {
     }
 
     func completedNavigation(_ action: () throws -> Void) async throws {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                precondition(completion == nil)
-                completion = continuation
-                if Task.isCancelled { finishNavigation(throwing: CancellationError()) }
-                else {
-                    do { try action() }
-                    catch { finishNavigation(throwing: error) }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.finishNavigation(throwing: CancellationError()) }
-        }
+        try action()
+        // Listing completion does not require a change to selected metadata.
+        let primary = controller.listingTask
+        let companion = controller.companion?.task
+        await primary?.value
+        await companion?.value
         try Task.checkCancellation()
-    }
-
-    private func finishNavigation(throwing error: (any Error)? = nil) {
-        let pending = completion
-        completion = nil
-        if let error { pending?.resume(throwing: error) }
-        else { pending?.resume() }
     }
 
     func failedCompanionNavigation(_ pane: CompanionPane, _ action: () throws -> Void) async throws -> any Error {
         let previous = pane.reportError
         var failure: (any Error)?
-        pane.reportError = { [weak self] error in
-            failure = error
-            self?.finishNavigation()
-        }
+        pane.reportError = { error in failure = error }
         defer { pane.reportError = previous }
         try await completedNavigation(action)
         return try #require(failure)
@@ -168,10 +143,9 @@ private final class SidebarNavigationFixture {
 
     func cancelAfterFirstCompanionListing(_ pane: CompanionPane, _ action: () throws -> Void) async throws {
         let previous = pane.selectionChanged
-        pane.selectionChanged = { [weak self, weak pane] entries in
+        pane.selectionChanged = { [weak pane] entries in
             previous?(entries)
             pane?.stop()
-            self?.finishNavigation()
         }
         defer { pane.selectionChanged = previous }
         try await completedNavigation(action)
@@ -219,12 +193,6 @@ private final class SidebarNavigationFixture {
 
     func waitForInitialCompanionListing() async throws -> CompanionPane {
         let pane = try #require(controller.companion)
-        let changed = pane.changed
-        pane.changed = { [weak self] in
-            changed?()
-            self?.finishNavigation()
-        }
-        // Initial reads cannot deliver a main-actor snapshot before this waiter is armed.
         try await completedNavigation {}
         return pane
     }

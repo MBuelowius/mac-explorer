@@ -1343,8 +1343,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         refreshDateLabels()
         rebuildIconSections()
         selectedIDs.formIntersection(Set(entries.map(\.id)))
-        projectDetailsColumns(rescheduleAutomaticFit: false, commitUpdate: false)
         table.reloadData()
+        projectDetailsColumns(rescheduleAutomaticFit: false, commitUpdate: false)
         updateCommitViewport()
         collection.reloadData()
         synchronizeSelection()
@@ -1548,6 +1548,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        // Column visibility changes can request an orphaned row during snapshot replacement.
+        guard entries.indices.contains(row) else { return nil }
         let entry = entries[row]
         let field = column!.identifier.rawValue
         let presentation = detailsPresentation()
