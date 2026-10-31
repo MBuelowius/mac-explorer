@@ -96,6 +96,21 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
         #expect(try Data(contentsOf: destination.appendingPathComponent("retry.txt")) == retryBytes)
         #expect(try Data(contentsOf: retrySource) == retryBytes)
         try #require(retry.undo.count == 1)
+        var expectedBatchPermissions: Int?
+        if !replaceExisting && mode == .move {
+            let copied = destination.appendingPathComponent(retrySource.lastPathComponent)
+            let sourcePermissions = try #require(try manager.attributesOfItem(atPath: retrySource.path)[.posixPermissions] as? Int)
+            let copiedPermissions = try #require(try manager.attributesOfItem(atPath: copied.path)[.posixPermissions] as? Int)
+            if sourcePermissions != copiedPermissions {
+                let sourceSupport = try retrySource.resourceValues(forKeys: [.volumeSupportsAccessPermissionsKey]).volumeSupportsAccessPermissions
+                let targetSupport = try copied.resourceValues(forKeys: [.volumeSupportsAccessPermissionsKey]).volumeSupportsAccessPermissions
+                try #require(sourceSupport == true && targetSupport == false)
+                // Isolate continuation from permission loss on a filesystem that cannot store POSIX modes.
+                try manager.setAttributes([.posixPermissions: copiedPermissions], ofItemAtPath: retrySource.path)
+            }
+            try #require(try manager.attributesOfItem(atPath: retrySource.path)[.posixPermissions] as? Int == copiedPermissions)
+            expectedBatchPermissions = copiedPermissions
+        }
         try await operations.undo(retry.undo)
         #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
 
@@ -111,11 +126,15 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
             #expect(failed.message == POSIXError(.ENOSPC).localizedDescription)
             #expect(failed.staging == nil)
             #expect(completed.source == retrySource)
-            #expect(completed.outcome == .completed)
+            #expect(completed.message == nil)
+            try #require(completed.outcome == .completed, "Second item in \(mode.rawValue) batch")
             #expect(batch.record.completed == 1 && batch.record.failed == 1)
             let completedTarget = destination.appendingPathComponent(retrySource.lastPathComponent)
             #expect(completed.destination == completedTarget)
             #expect(try Data(contentsOf: completedTarget) == retryBytes)
+            if let expectedBatchPermissions {
+                #expect(try manager.attributesOfItem(atPath: completedTarget.path)[.posixPermissions] as? Int == expectedBatchPermissions)
+            }
             #expect(try manager.contentsOfDirectory(atPath: destination.path) == [retrySource.lastPathComponent])
             #expect(try manager.contentsOfDirectory(atPath: source.path).sorted() == ["data.bin", "link"])
             #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
@@ -129,6 +148,9 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
             try await operations.undo(batch.undo)
             #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
             #expect(try Data(contentsOf: retrySource) == retryBytes)
+            if let expectedBatchPermissions {
+                #expect(try manager.attributesOfItem(atPath: retrySource.path)[.posixPermissions] as? Int == expectedBatchPermissions)
+            }
             #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
             let batchReader = try FileHandle(forReadingFrom: payload)
             do {
