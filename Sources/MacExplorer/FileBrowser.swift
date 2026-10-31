@@ -286,12 +286,10 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var authorColumnAvailable: Bool {
         !acceptedSearchResults && !showingHome && !isSuspended && !entries.isEmpty && gitAuthorDetails.columnAvailable
     }
-    func beginAuthorNavigation() { gitAuthorDetails.beginNavigation() }
     func resumeAcceptedAuthorPresentation() {
         gitAuthorDetails.resumeAccepted()
         updateAuthorViewport()
     }
-    func stopAuthorDetails() { gitAuthorDetails.stop() }
 
     func updateAuthorViewport() {
         guard isViewLoaded else { return }
@@ -504,7 +502,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var selected: [FileEntry] { isSuspended ? [] : showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
 
     func suspendFolderSurface() {
-        stopAuthorDetails()
+        gitAuthorDetails.stop()
         revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
         isSuspended = true
@@ -1181,7 +1179,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func displayHome(application: ExplorerApp) {
-        stopAuthorDetails()
+        gitAuthorDetails.stop()
         revokeAutomaticDetailsFitListing()
         guard !isSuspended else { return }
         let responder = view.window?.firstResponder as? NSView

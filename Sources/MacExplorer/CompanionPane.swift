@@ -305,7 +305,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     func beginListingRequest(for url: URL) -> UUID {
-        browser.beginAuthorNavigation()
+        browser.gitAuthorDetails.beginNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
@@ -318,7 +318,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    func stop() { browser.stopAuthorDetails(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func stop() { browser.gitAuthorDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
     func closePane() { isClosed = true; stop() }
     func releaseVolume(_ url: URL) {
         guard !isClosed else { return }

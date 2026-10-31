@@ -468,7 +468,7 @@ extension AppKitWindowTests.GitAuthorColumnTests {
                 if let pane { pane.closePane() }
                 else { controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window)) }
             } else {
-                if let pane { pane.stop() } else { browser.stopAuthorDetails() }
+                if let pane { pane.stop() } else { browser.gitAuthorDetails.stop() }
             }
             read.finish(authorHistory(read.urls, names: read.urls.map { _ in "Late author" }))
             await pending?.value

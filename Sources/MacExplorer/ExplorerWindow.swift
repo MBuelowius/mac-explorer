@@ -810,7 +810,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             scopedTagSearch.unavailable(scope, reason: reason)
         }
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
-            browser.stopAuthorDetails()
+            browser.gitAuthorDetails.stop()
             browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
@@ -869,7 +869,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func beginListingRequest(for url: URL) -> UUID {
-        browser.beginAuthorNavigation()
+        browser.gitAuthorDetails.beginNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
@@ -1786,7 +1786,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard !isClosed else { return }
         browser.revokeAutomaticDetailsFitListing()
         isClosed = true
-        browser.stopAuthorDetails()
+        browser.gitAuthorDetails.stop()
         navigationIdentity = UUID()
         scopedTagSearch.stop()
         clearFilePresentation()
