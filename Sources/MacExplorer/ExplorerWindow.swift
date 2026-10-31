@@ -988,6 +988,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
         let owner = pane?.browser ?? browser
         guard let context = detailsColumnContext(for: pane), let folder = owner.acceptedColumnFolder else { return nil }
+        let visibility = owner.desiredDetailsColumns
+        let widths = owner.desiredDetailsWidths
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner, context.isCurrent(),
                   id != .gitAuthorDetails || owner.authorColumnAvailable else { return }
@@ -996,7 +998,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }, setDefault: { [weak self, weak owner] in
             guard let self, let owner, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
-            let changedKeys = values.promoteDetailsDefaults(visibility: owner.desiredDetailsColumns, widths: owner.desiredDetailsWidths,
+            let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths,
                 pathAvailable: owner.pathColumnAvailable, authorAvailable: owner.authorColumnAvailable)
             for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })

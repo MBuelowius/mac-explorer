@@ -570,7 +570,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
             table.addTableColumn(column)
         }
-        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0), ("Path", "path", 200.0), ("Last Commit Author", "gitAuthorDetails", 200.0)] {
+        for (title, id, width) in [("Tags", "tags", 100.0), ("Git Status", "git", 110.0), ("Last Commit Author", "gitAuthorDetails", 200.0), ("Path", "path", 200.0)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
             column.width = width
