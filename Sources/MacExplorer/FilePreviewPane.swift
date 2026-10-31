@@ -130,10 +130,10 @@ final class FilePreviewPane: NSViewController {
     @objc private func showProperties() {
         guard let entry else { return }
         if let onShowProperties { onShowProperties(entry.url); return }
-        let host = FilePropertiesWindowController(url: entry.url) { [weak self] url in
+        let host = FilePropertiesWindowController(url: entry.url, onTagsChanged: { [weak self] url in
             self?.onTagsChanged?(url)
             if let refreshed = try? FileEntry(url: url), self?.entry?.url == url { self?.updateSelection([refreshed]) }
-        }
+        })
         propertiesWindow = host; host.showWindow(nil)
     }
     func clearPreview() {

@@ -175,7 +175,11 @@ extension ExplorerWindow {
         prepareTags(origin: origin) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let session): self.applyTags(session, changes: session.toggling(tag), origin: origin)
+            case .success(let session):
+                if !self.applyTags(session, changes: session.toggling(tag), origin: origin), origin.isCurrent() {
+                    self.presentTagError(NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                        "Another operation is running. Edit tags again when it finishes."]))
+                }
             case .failure(let error): self.presentTagError(error)
             }
         }
@@ -187,29 +191,39 @@ extension ExplorerWindow {
             switch result {
             case .failure(let error): self.presentTagError(error)
             case .success(let session):
-                let alert = NSAlert()
-                alert.messageText = session.snapshots.count == 1 ? "Tags for \(origin.selectedURLs[0].lastPathComponent)" : "Tags for \(session.snapshots.count) items"
-                alert.informativeText = "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."
-                alert.addButton(withTitle: "Save Tags")
-                alert.addButton(withTitle: "Cancel")
-                let field = NSTokenField(frame: NSRect(x: 0, y: 0, width: 380, height: 26))
-                field.objectValue = session.commonTags.map(\.name)
-                field.tokenizingCharacterSet = CharacterSet(charactersIn: ",")
-                field.setAccessibilityLabel("File tags")
-                alert.accessoryView = field
-                alert.window.initialFirstResponder = field
-                self.presentTagEditor(alert, origin: origin) { [weak self] response in
-                    guard response == .alertFirstButtonReturn, let self, origin.isCurrent() else { return }
-                    field.validateEditing()
-                    self.applyTags(session, changes: session.replacingCommonTags(field.objectValue as? [String] ?? [],
-                        knownTags: self.application.knownTags), origin: origin)
-                }
+                self.presentTagDraft(session, origin: origin, tokens: session.commonTags.map(\.name))
             }
         }
     }
-    private func applyTags(_ session: TagEditSession, changes: [TagChange], origin: TagEditOrigin) {
+    private func presentTagDraft(_ session: TagEditSession, origin: TagEditOrigin,
+                                 tokens: [String], busy: Bool = false) {
         guard origin.isCurrent() else { return }
-        application.applyTagEdit(session, changes: changes) { [weak self] message in
+        let alert = NSAlert()
+        alert.messageText = session.snapshots.count == 1 ? "Tags for \(origin.selectedURLs[0].lastPathComponent)" : "Tags for \(session.snapshots.count) items"
+        alert.informativeText = busy
+            ? "Another operation is running. Your entered tags are retained. Choose Save Tags when it finishes."
+            : "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."
+        alert.addButton(withTitle: "Save Tags")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTokenField(frame: NSRect(x: 0, y: 0, width: 380, height: 26))
+        field.objectValue = tokens
+        field.tokenizingCharacterSet = CharacterSet(charactersIn: ",")
+        field.setAccessibilityLabel("File tags")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        presentTagEditor(alert, origin: origin) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, origin.isCurrent() else { return }
+            field.validateEditing()
+            let entered = field.objectValue as? [String] ?? []
+            let changes = session.replacingCommonTags(entered, knownTags: self.application.knownTags)
+            if !self.applyTags(session, changes: changes, origin: origin), origin.isCurrent() {
+                self.presentTagDraft(session, origin: origin, tokens: entered, busy: true)
+            }
+        }
+    }
+    private func applyTags(_ session: TagEditSession, changes: [TagChange], origin: TagEditOrigin) -> Bool {
+        guard origin.isCurrent() else { return false }
+        return application.applyTagEdit(session, changes: changes) { [weak self] message in
             self?.deliverTagOutcome(message, origin: origin)
         }
     }

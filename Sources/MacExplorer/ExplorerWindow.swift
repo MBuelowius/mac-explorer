@@ -95,6 +95,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func prepareTags(origin: TagEditOrigin,
+                     stale: (@MainActor () -> Void)? = nil,
                      completion: @escaping @MainActor (Result<TagEditSession, any Error>) -> Void) {
         cancelTagPreparation()
         let request = UUID()
@@ -104,11 +105,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             defer { self?.tagPreparationTasks.removeValue(forKey: request) }
             do {
                 let session = try await prepare(origin.selectedURLs, [origin.root], origin.excludedRoots)
-                guard !Task.isCancelled, self?.tagPreparationIdentity == request, origin.isCurrent(),
-                      session.snapshots.map(\.logicalURL) == origin.selectedURLs else { return }
+                guard !Task.isCancelled, self?.tagPreparationIdentity == request else { return }
+                guard origin.isCurrent() else { stale?(); return }
+                guard session.snapshots.map(\.logicalURL) == origin.selectedURLs else { return }
                 completion(.success(session))
             } catch {
-                guard !Task.isCancelled, self?.tagPreparationIdentity == request, origin.isCurrent() else { return }
+                guard !Task.isCancelled, self?.tagPreparationIdentity == request else { return }
+                guard origin.isCurrent() else { stale?(); return }
                 completion(.failure(error))
             }
         }
@@ -1199,7 +1202,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             for url in urls { presentProperties(url) }
             return
         }
-        prepareTags(origin: origin) { [weak self] result in
+        prepareTags(origin: origin, stale: { [weak self] in
+            for url in urls {
+                self?.presentProperties(url, tagError: "Selection changed while tags were being prepared. Reopen Properties to edit tags.")
+            }
+        }) { [weak self] result in
             guard let self else { return }
             for url in urls {
                 switch result {

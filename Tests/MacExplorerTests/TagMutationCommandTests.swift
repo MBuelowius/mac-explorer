@@ -229,6 +229,73 @@ struct TagMutationCommandTests {
         }
     }
 
+    @Test func operationStartingDuringPreparationReportsBusyWithoutWriting() async throws {
+        let memory = CommandTagMemory()
+        let preparation = CommandPreparationBarrier()
+        let operation = CommandPreparationBarrier()
+        let engine = memory.engine
+        try await withTagCommandFixture(memory, preparation: { urls, roots, exclusions in
+            let scope = try await engine.captureScope(roots: roots, excludedRoots: exclusions)
+            var snapshots: [FileTags.Snapshot] = []
+            for url in urls { snapshots.append(try await engine.snapshot(url, in: scope)) }
+            await preparation.pause()
+            return TagEditSession(scope: scope, snapshots: snapshots)
+        }) { fixture in
+            let (owner, _, _) = try await commandPanes(fixture)
+            var alert: NSAlert?
+            owner.fileCommandSheet = { shown, _, _ in alert = shown }
+            let toggle = NSMenuItem(title: "Local", action: nil, keyEquivalent: "")
+            toggle.representedObject = FileTag("Local")
+            owner.toggleTag(toggle)
+            await preparation.wait()
+            fixture.application.runOperation(refreshAll: false) { await operation.pause() }
+            await operation.wait()
+            await preparation.release()
+            await owner.drainTagPreparation()
+            #expect(alert?.messageText == "Tag operation could not finish")
+            #expect(alert?.informativeText.contains("Another operation is running") == true)
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+            #expect(fixture.application.undoStack.isEmpty)
+            await operation.release()
+            await fixture.application.operationTask?.value
+        }
+    }
+
+    @Test func busySaveKeepsEnteredTokensForRetry() async throws {
+        let memory = CommandTagMemory()
+        let operation = CommandPreparationBarrier()
+        try await withTagCommandFixture(memory) { fixture in
+            let (owner, first, _) = try await commandPanes(fixture)
+            var editor: NSAlert?
+            var save: (@MainActor (NSApplication.ModalResponse) -> Void)?
+            var presentations = 0
+            owner.fileCommandSheet = { shown, _, completion in
+                editor = shown; save = completion; presentations += 1
+            }
+            owner.editTags(nil)
+            await owner.drainTagPreparation()
+            let alert = try #require(editor)
+            let field = try #require(alert.accessoryView as? NSTokenField)
+            let firstSave = try #require(save)
+            field.objectValue = ["Retained draft"]
+            fixture.application.runOperation(refreshAll: false) { await operation.pause() }
+            await operation.wait()
+            firstSave(.alertFirstButtonReturn)
+            #expect(presentations == 2)
+            #expect(editor !== alert)
+            #expect((editor?.accessoryView as? NSTokenField)?.objectValue as? [String] == ["Retained draft"])
+            #expect(editor?.informativeText.contains("Your entered tags are retained") == true)
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+            await operation.release()
+            await fixture.application.operationTask?.value
+            let retry = try #require(save)
+            retry(.alertFirstButtonReturn)
+            await fixture.application.operationTask?.value
+            #expect(try memory.tags(first[0].url) == [FileTag("Retained draft")])
+            #expect(memory.state.withLock { $0.writes } == [first[0].url])
+        }
+    }
+
     @Test func stalePreparationCannotPresentEditor() async throws {
         let memory = CommandTagMemory()
         let barrier = CommandPreparationBarrier()
@@ -282,11 +349,12 @@ struct TagMutationCommandTests {
             let changes = zip(session.snapshots, ["Confirmed", "Unconfirmed", "Denied"]).map {
                 TagChange(snapshot: $0.0, replacement: [FileTag($0.1)])
             }
-            #expect(fixture.application.applyTagEdit(session, changes: changes) { outcome in
+            let accepted = fixture.application.applyTagEdit(session, changes: changes) { outcome in
                 message = outcome
                 #expect(fixture.application.undoStack.flatMap { $0 }.count == 1)
                 #expect(fixture.application.quarantinedTagUndo.count == 1)
-            })
+            }
+            #expect(accepted)
             await fixture.application.operationTask?.value
             #expect(fixture.application.tagOutcomes.last?.tagResults?.map(\.outcome) == [.changed, .writeSucceededUnverified, .failedBeforeWrite])
             #expect(message?.contains("could not be verified") == true)
@@ -465,6 +533,34 @@ struct TagMutationCommandTests {
         }
     }
 
+    @Test func staleTagPreparationStillOpensCapturedReadOnlyProperties() async throws {
+        let memory = CommandTagMemory()
+        let barrier = CommandPreparationBarrier()
+        let engine = memory.engine
+        try await withTagCommandFixture(memory, preparation: { urls, roots, exclusions in
+            let scope = try await engine.captureScope(roots: roots, excludedRoots: exclusions)
+            var snapshots: [FileTags.Snapshot] = []
+            for url in urls { snapshots.append(try await engine.snapshot(url, in: scope)) }
+            await barrier.pause()
+            return TagEditSession(scope: scope, snapshots: snapshots)
+        }) { fixture in
+            let (owner, first, _) = try await commandPanes(fixture)
+            owner.showProperties(nil)
+            await barrier.wait()
+            owner.showHome()
+            await barrier.release()
+            await owner.drainTagPreparation()
+            let host = try #require(NSApp.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first { $0.properties.url == first[0].url })
+            defer { host.properties.cancelOperations(); host.close() }
+            let field = try #require(commandTagViews(host.properties.view).compactMap { $0 as? NSTokenField }.first)
+            #expect(!field.isEnabled)
+            #expect(owner.history.location == .home)
+            host.properties.applyTags()
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+            #expect(!fixture.application.isOperating)
+        }
+    }
+
     @Test func standalonePropertiesAndStaleApplyNeverWrite() async throws {
         let memory = CommandTagMemory()
         try await withTagCommandFixture(memory) { fixture in
@@ -483,6 +579,144 @@ struct TagMutationCommandTests {
             host.properties.applyTags()
             #expect(memory.state.withLock { $0.writes.isEmpty })
             #expect(!fixture.application.isOperating)
+        }
+    }
+}
+}
+
+@MainActor
+private final class CommandTagNativeSheetProbe {
+    private(set) var alert: NSAlert?
+    private(set) var responses: [NSApplication.ModalResponse] = []
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func present(_ alert: NSAlert, parent: NSWindow,
+                 completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        self.alert = alert
+        alert.beginSheetModal(for: parent) { [weak self] response in
+            MainActor.assumeIsolated {
+                completion(response)
+                self?.responses.append(response)
+                self?.waiter?.resume()
+                self?.waiter = nil
+            }
+        }
+    }
+
+    func awaitDismissal(perform action: () -> Void) async {
+        await withCheckedContinuation { continuation in
+            waiter = continuation
+            action()
+        }
+    }
+}
+
+extension AppKitWindowTests {
+@Suite(.timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1", "Run scripts/test-appkit.sh for real tag sheet lifecycle checks")) @MainActor
+struct NativeTagMutationSheetTests {
+    @Test(arguments: [false, true])
+    func actualSaveSheetKeepsCapturedPaneAndRetainsUndo(_ secondary: Bool) async throws {
+        let memory = CommandTagMemory()
+        try await withTagCommandFixture(memory) { fixture in
+            let (owner, first, second) = try await commandPanes(fixture)
+            owner.secondaryIsActive = secondary
+            let url = secondary ? second[0].url : first[0].url
+            try memory.seed(url, [FileTag("Before sheet", color: 4)])
+            let probe = CommandTagNativeSheetProbe()
+            owner.fileCommandSheet = { alert, parent, completion in
+                probe.present(alert, parent: parent, completion: completion)
+            }
+            owner.editTags(nil)
+            await owner.drainTagPreparation()
+            let alert = try #require(probe.alert)
+            let parent = try #require(owner.window)
+            #expect(parent.attachedSheet === alert.window)
+            #expect(alert.window.sheetParent === parent && alert.window.isSheet)
+            let field = try #require(alert.accessoryView as? NSTokenField)
+            #expect(field.objectValue as? [String] == ["Before sheet"])
+            field.objectValue = ["Saved through sheet"]
+            owner.secondaryIsActive = !secondary
+            await probe.awaitDismissal { alert.buttons[0].performClick(nil) }
+            await fixture.application.operationTask?.value
+            #expect(probe.responses == [.alertFirstButtonReturn])
+            #expect(alert.window.sheetParent == nil && parent.sheets.isEmpty)
+            #expect(memory.state.withLock { $0.writes } == [url])
+            #expect(try memory.tags(url) == [FileTag("Saved through sheet")])
+            #expect(fixture.application.undoStack.last?.first?.tagReceipt?.snapshot.logicalURL == url)
+            #expect(fixture.application.undoStack.last?.first?.tagReceipt?.verified == true)
+        }
+    }
+
+    @Test func actualBusySaveReopensSameDraftAndRetryCommits() async throws {
+        let memory = CommandTagMemory()
+        let operation = CommandPreparationBarrier()
+        try await withTagCommandFixture(memory) { fixture in
+            let (owner, first, _) = try await commandPanes(fixture)
+            let probe = CommandTagNativeSheetProbe()
+            owner.fileCommandSheet = { alert, parent, completion in
+                probe.present(alert, parent: parent, completion: completion)
+            }
+            owner.editTags(nil)
+            await owner.drainTagPreparation()
+            let alert = try #require(probe.alert)
+            let parent = try #require(owner.window)
+            let field = try #require(alert.accessoryView as? NSTokenField)
+            field.objectValue = ["Retried actual draft"]
+            fixture.application.runOperation(refreshAll: false) { await operation.pause() }
+            await operation.wait()
+            await probe.awaitDismissal { alert.buttons[0].performClick(nil) }
+            let retryAlert = probe.alert
+            #expect(retryAlert != nil && retryAlert !== alert)
+            #expect(parent.attachedSheet === retryAlert?.window)
+            #expect((retryAlert?.accessoryView as? NSTokenField)?.objectValue as? [String] == ["Retried actual draft"])
+            #expect(retryAlert?.informativeText.contains("Your entered tags are retained") == true)
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+            await operation.release()
+            await fixture.application.operationTask?.value
+            let retry = try #require(retryAlert)
+            try #require(parent.attachedSheet === retry.window)
+            await probe.awaitDismissal { retry.buttons[0].performClick(nil) }
+            await fixture.application.operationTask?.value
+            #expect(probe.responses == [.alertFirstButtonReturn, .alertFirstButtonReturn])
+            #expect(parent.sheets.isEmpty && alert.window.sheetParent == nil)
+            #expect(try memory.tags(first[0].url) == [FileTag("Retried actual draft")])
+            #expect(memory.state.withLock { $0.writes } == [first[0].url])
+            #expect(fixture.application.undoStack.last?.first?.tagReceipt?.verified == true)
+        }
+    }
+
+    @Test func actualCancelAndOwnerCloseDismissSheetsWithoutWriting() async throws {
+        let memory = CommandTagMemory()
+        try await withTagCommandFixture(memory) { fixture in
+            let (owner, _, _) = try await commandPanes(fixture)
+            let probe = CommandTagNativeSheetProbe()
+            owner.fileCommandSheet = { alert, parent, completion in
+                probe.present(alert, parent: parent, completion: completion)
+            }
+            owner.editTags(nil)
+            await owner.drainTagPreparation()
+            let first = try #require(probe.alert)
+            let parent = try #require(owner.window)
+            #expect(parent.attachedSheet === first.window)
+            await probe.awaitDismissal { first.buttons[1].performClick(nil) }
+            #expect(probe.responses == [.alertSecondButtonReturn])
+            #expect(parent.sheets.isEmpty && first.window.sheetParent == nil)
+            #expect(!fixture.application.isOperating)
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+
+            owner.editTags(nil)
+            await owner.drainTagPreparation()
+            let second = try #require(probe.alert)
+            #expect(second !== first)
+            #expect(parent.attachedSheet === second.window)
+            await probe.awaitDismissal { owner.close() }
+            await owner.drainTagPreparation()
+            #expect(owner.isClosed)
+            #expect(probe.responses == [.alertSecondButtonReturn, .alertSecondButtonReturn])
+            #expect(parent.sheets.isEmpty && second.window.sheetParent == nil)
+            #expect(!fixture.application.isOperating)
+            #expect(fixture.application.undoStack.isEmpty)
+            #expect(memory.state.withLock { $0.writes.isEmpty })
         }
     }
 }
