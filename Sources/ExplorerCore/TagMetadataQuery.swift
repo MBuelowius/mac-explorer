@@ -239,6 +239,8 @@ import Synchronization
             ? .finishedGathering : .candidateLimitReached
         let policy = policy, tagName = tagName, validatedRoots = validatedRoots
         let initialExclusions = exclusions
+        let snapshotResultCount = snapshot.count
+        let uniqueCandidateCount = ordered.count
         worker = Task { [weak self] in
             do {
                 var urls: [URL] = [], reads = 0
@@ -266,9 +268,9 @@ import Synchronization
                 }
                 try cancellation.check()
                 self?.finish(.success(Result(
-                    urls: urls, completion: completion, snapshotResultCount: snapshot.count,
+                    urls: urls, completion: completion, snapshotResultCount: snapshotResultCount,
                     duplicateURLCount: duplicates, candidateMetadataReadCount: reads,
-                    unreadSnapshotCandidateCount: ordered.count - reads, exclusions: exclusions
+                    unreadSnapshotCandidateCount: uniqueCandidateCount - reads, exclusions: exclusions
                 )))
             } catch {
                 self?.finish(.failure(error))
