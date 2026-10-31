@@ -84,7 +84,7 @@ private final class SidebarNavigationFixture {
         let previousDelegate = application.delegate
         let delegate = ExplorerApp()
         application.delegate = delegate
-        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil })
         let window = controller.window!
         self.suite = suite
         self.defaults = defaults

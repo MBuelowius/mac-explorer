@@ -96,6 +96,26 @@ private func expectCompanionStatusCell(_ browser: FileBrowser, _ text: String) t
 extension AppKitWindowTests {
 @Suite @MainActor
 struct CompanionGitStatusTests {
+    @Test func restoredCompanionUsesConstructorReaderBeforeInitialListing() async throws {
+        try await withDetailsWidthFixture { details in
+            let folder = details.root.appendingPathComponent("RestoredRepository", isDirectory: true)
+            let rows = try details.entries(in: folder)
+            let probe = RestoredCompanionStatusProbe(companionStatus(folder, rows[0]))
+            let saved = SavedTab(path: nil, options: BrowseOptions(), icons: false, companionPath: folder.path)
+            let controller = details.window(saved: saved,
+                commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }, debounce: {}) },
+                gitReader: { folder in await probe.read(folder) })
+            let pane = try #require(controller.companion)
+            pane.address.readFolders = { _, _ in [] }
+            await pane.task?.value
+            await pane.gitTask?.value
+            let folders = await probe.folders
+            #expect(folders == [folder.standardizedFileURL])
+            #expect(pane.gitSnapshot?.root == folder)
+            try expectCompanionStatusCell(pane.browser, "Untracked")
+        }
+    }
+
     @Test func firstAcceptedListingDeliversStatusAndCoalescesConcurrentRefreshes() async throws {
         try await withCompanionStatusFixture { fixture in
             let folder = fixture.details.root.appendingPathComponent("Repository")
@@ -270,5 +290,15 @@ private actor LocalCompanionStatusProbe {
     func read(_ folder: URL) async throws -> GitSnapshot? {
         calls += 1
         return try await repository.inspect(folder)
+    }
+}
+
+private actor RestoredCompanionStatusProbe {
+    let snapshot: GitSnapshot
+    private(set) var folders: [URL] = []
+    init(_ snapshot: GitSnapshot) { self.snapshot = snapshot }
+    func read(_ folder: URL) -> GitSnapshot {
+        folders.append(folder.standardizedFileURL)
+        return snapshot
     }
 }

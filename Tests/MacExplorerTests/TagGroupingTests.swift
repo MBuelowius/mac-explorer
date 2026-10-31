@@ -31,7 +31,7 @@ private func withTagGroupingWindow(saved: SavedTab? = nil, _ body: (ExplorerWind
     defaults.set(true, forKey: "rememberFolderLayout")
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil })
     defer {
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()

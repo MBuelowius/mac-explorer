@@ -152,8 +152,8 @@ private final class AddressBarLifecycleFixture {
     @discardableResult
     func captureTasks() -> [Task<Void, Never>] {
         let pending = addresses.flatMap { Array($0.folderTasks.values) }
-            + controllers.flatMap { [$0.listingTask, $0.gitTask, $0.companion?.task].compactMap { $0 } }
-            + panes.compactMap(\.task)
+            + controllers.flatMap { [$0.listingTask, $0.gitTask, $0.companion?.gitTask, $0.companion?.task].compactMap { $0 } }
+            + panes.flatMap { [$0.task, $0.gitTask].compactMap { $0 } }
         tasks.append(contentsOf: pending)
         return pending
     }

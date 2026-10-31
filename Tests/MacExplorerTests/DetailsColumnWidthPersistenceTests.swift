@@ -159,7 +159,8 @@ final class DetailsWidthFixture {
 
     func window(saved: SavedTab? = nil, listing: ControlledWidthListing? = nil,
                 commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() },
-                readDirectory: DirectoryReadOperation? = nil) -> ExplorerWindow {
+                readDirectory: DirectoryReadOperation? = nil,
+                gitReader: @escaping @Sendable (URL) async throws -> GitSnapshot? = { _ in nil }) -> ExplorerWindow {
         let queryFactory: ScopedTagSearchController.QueryFactory = {
             TagMetadataQuery(source: UnavailableWidthTagSource(), policy: TagMetadataReadPolicy(
                 location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
@@ -167,14 +168,13 @@ final class DetailsWidthFixture {
         }
         let controller: ExplorerWindow
         if let readDirectory {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: readDirectory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: readDirectory)
         } else if let listing {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
         } else {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
         }
         controller.address.readFolders = { _, _ in [] }
-        controller.gitReader = { _ in nil }
         controller.window?.isReleasedWhenClosed = false
         application.controllers.append(controller)
         windows.append(controller)
@@ -208,7 +208,7 @@ final class DetailsWidthFixture {
         for controller in windows {
             track(controller.scopedTagSearch)
             if let pane = controller.companion { track(pane.scopedTagSearch) }
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task, controller.browser.detailsFitTask, controller.companion?.browser.detailsFitTask].compactMap { $0 }
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task, controller.browser.detailsFitTask, controller.companion?.browser.detailsFitTask].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             controller.address.cancelPendingWork()
@@ -227,6 +227,7 @@ final class DetailsWidthFixture {
         for query in queries { query.cancel() }
         for task in tasks { await task.value }
         for controller in windows {
+            await controller.companion?.drainGitStatus()
             await controller.browser.gitCommitDetails.shutdown()
             await controller.companion?.browser.gitCommitDetails.shutdown()
         }

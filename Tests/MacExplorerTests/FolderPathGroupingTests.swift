@@ -48,7 +48,7 @@ private func withFolderPathGroupingWindow(saved: SavedTab, _ body: @MainActor (E
     defaults.set(true, forKey: "rememberFolderLayout")
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil })
     defer {
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()

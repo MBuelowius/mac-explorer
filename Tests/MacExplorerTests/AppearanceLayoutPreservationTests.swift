@@ -92,7 +92,7 @@ private final class AppearanceLayoutFixture {
 
     func window(saved: SavedTab? = nil) -> ExplorerWindow {
         // Both Home and sidebar receive empty standard locations before their views are built.
-        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] })
         controller.address.readFolders = { _, _ in [] }
         controller.companion?.address.readFolders = { _, _ in [] }
         controller.companion?.browser.home.standardLocations = { [] }
@@ -158,7 +158,7 @@ private final class AppearanceLayoutFixture {
     func cleanup() async {
         NSApp.delegate = application
         for controller in application.controllers {
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             controller.address.cancelPendingWork()

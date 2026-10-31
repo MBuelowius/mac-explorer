@@ -154,6 +154,9 @@ struct DetailsColumnSizingTests {
         try await withDetailsWidthFixture { fixture in
             let controller = fixture.window()
             let browser = controller.browser
+            browser.acceptDetailsColumns(folder: fixture.root, explicit: nil,
+                defaults: ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
+            browser.display([], directory: fixture.root)
             browser.acceptDetailsWidths(["name": 410, "tags": 210, "git": 180])
             let git = GitSnapshot(root: fixture.root, metadata: fixture.root.appendingPathComponent(".git"),
                 branch: "main", author: nil, message: nil, committed: nil, changes: [:])

@@ -118,7 +118,7 @@ struct FilePropertiesPermissionsTests {
             withExtendedLifetime(application) {}
         }
         @MainActor func closeWindow() async {
-            var tasks = [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+            var tasks = [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             for properties in opened { properties.close() }

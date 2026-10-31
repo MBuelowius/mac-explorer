@@ -97,7 +97,7 @@ struct GitStatusColumnTests {
             await request.deliver(rows, finished: true)
             request.finish()
             await (companion ? controller.companion?.task : controller.listingTask)?.value
-            await controller.gitTask?.value
+            await (companion ? controller.companion?.gitTask : controller.gitTask)?.value
             let browser = try #require(companion ? controller.companion?.browser : controller.browser)
             let initialReads = await statusReads.calls
             browser.updateGit(statusSnapshot(root: fixture.root, entry: rows[0]))
@@ -165,7 +165,7 @@ struct GitStatusColumnTests {
             let initial = await source.next()
             await initial.deliver(rows, finished: true); initial.finish()
             await (companion ? controller.companion?.task : controller.listingTask)?.value
-            await controller.gitTask?.value
+            await (companion ? controller.companion?.gitTask : controller.gitTask)?.value
             let browser = try #require(companion ? controller.companion?.browser : controller.browser)
             let snapshot = statusSnapshot(root: fixture.root, entry: rows[0])
             browser.updateGit(snapshot)
@@ -192,7 +192,7 @@ struct GitStatusColumnTests {
             let accepted = await source.next()
             await accepted.deliver(nextRows, finished: true); accepted.finish()
             await (companion ? controller.companion?.task : controller.listingTask)?.value
-            await controller.gitTask?.value
+            await (companion ? controller.companion?.gitTask : controller.gitTask)?.value
             #expect(!browser.gitStatusColumnAvailable)
             #expect(browser.detailsPresentation().text(nextRows[0], column: .git).isEmpty)
         }

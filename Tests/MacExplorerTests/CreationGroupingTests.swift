@@ -30,7 +30,7 @@ private func withCreationGroupingWindow(saved: SavedTab? = nil, _ body: (Explore
     let delegate = ExplorerApp()
     application.delegate = delegate
     let previousTabs = UserDefaults.standard.object(forKey: "tabs")
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil })
     defer {
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()

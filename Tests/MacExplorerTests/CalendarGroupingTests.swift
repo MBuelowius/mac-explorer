@@ -29,7 +29,7 @@ private func withCalendarGroupingWindow(saved: SavedTab? = nil, configure: (User
     configure(defaults)
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults)
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil })
     defer {
         defer { withExtendedLifetime(delegate) {} }
         controller.showHome()

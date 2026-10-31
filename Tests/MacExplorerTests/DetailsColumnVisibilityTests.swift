@@ -141,9 +141,9 @@ private final class DetailsVisibilityFixture {
         }
         let controller: ExplorerWindow
         if let listing {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
         } else {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
         }
         controller.address.readFolders = { _, _ in [] }
         controller.gitReader = { _ in nil }
@@ -192,7 +192,7 @@ private final class DetailsVisibilityFixture {
         tasks += listings
         for task in listings { await task.value }
         let ancillary = application.controllers.flatMap { controller in
-            [controller.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
+            [controller.gitTask, controller.companion?.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
                 + (controller.companion.map { Array($0.address.folderTasks.values) } ?? [])
         }
         tasks += ancillary
@@ -204,7 +204,7 @@ private final class DetailsVisibilityFixture {
         for controller in application.controllers {
             track(controller.scopedTagSearch)
             if let pane = controller.companion { track(pane.scopedTagSearch) }
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             controller.address.cancelPendingWork()
@@ -817,6 +817,7 @@ struct DetailsColumnVisibilityTests {
     @Test func gitAvailabilityProjectsVisibilityWithoutErasingIntentOrAddingCompanionControls() async throws {
         try await withDetailsVisibilityFixture { fixture in
             let a = try fixture.folder("A")
+            fixture.defaults.set(false, forKey: "column.git")
             let controller = fixture.window()
             controller.navigate(a)
             controller.openCompanion(a)
@@ -839,7 +840,7 @@ struct DetailsColumnVisibilityTests {
             try invokeVisibilityItem(menu, "Git Status")
             #expect(controller.browser.desiredDetailsColumns["git"] == true)
             try invokeVisibilityItem(controller.detailsColumnMenu(), "Set Current Columns as Default")
-            #expect(fixture.defaults.bool(forKey: "column.git"))
+            #expect(!fixture.defaults.bool(forKey: "column.git"))
             controller.browser.updateGit(snapshot)
             assertVisible(controller.browser, "git", true)
             try invokeVisibilityItem(controller.detailsColumnMenu(), "Git Status")

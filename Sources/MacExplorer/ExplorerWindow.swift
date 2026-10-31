@@ -91,9 +91,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard let watcher, !watcher.isCancelled, let watcherLocation, let installedWatcherCallback else { return nil }
         return (watcherLocation, watcherGeneration, installedWatcherCallback)
     }
-    var gitReader: @Sendable (URL) async throws -> GitSnapshot? = { [repository = GitRepository()] in
-        try await repository.inspect($0)
-    }
+    var gitReader: @Sendable (URL) async throws -> GitSnapshot?
     private(set) var gitTask: Task<Void, Never>?
     private var gitRequestIdentity = UUID()
     private var gitTimer: Timer?
@@ -109,6 +107,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     var saved: SavedTab { SavedTab(path: history.location.scopedTag == nil ? (history.current ?? pendingLocation)?.path : nil, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue, scopedTag: history.location.scopedTag, companionScopedTag: companion?.route.scopedTag, companionIsHome: companion?.route == .home ? true : nil) }
 
     init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard,
+         gitReader: @escaping @Sendable (URL) async throws -> GitSnapshot? = { [repository = GitRepository()] in
+             try await repository.inspect($0)
+         },
          commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() },
          standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
          scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
@@ -117,6 +118,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
          readDirectory: @escaping DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
              try await reader.read(url, options: options, receive: receive)
          }) {
+        self.gitReader = gitReader
         self.commitFactory = commitFactory
         browser = FileBrowser(commitFactory: commitFactory)
         self.layoutDefaults = layoutDefaults

@@ -165,7 +165,7 @@ private final class ScopedNavigationFixture {
     }
 
     func makeWindow(saved: SavedTab? = nil) -> ExplorerWindow {
-        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] },
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] },
             scopedTagQueryFactory: { [unowned self] in self.makeQuery() },
             scopedTagDirectoryPicker: { [unowned self] _, completion in self.pickerCompletions.append(completion) },
             finderDispatch: { [unowned self] in self.finderCalls.append($0) })
@@ -225,7 +225,7 @@ private final class ScopedNavigationFixture {
     }
 
     func retainWork(_ controller: ExplorerWindow) {
-        retainedTasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        retainedTasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
         retainedTasks += Array(controller.address.folderTasks.values)
         if let companion = controller.companion { retainedTasks += Array(companion.address.folderTasks.values) }
         for search in [controller.scopedTagSearch, controller.companion?.scopedTagSearch].compactMap({ $0 }) {

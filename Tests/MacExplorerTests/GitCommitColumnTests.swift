@@ -151,13 +151,13 @@ private final class CommitColumnFixture {
         }
         let controller: ExplorerWindow
         if let listing {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: { [unowned self] in
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, commitFactory: { [unowned self] in
                 let gate = CommitReadGate()
                 self.commitGates.append(gate)
                 return GitCommitDetails(reader: gate.reader, debounce: {})
             }, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
         } else {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: { [unowned self] in
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, commitFactory: { [unowned self] in
                 let gate = CommitReadGate()
                 self.commitGates.append(gate)
                 return GitCommitDetails(reader: gate.reader, debounce: {})
@@ -211,7 +211,7 @@ private final class CommitColumnFixture {
         tasks += listings
         for task in listings { await task.value }
         let ancillary = application.controllers.flatMap { controller in
-            [controller.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
+            [controller.gitTask, controller.companion?.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
                 + (controller.companion.map { Array($0.address.folderTasks.values) } ?? [])
         }
         tasks += ancillary
@@ -223,7 +223,7 @@ private final class CommitColumnFixture {
         for controller in windows {
             track(controller.scopedTagSearch)
             if let pane = controller.companion { track(pane.scopedTagSearch) }
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             controller.address.cancelPendingWork()

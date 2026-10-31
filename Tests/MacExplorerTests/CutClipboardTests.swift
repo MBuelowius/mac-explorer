@@ -110,7 +110,7 @@ private final class CutClipboardWindowFixture {
                 controller.window?.endSheet(sheet)
                 sheet.orderOut(nil)
             }
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task,
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task,
                       controller.browser.detailsFitTask, controller.browser.automaticDetailsFitTask].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))

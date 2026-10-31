@@ -37,7 +37,7 @@ private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefault
     configure(defaults)
     let delegate = ExplorerApp()
     application.delegate = delegate
-    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
+    let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] })
     let window = try #require(controller.window)
     window.isReleasedWhenClosed = false
     controller.address.readFolders = { _, _ in [] }
@@ -49,7 +49,7 @@ private func withDirectionWindow(saved: SavedTab? = nil, configure: (UserDefault
         withExtendedLifetime(delegate) {}
     }
     @MainActor func closeWindow() async {
-        var tasks = [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        var tasks = [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
         tasks += Array(controller.address.folderTasks.values)
         if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))

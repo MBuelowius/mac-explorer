@@ -186,7 +186,7 @@ private final class FolderNavigationLayoutFixture {
                              iconGrouping: layout.grouping.rawValue, iconSize: layout.size,
                              groupDirection: layout.direction.rawValue, groupDateUnit: layout.dateUnit.rawValue)
         }
-        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] })
         // Breadcrumb reads use the existing seam; listing reads target only the fixture directories.
         controller.address.readFolders = { _, _ in [] }
         delegate.controllers = [controller]
@@ -231,7 +231,7 @@ private final class FolderNavigationLayoutFixture {
 
     func cleanup() async {
         NSApp.delegate = delegate
-        tasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+        tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
         tasks += Array(controller.address.folderTasks.values)
         if let companion = controller.companion { tasks += Array(companion.address.folderTasks.values) }
         for task in tasks { task.cancel() }

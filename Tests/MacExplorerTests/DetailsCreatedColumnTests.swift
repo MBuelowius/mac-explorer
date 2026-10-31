@@ -77,7 +77,7 @@ private final class CreatedColumnFixture {
     }
 
     func window(saved: SavedTab? = nil) -> ExplorerWindow {
-        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, standardLocations: { [] })
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] })
         controller.address.readFolders = { _, _ in [] }
         controller.gitReader = { _ in nil }
         controller.window?.isReleasedWhenClosed = false
@@ -117,7 +117,7 @@ private final class CreatedColumnFixture {
         tasks += listings
         for task in listings { await task.value }
         let ancillary = application.controllers.flatMap { controller in
-            [controller.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
+            [controller.gitTask, controller.companion?.gitTask].compactMap { $0 } + Array(controller.address.folderTasks.values)
                 + (controller.companion.map { Array($0.address.folderTasks.values) } ?? [])
         }
         tasks += ancillary
@@ -127,7 +127,7 @@ private final class CreatedColumnFixture {
     func cleanup() async {
         for settings in settingsWindows { settings.close() }
         for controller in application.controllers {
-            tasks += [controller.listingTask, controller.gitTask, controller.companion?.task].compactMap { $0 }
+            tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
             tasks += Array(controller.address.folderTasks.values)
             if let pane = controller.companion { tasks += Array(pane.address.folderTasks.values) }
             controller.address.cancelPendingWork()
