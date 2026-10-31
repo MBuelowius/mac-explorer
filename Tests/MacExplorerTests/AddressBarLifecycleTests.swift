@@ -245,6 +245,111 @@ private func addressBarFolderMenu(_ address: AddressBar, folder: URL) throws -> 
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct AddressBarLifecycleTests {
+    @Test(arguments: ["home", "scopedTag", "differentFolder", "descendant", "sameFolder"])
+    func retiredSubfolderMenuCannotRestartReadsAfterRebuild(_ destination: String) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let address = AddressBar(frame: .zero)
+            fixture.attach(address)
+            let first = URL(fileURLWithPath: "/address-lifecycle/menu-owner/first", isDirectory: true)
+            let other = URL(fileURLWithPath: "/address-lifecycle/menu-owner/other", isDirectory: true)
+            address.current = first
+            let initialTasks = fixture.captureTasks()
+            let retiredMenu = try addressBarFolderMenu(address, folder: first)
+            let retiredItems = retiredMenu.items.map { ObjectIdentifier($0) }
+            try await fixture.reader.waitForRequests(2)
+            address.cancelPendingWork()
+            fixture.reader.complete(fixture.reader.requests, failing: false)
+            for task in initialTasks { await task.value }
+
+            if destination == "sameFolder" {
+                address.current = other
+                let intermediateTasks = fixture.captureTasks()
+                try await fixture.reader.waitForRequests(4)
+                address.cancelPendingWork()
+                fixture.reader.complete(Array(fixture.reader.requests.dropFirst(2)), failing: false)
+                for task in intermediateTasks { await task.value }
+            }
+
+            let requestsBeforeRebuild = fixture.reader.requests.count
+            switch destination {
+            case "home": address.display(.home)
+            case "scopedTag": address.display(.scopedTag(try ScopedTagLocation(tag: "Owned menu", roots: [first])))
+            case "descendant": address.current = first.appendingPathComponent("child/grandchild", isDirectory: true)
+            case "sameFolder": address.current = first
+            default: address.current = other
+            }
+            let currentTasks = fixture.captureTasks()
+            if !currentTasks.isEmpty {
+                try await fixture.reader.waitForRequests(requestsBeforeRebuild + currentTasks.count)
+                fixture.reader.complete(Array(fixture.reader.requests.dropFirst(requestsBeforeRebuild)), failing: false, childName: "Current child")
+                for task in currentTasks { await task.value }
+            }
+            let current = address.current
+            let scope = address.scopedTag
+            let currentMenu = try current.map { try addressBarFolderMenu(address, folder: $0) }
+            let currentItems = currentMenu?.items.map { ObjectIdentifier($0) }
+            #expect(currentMenu !== retiredMenu)
+            #expect(address.folderTasks.isEmpty)
+            let requestCount = fixture.reader.requests.count
+
+            address.menuNeedsUpdate(retiredMenu)
+            let callbackTasks = fixture.captureTasks()
+            #expect(address.folderTasks.isEmpty)
+            #expect(retiredMenu.items.map { ObjectIdentifier($0) } == retiredItems)
+            #expect(currentMenu?.items.map { ObjectIdentifier($0) } == currentItems)
+            #expect(address.current == current)
+            #expect(address.scopedTag == scope)
+            if !callbackTasks.isEmpty {
+                try await fixture.reader.waitForRequests(requestCount + callbackTasks.count)
+            }
+            #expect(fixture.reader.requests.count == requestCount)
+            address.cancelPendingWork()
+            fixture.reader.finish()
+            for task in callbackTasks { await task.value }
+            #expect(retiredMenu.items.map { ObjectIdentifier($0) } == retiredItems)
+            #expect(currentMenu?.items.map { ObjectIdentifier($0) } == currentItems)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func currentBreadcrumbMenuRefreshesAfterRebuild(_ parent: Bool) async throws {
+        try await withAddressBarLifecycleFixture { fixture in
+            let address = AddressBar(frame: .zero)
+            fixture.attach(address)
+            let first = URL(fileURLWithPath: "/address-lifecycle/current-menu/first", isDirectory: true)
+            let current = URL(fileURLWithPath: "/address-lifecycle/current-menu/second", isDirectory: true)
+            address.current = first
+            let initialTasks = fixture.captureTasks()
+            try await fixture.reader.waitForRequests(2)
+            address.cancelPendingWork()
+            fixture.reader.complete(fixture.reader.requests, failing: false)
+            for task in initialTasks { await task.value }
+            address.current = current
+            let rebuiltTasks = fixture.captureTasks()
+            try await fixture.reader.waitForRequests(4)
+            fixture.reader.complete(Array(fixture.reader.requests.dropFirst(2)), failing: false, childName: "Cached child")
+            for task in rebuiltTasks { await task.value }
+            let folder = parent ? current.deletingLastPathComponent() : current
+            let menu = try addressBarFolderMenu(address, folder: folder)
+
+            address.menuNeedsUpdate(menu)
+            let refreshTasks = fixture.captureTasks()
+            #expect(address.folderTasks.count == 1)
+            #expect(address.folderTasks[folder] != nil)
+            #expect(menu.items.contains { $0.title == "Cached child" })
+            try await fixture.reader.waitForRequests(5)
+            #expect(fixture.reader.requests.last?.folder == folder)
+            fixture.reader.complete(Array(fixture.reader.requests.dropFirst(4)), failing: false, childName: "Refreshed child")
+            fixture.reader.finish()
+            for task in refreshTasks { await task.value }
+            #expect(address.folderTasks.isEmpty)
+            #expect(address.current == current)
+            #expect(menu === (try addressBarFolderMenu(address, folder: folder)))
+            #expect(menu.items.contains { $0.title == "Refreshed child" })
+            #expect(!menu.items.contains { $0.title == "Cached child" })
+        }
+    }
+
     @Test(arguments: [false, true])
     func cancellationRejectsDelayedSuccessAndErrorWithoutAnApplicationDelegate(_ failing: Bool) async throws {
         try await withAddressBarLifecycleFixture { fixture in
