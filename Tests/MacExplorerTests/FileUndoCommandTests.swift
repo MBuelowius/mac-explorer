@@ -125,7 +125,7 @@ struct FileUndoCommandTests {
             controller.window?.isReleasedWhenClosed = false
             controller.history.visit(root)
             if companion {
-                controller.openCompanion(root, readDirectory: empty)
+                controller.openCompanion(.folder(root), readDirectory: empty)
                 controller.companion?.address.readFolders = { _, _ in [] }
                 controller.secondaryIsActive = true
             }
