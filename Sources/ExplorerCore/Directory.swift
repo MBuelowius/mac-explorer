@@ -218,7 +218,7 @@ public enum ExplorerError: LocalizedError, Sendable {
         case .sameLocation: "The source and destination are the same item."
         case .insideSource: "A folder cannot be transferred into itself."
         case .changedSinceOperation: "The item could not be verified and was left in place."
-        case .verificationFailedOnVolumeWithoutPOSIXPermissions: "The copied item could not be verified. The destination volume reports no support for setting or saving POSIX permissions."
+        case .verificationFailedOnVolumeWithoutPOSIXPermissions: "The copied item could not be verified. The destination volume reports no support for setting POSIX permissions."
         case .busy: "Another file operation is in progress."
         }
     }

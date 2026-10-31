@@ -22,6 +22,6 @@ func transferVerificationFailurePreservesGenericErrorForSupportedOrUnknownPermis
 
 @Test func transferVerificationDiagnosticDescribesCapabilityWithoutAssigningCause() {
     let error = FileOperations.transferVerificationError(targetSupportsAccessPermissions: false)
-    #expect(error.localizedDescription == "The copied item could not be verified. The destination volume reports no support for setting or saving POSIX permissions.")
+    #expect(error.localizedDescription == "The copied item could not be verified. The destination volume reports no support for setting POSIX permissions.")
     #expect(ExplorerError.changedSinceOperation.localizedDescription == "The item could not be verified and was left in place.")
 }
