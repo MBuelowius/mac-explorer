@@ -12,6 +12,14 @@ private final class NativeTagIndexCancellation: Sendable {
     let flag = Mutex(false)
 }
 
+private enum NativeTagIndexLargeLimits {
+    static let positiveFileCount = 5_002
+    static let inspectionCap = 5_000
+    static let setupSeconds = 180
+    static let readinessSeconds = 90
+    static let providerSeconds = 120
+}
+
 @MainActor
 private final class NativeTagIndexReadiness {
     private let source = SpotlightTagCandidates()
@@ -29,7 +37,7 @@ private final class NativeTagIndexReadiness {
     private(set) var elapsed = Duration.zero
     private(set) var observedCount = 0
 
-    func wait(in root: URL, for urls: [URL]) async throws {
+    func wait(in root: URL, for urls: [URL], timeoutSeconds: Int = 45) async throws {
         let cancelled = cancelled
         expected = Set(urls.map(\.path))
         began = ContinuousClock.now
@@ -39,10 +47,10 @@ private final class NativeTagIndexReadiness {
                 self.continuation = continuation
                 active = true
                 deadline = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(45)) }
+                    do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
                     catch { return }
                     guard let self else { return }
-                    finish(.failure(NativeTagIndexUnavailable(reason: "45s readiness deadline; observedURLs=\(observedCount), requiredControls=\(expected.count), snapshots=\(snapshots); not all controls indexed")))
+                    finish(.failure(NativeTagIndexUnavailable(reason: "\(timeoutSeconds)s readiness deadline; observedURLs=\(observedCount), requiredControls=\(expected.count), snapshots=\(snapshots); not all controls indexed")))
                 }
                 starting = true
                 let accepted = source.start(in: [root]) { [weak self] _ in self?.observe() }
@@ -111,11 +119,11 @@ private final class NativeTagIndexRun {
         task?.cancel()
     }
 
-    func perform(tag: String, roots: [URL], cap: Int) async throws -> TagMetadataQuery.Result {
+    func perform(tag: String, roots: [URL], cap: Int, timeoutSeconds: Int = 15) async throws -> TagMetadataQuery.Result {
         let resultTask = try owner.start(namedTag: tag, in: roots, maximumCandidateReads: cap)
         task = resultTask
         let deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(15)) }
+            do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
             catch { return }
             self?.expired = true
             self?.cancel()
@@ -133,7 +141,7 @@ private final class NativeTagIndexRun {
         } catch {
             cancel()
             for work in drains { await work.value }
-            if expired { throw NativeTagIndexUnavailable(reason: "15s provider deadline (OS metadata drain may take longer)") }
+            if expired { throw NativeTagIndexUnavailable(reason: "\(timeoutSeconds)s provider deadline (OS metadata drain may take longer)") }
             if error as? TagMetadataQuery.Failure == .startFailed {
                 throw NativeTagIndexUnavailable(reason: "provider query rejected start")
             }
@@ -198,7 +206,15 @@ private final class NativeTagIndexFixture {
         tag = "Native Tag \(id)"
     }
 
-    func prepare() async throws {
+    func prepare(large: Bool = false) async throws {
+        let began = ContinuousClock.now
+        func checkPreparation() throws {
+            try Task.checkCancellation()
+            if large && began.duration(to: ContinuousClock.now) >= .seconds(NativeTagIndexLargeLimits.setupSeconds) {
+                throw NativeTagIndexUnavailable(reason: "\(NativeTagIndexLargeLimits.setupSeconds)s cooperative setup deadline (OS calls may take longer)")
+            }
+        }
+        try checkPreparation()
         let home = parent.deletingLastPathComponent()
         // Admission reads known paths only; it neither enumerates nor queries Home.
         // Keep the engine's default recognized cloud roots and native physical/locality policy.
@@ -215,12 +231,15 @@ private final class NativeTagIndexFixture {
         scope = admitted
         identity = try await engine.snapshot(parent, in: admitted).identity
         for directory in [selected, nested] {
+            try checkPreparation()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             _ = try await engine.captureScope(roots: [directory], excludedRoots: [])
             try await setTag(tag, on: directory, in: admitted)
         }
-        for index in 0..<11 {
-            let directory = index < 6 ? selected : nested
+        let positiveFileCount = large ? NativeTagIndexLargeLimits.positiveFileCount : 11
+        for index in 0..<positiveFileCount {
+            try checkPreparation()
+            let directory = large ? nested : (index < 6 ? selected : nested)
             let file = directory.appendingPathComponent(String(format: "00-exact-%02d.txt", index))
             try Data("owned ASCII fixture\n".utf8).write(to: file, options: .withoutOverwriting)
             try await setTag(tag, on: file, in: admitted)
@@ -229,11 +248,13 @@ private final class NativeTagIndexFixture {
         // Internal whitespace is preserved by the descriptor encoder; it trims edge whitespace.
         let names: [String?] = [tag + "-near", tag.lowercased(), tag.replacingOccurrences(of: "Native Tag", with: "Native  Tag"), nil]
         for (index, name) in names.enumerated() {
+            try checkPreparation()
             let file = selected.appendingPathComponent("control-\(index).txt")
             try Data("owned control\n".utf8).write(to: file, options: .withoutOverwriting)
             if let name { try await setTag(name, on: file, in: admitted) }
             controls.append(file)
         }
+        try checkPreparation()
         let sibling = parent.appendingPathComponent("outside.txt")
         try Data("owned outside control\n".utf8).write(to: sibling, options: .withoutOverwriting)
         try await setTag(tag, on: sibling, in: admitted)
@@ -246,6 +267,7 @@ private final class NativeTagIndexFixture {
         case .excluded(.unavailableMetadata): untaggedUnavailable = true
         case .excluded(let reason): throw NativeTagIndexUnavailable(reason: "untagged control excluded: \(reason)")
         }
+        try checkPreparation()
     }
 
     private func setTag(_ name: String, on url: URL, in scope: TagMutationScope) async throws {
@@ -336,6 +358,76 @@ struct NativeTagIndexAcceptanceTests {
             native.afterStart = nil
             print("NativeTagIndex cancellation acceptedStart=\(native.accepted) stops=\(native.stops) elapsedIncludingDrain=\(cancelBegan.duration(to: ContinuousClock.now))")
             print("NativeTagIndex limits: 16 owned files; no 5000+/Home/global performance proof; recognition-limited cloud policy; caps bound inspections only; OS metadata calls/drain are not interruptible; provider snapshot cost is not exposed")
+        } catch {
+            do { try await fixture.cleanup() }
+            catch { Issue.record(error) }
+            throw error
+        }
+        try await fixture.cleanup()
+    }
+}
+
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["MAC_EXPLORER_RUN_LARGE_NATIVE_TAG_INDEX_ACCEPTANCE"] == "1"))
+@MainActor
+struct LargeNativeTagIndexAcceptanceTests {
+    @Test func genuineNestedIndexReachesProductionInspectionBudget() async throws {
+        let fixture = NativeTagIndexFixture()
+        do {
+            let setupBegan = ContinuousClock.now
+            do { try await fixture.prepare(large: true) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw NativeTagIndexUnavailable(reason: "safe large fixture admission/setup failed: \(error)") }
+            let outside = try #require(fixture.outside)
+            #expect(fixture.positives.count == NativeTagIndexLargeLimits.positiveFileCount)
+            #expect(fixture.positives.count > NativeTagIndexLargeLimits.inspectionCap)
+            let allPositivesNested = fixture.positives.allSatisfy {
+                $0.deletingLastPathComponent().path == fixture.nested.path
+            }
+            #expect(allPositivesNested)
+            print("LargeNativeTagIndex setup positiveFiles=\(fixture.positives.count) controls=\(fixture.controls.count + 1) directories=2 elapsed=\(setupBegan.duration(to: ContinuousClock.now)) cooperativeDeadlineSeconds=\(NativeTagIndexLargeLimits.setupSeconds)")
+
+            // One event-driven native query must observe every manufactured file/control first.
+            let readiness = NativeTagIndexReadiness()
+            try await readiness.wait(in: fixture.parent,
+                for: fixture.positives + fixture.controls + [outside, fixture.selected, fixture.nested],
+                timeoutSeconds: NativeTagIndexLargeLimits.readinessSeconds)
+            print("LargeNativeTagIndex readiness snapshots=\(readiness.snapshots) indexedURLs=\(readiness.observedCount) elapsed=\(readiness.elapsed) aggregateSnapshotTime=\(readiness.snapshotDuration)")
+
+            // Keep every possible in-scope candidate positive, including the optional root item.
+            let positivePaths = Set(fixture.positives.map(\.path))
+            let permitted = positivePaths.union([fixture.nested.path])
+            let began = ContinuousClock.now
+            let result = try await NativeTagIndexRun().perform(tag: fixture.tag,
+                roots: [fixture.nested], cap: NativeTagIndexLargeLimits.inspectionCap,
+                timeoutSeconds: NativeTagIndexLargeLimits.providerSeconds)
+            let providerElapsed = began.duration(to: ContinuousClock.now)
+            let paths = result.urls.map(\.path)
+            let uniquePaths = Set(paths)
+            let allResultsPermitted = uniquePaths.isSubset(of: permitted)
+            let allResultsWithinRoot = result.urls.allSatisfy {
+                TagMetadataReadPolicy.contains($0, in: fixture.nested)
+            }
+            let resultsOrdered = result.urls == result.urls.sorted { $0.absoluteString < $1.absoluteString }
+            let controlsAbsent = fixture.controls.allSatisfy { !uniquePaths.contains($0.path) }
+                && !uniquePaths.contains(outside.path) && !uniquePaths.contains(fixture.selected.path)
+            #expect(result.candidateMetadataReadCount == NativeTagIndexLargeLimits.inspectionCap)
+            #expect(paths.count == NativeTagIndexLargeLimits.inspectionCap)
+            #expect(uniquePaths.count == paths.count)
+            #expect(allResultsPermitted)
+            #expect(allResultsWithinRoot)
+            #expect(resultsOrdered)
+            #expect(controlsAbsent)
+            #expect(result.completion == .candidateLimitReached)
+            #expect(result.coverage == .partialIndexedCandidates)
+            #expect(result.exclusions.isEmpty)
+            #expect(result.unreadSnapshotCandidateCount >= 0)
+            // Progress can stop at exactly the cap; unread need not include the whole index.
+            let uniqueSnapshotCandidates = result.candidateMetadataReadCount + result.unreadSnapshotCandidateCount
+            #expect(uniqueSnapshotCandidates >= NativeTagIndexLargeLimits.inspectionCap)
+            #expect(uniqueSnapshotCandidates <= permitted.count)
+            #expect(result.snapshotResultCount == uniqueSnapshotCandidates + result.duplicateURLCount)
+            print("LargeNativeTagIndex provider cap=\(NativeTagIndexLargeLimits.inspectionCap) positiveFiles=\(fixture.positives.count) results=\(paths.count) snapshotCandidates=\(result.snapshotResultCount) uniqueSnapshotCandidates=\(uniqueSnapshotCandidates) inspected=\(result.candidateMetadataReadCount) unread=\(result.unreadSnapshotCandidateCount) duplicates=\(result.duplicateURLCount) completion=\(result.completion) coverage=\(result.coverage) exclusions=\(result.exclusions) wallClockIncludingDrain=\(providerElapsed)")
+            print("LargeNativeTagIndex limits: fixed manufactured scope; partial indexed coverage only; gathering/snapshot size is not inspection-capped; provider snapshot cost is not exposed; readiness aggregateSnapshotTime is separate; cooperative deadlines cannot interrupt OS calls/drain; no Home/global/completeness/performance-bound/Windows/input/provider-account proof")
         } catch {
             do { try await fixture.cleanup() }
             catch { Issue.record(error) }
