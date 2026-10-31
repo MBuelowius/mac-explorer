@@ -201,3 +201,101 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
         }
     }
 }
+
+extension AppKitWindowTests.GitAuthorRealGitTests {
+    @Test func actualFileAndGitDatesChangeTogetherWithoutAnotherHistoryRead() async throws {
+        try await withDetailsWidthFixture { fixture in
+            let primary = try AuthorRepositoryFixture(root: fixture.folder("PrimaryDateFormats"))
+            let secondary = try AuthorRepositoryFixture(root: fixture.folder("CompanionDateFormats"))
+            let primaryStamp = "2001-02-03T04:05:06+05:30"
+            let secondaryStamp = "2010-06-07T08:09:10+00:00"
+            try primary.commit("alpha.txt", author: "Primary author", date: primaryStamp, subject: "Primary commit")
+            try secondary.commit("gamma.txt", author: "Companion author", date: secondaryStamp, subject: "Companion commit")
+            let primaryDate = try #require(ISO8601DateFormatter().date(from: primaryStamp))
+            let secondaryDate = try #require(ISO8601DateFormatter().date(from: secondaryStamp))
+            try FileManager.default.setAttributes([.modificationDate: primaryDate], ofItemAtPath: primary.root.appendingPathComponent("alpha.txt").path)
+            try FileManager.default.setAttributes([.modificationDate: secondaryDate], ofItemAtPath: secondary.root.appendingPathComponent("gamma.txt").path)
+            var probes: [CommitFieldReadProbe] = []
+            let factory: GitCommitDetails.Factory = {
+                let probe = CommitFieldReadProbe(), repository = GitRepository()
+                probes.append(probe)
+                return GitCommitDetails(reader: { folder, items, policy in
+                    await probe.record(items)
+                    return try await repository.itemHistory(in: folder, items: items, commitLimit: 128, cachePolicy: policy)
+                }, debounce: {})
+            }
+            fixture.defaults.set(true, forKey: "column.gitDateDetails")
+            fixture.defaults.set("universal", forKey: "dateTimeFormat")
+            UserDefaults.standard.set(true, forKey: "column.gitDateDetails")
+            let controller = fixture.window(commitFactory: factory)
+            controller.showWindow(nil)
+            controller.navigate(primary.root)
+            await controller.listingTask?.value
+            await settle(controller.browser)
+            controller.openCompanion(.folder(secondary.root))
+            let pane = try #require(controller.companion)
+            await pane.task?.value
+            await settle(pane.browser)
+            #expect(probes.count == 2)
+            let initialFormatter = DateFormatter()
+            initialFormatter.locale = Locale(identifier: "en_US_POSIX")
+            initialFormatter.calendar = Calendar(identifier: .gregorian)
+            initialFormatter.timeZone = .current
+            initialFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            for (browser, name, stamp) in [(controller.browser, "alpha.txt", primaryDate), (pane.browser, "gamma.txt", secondaryDate)] {
+                try assertCommitCell(initialFormatter.string(from: stamp), name: name, columnID: .modified, browser: browser)
+                try assertCommitCell(initialFormatter.string(from: stamp), name: name, columnID: .gitDateDetails, browser: browser)
+                browser.editDetailsColumn(.created, visible: true)
+            }
+            controller.browser.select(urls: [primary.root.appendingPathComponent("alpha.txt")])
+            pane.browser.select(urls: [secondary.root.appendingPathComponent("gamma.txt")])
+            controller.browser.iconGrouping = .dateCreated
+            controller.browser.groupDirection = .descending
+            controller.browser.groupDateUnit = .day
+            pane.browser.iconGrouping = .kind
+            pane.browser.groupDirection = .ascending
+            controller.browser.acceptDetailsWidths(["modified": 333, "gitDateDetails": 355])
+            pane.browser.acceptDetailsWidths(["modified": 377, "gitDateDetails": 399])
+            let primarySelection = controller.browser.selected.map(\.url)
+            let companionSelection = pane.browser.selected.map(\.url)
+            let primaryHistory = controller.history, companionHistory = pane.history
+            let primaryOptions = controller.options, companionOptions = pane.options
+            let primaryWidths = controller.browser.desiredDetailsWidths, companionWidths = pane.browser.desiredDetailsWidths
+            let primaryColumns = controller.browser.desiredDetailsColumns, companionColumns = pane.browser.desiredDetailsColumns
+            for mode in ["application", "system", "universal"] {
+                fixture.defaults.set(mode, forKey: "dateTimeFormat")
+                fixture.application.applySettings(ExplorerSettingsValues(defaults: fixture.defaults), changedKey: "dateTimeFormat")
+                for (browser, name, stamp) in [(controller.browser, "alpha.txt", primaryDate), (pane.browser, "gamma.txt", secondaryDate)] {
+                    let formatter = DateFormatter()
+                    switch mode {
+                    case "application": formatter.dateStyle = .full; formatter.timeStyle = .none
+                    case "system": formatter.dateStyle = .short; formatter.timeStyle = .short
+                    default:
+                        formatter.locale = Locale(identifier: "en_US_POSIX")
+                        formatter.calendar = Calendar(identifier: .gregorian)
+                        formatter.timeZone = .current
+                        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                    }
+                    let expected = formatter.string(from: stamp)
+                    try assertCommitCell(expected, name: name, columnID: .modified, browser: browser)
+                    try assertCommitCell(expected, name: name, columnID: .gitDateDetails, browser: browser)
+                    if mode != "application" {
+                        let entry = try #require(browser.entries.first { $0.name == name })
+                        try assertCommitCell(formatter.string(from: entry.created), name: name, columnID: .created, browser: browser)
+                    }
+                }
+                let primaryReads = await probes[0].reads, companionReads = await probes[1].reads
+                #expect(primaryReads.count == 1 && companionReads.count == 1)
+                #expect(controller.browser.selected.map(\.url) == primarySelection)
+                #expect(pane.browser.selected.map(\.url) == companionSelection)
+                #expect(controller.history == primaryHistory && pane.history == companionHistory)
+                #expect(controller.options == primaryOptions && pane.options == companionOptions)
+                #expect(controller.browser.desiredDetailsWidths == primaryWidths)
+                #expect(pane.browser.desiredDetailsWidths == companionWidths)
+                #expect(controller.browser.desiredDetailsColumns == primaryColumns && pane.browser.desiredDetailsColumns == companionColumns)
+                #expect(controller.browser.iconGrouping == .dateCreated && controller.browser.groupDirection == .descending && controller.browser.groupDateUnit == .day)
+                #expect(pane.browser.iconGrouping == .kind && pane.browser.groupDirection == .ascending)
+            }
+        }
+    }
+}

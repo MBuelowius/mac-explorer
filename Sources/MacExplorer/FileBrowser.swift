@@ -663,8 +663,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             })
         }
         dateWindowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] notification in
+            let closedWindow = notification.object as? NSWindow
             MainActor.assumeIsolated {
-                guard let self, (notification.object as? NSWindow) === self.view.window else { return }
+                guard let self, closedWindow === self.view.window else { return }
                 self.stopDateClock()
             }
         })

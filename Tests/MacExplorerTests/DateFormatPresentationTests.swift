@@ -80,7 +80,7 @@ struct DateFormatPresentationTests {
     @Test func settingsExposeThreeChoicesSampleAndPersistOnRecreation() async throws {
         try await withDetailsWidthFixture { fixture in
             var keys: [String] = []
-            func settings() -> ExplorerSettings {
+            @MainActor func settings() -> ExplorerSettings {
                 ExplorerSettings(defaults: fixture.defaults, terminalApps: [], currentFolder: { nil }) { _, key in keys.append(key) }
             }
             let first = settings()
@@ -124,7 +124,7 @@ struct DateFormatPresentationTests {
             let restored = fixture.window(saved: ordinary.saved, readDirectory: probe.operation)
             #expect(restored.browser.dateTimeFormat == .universal)
             await restored.listingTask?.value
-            restored.openCompanion(folder, readDirectory: probe.operation)
+            restored.openCompanion(.folder(folder), readDirectory: probe.operation)
             let pane = try #require(restored.companion)
             #expect(pane.browser.dateTimeFormat == .universal)
             await pane.task?.value
@@ -155,10 +155,11 @@ struct DateFormatPresentationTests {
             defer { for gate in gates { gate.cancelAll() } }
             let controller = fixture.window(commitFactory: factory, readDirectory: probe.operation)
             controller.navigate(primary[0].url.deletingLastPathComponent())
-            controller.openCompanion(secondary[0].url.deletingLastPathComponent(), readDirectory: probe.operation)
+            controller.openCompanion(.folder(secondary[0].url.deletingLastPathComponent()), readDirectory: probe.operation)
             await controller.listingTask?.value
             await controller.companion?.task?.value
             let pane = try #require(controller.companion)
+            controller.showWindow(nil)
             let browsers = [controller.browser, pane.browser]
             let commit = GitItemCommit(fullSHA: String(repeating: "a", count: 40), authorName: "Fixture Author",
                 authorDate: Date(timeIntervalSince1970: 1_500_000_000), subject: "Complete subject")
@@ -167,7 +168,11 @@ struct DateFormatPresentationTests {
                 browser.iconGrouping = index == 0 ? .dateCreated : .size
                 browser.groupDateUnit = index == 0 ? .month : .day
                 browser.table.tableColumns[0].width = 311 + CGFloat(index)
-                browser.gitCommitDetails.update(visibleURLs: browser.entries.map(\.url), eligible: true)
+                browser.editDetailsColumn(.gitDateDetails, visible: true)
+                browser.view.window?.contentView?.layoutSubtreeIfNeeded()
+                browser.view.layoutSubtreeIfNeeded()
+                browser.table.layoutSubtreeIfNeeded()
+                browser.updateCommitViewport()
                 let call = try await gates[index].next(), task = browser.gitCommitDetails.task
                 call.finish(commitHistory(call.urls, commit: commit))
                 await task?.value
@@ -227,9 +232,11 @@ struct DateFormatPresentationTests {
             var saves = 0
             browser.detailsWidthEditContext = { DetailsWidthEditContext(isCurrent: { true }, save: { _ in saves += 1 }) }
             let folder = entries[0].url.deletingLastPathComponent()
-            browser.acceptDetailsColumns(folder: folder, explicit: ["created": true], defaults: ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
+            browser.acceptDetailsColumns(folder: folder, explicit: ["created": true, "gitDateDetails": true], defaults: ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumns)
             browser.display(entries, directory: folder)
-            browser.gitCommitDetails.update(visibleURLs: entries.map(\.url), eligible: true)
+            browser.view.layoutSubtreeIfNeeded()
+            browser.table.layoutSubtreeIfNeeded()
+            browser.updateCommitViewport()
             let call = try await gate.next(), task = browser.gitCommitDetails.task
             let commit = GitItemCommit(fullSHA: String(repeating: "b", count: 40), authorName: "Clock Author", authorDate: entries[0].modified, subject: "Clock subject")
             call.finish(commitHistory(call.urls, commit: commit)); await task?.value
@@ -304,23 +311,34 @@ struct DateFormatPresentationTests {
         }
     }
 
-    @Test func clockDoesNotRetainBrowserAfterWindowDetaches() async throws {
+    @Test(arguments: [DateTimeFormat.application, .system])
+    func clockDoesNotRetainBrowserAfterWindowDetaches(_ format: DateTimeFormat) async throws {
         try await withDetailsWidthFixture { fixture in
             let entries = try fixture.entries(in: fixture.root.appendingPathComponent("Disposal"))
-            var browser: FileBrowser? = FileBrowser(dateNow: { entries[0].modified.addingTimeInterval(5) })
-            browser?.home.standardLocations = { [] }
-            browser?.loadViewIfNeeded()
-            let window = DateVisibilityWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = browser?.view
-            browser?.display(entries)
-            browser?.viewDidAppear()
-            #expect(browser?.dateClockIsRunning == true)
-            weak var released = browser
-            window.contentView = nil
-            browser = nil
+            weak var released: FileBrowser?
+            autoreleasepool {
+                let browser = FileBrowser(dateNow: { entries[0].modified.addingTimeInterval(5) })
+                browser.setDateTimeFormat(format)
+                browser.home.standardLocations = { [] }
+                browser.loadViewIfNeeded()
+                let window = DateVisibilityWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = browser.view
+                browser.display(entries)
+                browser.viewDidAppear()
+                let running = browser.dateClockIsRunning
+                #expect(running == (format == .application))
+                released = browser
+                window.contentView = nil
+                let stopped = !browser.dateClockIsRunning
+                #expect(stopped)
+                window.close()
+            }
+            // Let queued AppKit teardown finish before checking the controller lifetime.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
             #expect(released == nil)
-            window.close()
         }
     }
 
