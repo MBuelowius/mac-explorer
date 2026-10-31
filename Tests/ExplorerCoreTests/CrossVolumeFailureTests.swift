@@ -13,7 +13,7 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
     let block = Data(repeating: 0x61, count: 8 * 1_048_576)
 
     // Share the bounded volume sequentially so one case cannot fill another's destination.
-    for mode in [TransferMode.copy, .move] {
+    for (mode, replaceExisting) in [(TransferMode.copy, false), (.copy, true), (.move, false), (.move, true)] {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         let destination = volume.appendingPathComponent("Fixture-\(UUID().uuidString)")
@@ -48,9 +48,23 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
         try await operations.undo(control.undo)
         try #require(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
 
+        let existingTarget = destination.appendingPathComponent(source.lastPathComponent)
+        let originalMarker = existingTarget.appendingPathComponent("original.bin")
+        let originalBytes = Data([0x00, 0x42, 0xff, 0x17])
+        if replaceExisting {
+            try manager.createDirectory(at: existingTarget, withIntermediateDirectories: false)
+            try originalBytes.write(to: originalMarker, options: .withoutOverwriting)
+        }
+
+        let collisionCalls = Mutex<Int>(0)
         let copiedBytes = Mutex<Int64>(0)
         let result = try await operations.transfer([source], to: destination, mode: mode,
-            collision: { _, _ in .skip }, progress: { record in
+            collision: { collisionSource, collisionTarget in
+                collisionCalls.withLock { $0 += 1 }
+                #expect(collisionSource == source)
+                #expect(collisionTarget == existingTarget)
+                return replaceExisting ? .replace : .skip
+            }, progress: { record in
                 copiedBytes.withLock { $0 = max($0, record.transferProgress?.completedBytes ?? 0) }
             })
         try #require(result.record.items.count == 1)
@@ -60,8 +74,13 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
         #expect(item.message == POSIXError(.ENOSPC).localizedDescription)
         #expect(result.undo.isEmpty)
         #expect(copiedBytes.withLock { $0 } > 0)
+        #expect(collisionCalls.withLock { $0 } == (replaceExisting ? 1 : 0))
         #expect(item.staging == nil)
-        #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+        try #require(try manager.contentsOfDirectory(atPath: destination.path) == (replaceExisting ? [source.lastPathComponent] : []))
+        if replaceExisting {
+            try #require(try manager.contentsOfDirectory(atPath: existingTarget.path) == [originalMarker.lastPathComponent])
+            try #require(try Data(contentsOf: originalMarker) == originalBytes)
+        }
         #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
         let reader = try FileHandle(forReadingFrom: payload)
         do {
@@ -70,6 +89,7 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
             #expect(try reader.read(upToCount: 1) == nil)
         }
 
+        if replaceExisting { try manager.removeItem(at: existingTarget) }
         let retry = try await operations.transfer([retrySource], to: destination, mode: .copy,
             collision: { _, _ in .skip }, progress: { _ in })
         #expect(retry.record.completed == 1 && retry.record.failed == 0)
