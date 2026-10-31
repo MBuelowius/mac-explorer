@@ -48,7 +48,7 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
         try await operations.undo(control.undo)
         try #require(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
 
-        let existingTarget = destination.appendingPathComponent(source.lastPathComponent)
+        let existingTarget = destination.appendingPathComponent(source.lastPathComponent, isDirectory: true)
         let originalMarker = existingTarget.appendingPathComponent("original.bin")
         let originalBytes = Data([0x00, 0x42, 0xff, 0x17])
         if replaceExisting {
