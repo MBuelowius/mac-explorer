@@ -621,3 +621,109 @@ private final class MutationMemory: Sendable {
     await #expect(throws: TagMutationFailure.self) { _ = try await engine.snapshot(link, in: scope) }
     #expect(try await engine.snapshot(file, in: scope).raw == .absent)
 }
+
+@Test(arguments: [false, true])
+func tagExactRemovalPreservesSurvivingStringsAndUndoBytes(_ xml: Bool) async throws {
+    let memory = MutationMemory()
+    let url = mutationRoot.appendingPathComponent("lossless")
+    let values = ["Remove\n4", "  Keep, 東京  \n6", "Duplicate\n3", "Duplicate\n7", "Bare",
+                  "Unfamiliar\nextra\n12", "remove\n2", "Remove \n5", "Remove\n7"]
+    let original = try PropertyListSerialization.data(fromPropertyList: values, format: xml ? .xml : .binary, options: 0)
+    memory.state.withLock { $0.raw[url] = .present(original) }
+    let scope = try await memory.scope()
+    let snapshot = try await memory.engine.snapshot(url, in: scope)
+    let change = try #require(try TagChange.removing("Remove", from: snapshot))
+    #expect(change.replacement == snapshot.tags.filter { $0.name != "Remove" })
+    let operations = memory.operations()
+    let result = try await operations.mutateTags([change], in: scope)
+    #expect(result.tagResults?.map(\.outcome) == [.changed])
+    #expect(result.undo.first?.tagReceipt?.verified == true)
+    let changed = memory.state.withLock { $0.raw[url] }
+    guard case .present(let data) = changed else { Issue.record("Missing removal attribute"); return }
+    #expect(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String] == Array(values[1...7]))
+    let undone = try await operations.undoTags(result.undo)
+    #expect(undone.consumed.count == 1 && undone.remaining.isEmpty && undone.quarantined.isEmpty)
+    #expect(memory.state.withLock { $0.raw[url] } == .present(original))
+    #expect(memory.state.withLock { $0.writes == 2 && $0.tagNameReads == 0 && $0.descriptors.isEmpty })
+}
+
+@Test func tagExactRemovalAbsentOrNonmatchingNameCreatesNoMutation() async throws {
+    let memory = MutationMemory()
+    let scope = try await memory.scope()
+    for values in [Optional<[String]>.none, [" Remove \n4", "remove\n6"]] {
+        let url = mutationRoot.appendingPathComponent("unchanged")
+        let raw: FileTags.RawAttribute
+        if let values { raw = .present(try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)) }
+        else { raw = .absent }
+        memory.state.withLock { $0.raw[url] = raw }
+        let snapshot = try await memory.engine.snapshot(url, in: scope)
+        let opens = memory.state.withLock { $0.opens }
+        #expect(try TagChange.removing("Remove", from: snapshot) == nil)
+        #expect(memory.state.withLock { $0.raw[url] == raw && $0.writes == 0 && $0.opens == opens })
+    }
+}
+
+@Test func tagExactRemovalStillRejectsInterveningAttributeChanges() async throws {
+    let memory = MutationMemory()
+    let url = mutationRoot.appendingPathComponent("conflict")
+    let original = try PropertyListSerialization.data(fromPropertyList: ["Remove\n4", " Keep \n6"], format: .xml, options: 0)
+    let external = try PropertyListSerialization.data(fromPropertyList: ["External\n2"], format: .binary, options: 0)
+    memory.state.withLock { $0.raw[url] = .present(original) }
+    let scope = try await memory.scope()
+    let snapshot = try await memory.engine.snapshot(url, in: scope)
+    let change = try #require(try TagChange.removing("Remove", from: snapshot))
+    memory.state.withLock { $0.raw[url] = .present(external) }
+    let result = await memory.engine.apply(change, in: scope)
+    #expect(result.outcome == .rejectedConflict && result.receipt == nil)
+    #expect(memory.state.withLock { $0.writes == 0 && $0.raw[url] == .present(external) && $0.descriptors.isEmpty })
+}
+
+@Test func tagExactRemovalLeavesReplacementNormalizationUnchanged() async throws {
+    let memory = MutationMemory()
+    let scope = try await memory.scope()
+    let snapshot = try await memory.snapshot("normalization", in: scope)
+    let result = await memory.engine.apply(TagChange(snapshot: snapshot,
+        replacement: [FileTag(" Keep ", color: 4), FileTag("Keep", color: 6)]), in: scope)
+    #expect(result.outcome == .changed)
+    #expect(try await memory.engine.snapshot(snapshot.logicalURL, in: scope).tags == [FileTag("Keep", color: 4)])
+}
+
+@Test func tagExactRemovalRejectsMalformedAndOversizedRawState() throws {
+    let identity = mutationStatus().identity
+    let malformed = FileTags.Snapshot(logicalURL: mutationRoot.appendingPathComponent("malformed"),
+        identity: identity, raw: .present(Data([0, 1, 2])), tags: [])
+    #expect(throws: (any Error).self) { _ = try TagChange.removing("Remove", from: malformed) }
+    let oversized = FileTags.Snapshot(logicalURL: malformed.logicalURL, identity: identity,
+        raw: .present(Data(count: TagMutationIO.maximumBytes + 1)), tags: [])
+    #expect(throws: TagMutationFailure.oversizedAttribute) { _ = try TagChange.removing("Remove", from: oversized) }
+}
+
+@Test func tagExactRemovalNativeRoundTripKeepsDuplicateAndSpacedSurvivors() async throws {
+    let manager = FileManager()
+    let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("TagRemovalNative-\(UUID().uuidString)", isDirectory: true)
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    defer {
+        do { try manager.removeItem(at: root) }
+        catch { Issue.record(error) }
+    }
+    let file = root.appendingPathComponent("File.txt")
+    try Data([65]).write(to: file)
+    let values = ["Remove\n4", "  Keep, 東京  \n6", "Duplicate\n3", "Duplicate\n7"]
+    let original = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+    let written = original.withUnsafeBytes { setxattr(file.path, FileTags.attribute, $0.baseAddress, original.count, 0, XATTR_NOFOLLOW) }
+    guard written == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let engine = TagMutationEngine(policy: .native, io: .native, recognizedRoots: [])
+    let scope = try await engine.captureScope(roots: [root], excludedRoots: [])
+    let snapshot = try await engine.snapshot(file, in: scope)
+    let change = try #require(try TagChange.removing("Remove", from: snapshot))
+    let operations = FileOperations(journal: root.appendingPathComponent("journal.json"), tagEngine: engine)
+    let result = try await operations.mutateTags([change], in: scope)
+    #expect(result.tagResults?.map(\.outcome) == [.changed])
+    let after = try await engine.snapshot(file, in: scope)
+    guard case .present(let data) = after.raw else { Issue.record("Missing native removal attribute"); return }
+    #expect(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String] == Array(values.dropFirst()))
+    let undone = try await operations.undoTags(result.undo)
+    #expect(undone.consumed.count == 1 && undone.remaining.isEmpty && undone.quarantined.isEmpty)
+    #expect(try await engine.snapshot(file, in: scope).raw == .present(original))
+}

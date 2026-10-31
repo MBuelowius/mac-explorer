@@ -47,9 +47,35 @@ public struct TagMutationScope: Codable, Sendable {
 public struct TagChange: Sendable {
     public let snapshot: FileTags.Snapshot
     public let replacement: [FileTag]
+    fileprivate let exactReplacement: Data?
+
     public init(snapshot: FileTags.Snapshot, replacement: [FileTag]) {
         self.snapshot = snapshot
         self.replacement = replacement
+        exactReplacement = nil
+    }
+
+    private init(snapshot: FileTags.Snapshot, replacement: [FileTag], exactReplacement: Data) {
+        self.snapshot = snapshot
+        self.replacement = replacement
+        self.exactReplacement = exactReplacement
+    }
+
+    public static func removing(_ name: String, from snapshot: FileTags.Snapshot) throws -> TagChange? {
+        guard case .present(let data) = snapshot.raw else { return nil }
+        guard data.count <= TagMutationIO.maximumBytes else { throw TagMutationFailure.oversizedAttribute }
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        guard let values = try PropertyListSerialization.propertyList(from: data, format: &format) as? [String] else {
+            throw CocoaError(.propertyListReadCorrupt)
+        }
+        let remaining = values.filter {
+            String($0.split(separator: "\n", omittingEmptySubsequences: false)[0]) != name
+        }
+        guard remaining.count != values.count else { return nil }
+        // Preserve surviving encoded strings, including duplicates and unfamiliar color suffixes.
+        let encoded = try PropertyListSerialization.data(fromPropertyList: remaining,
+            format: format == .xml ? .xml : .binary, options: 0)
+        return TagChange(snapshot: snapshot, replacement: try FileTags.decode(encoded), exactReplacement: encoded)
     }
 }
 
@@ -281,7 +307,7 @@ public struct TagMutationEngine: Sendable {
     public func apply(_ change: TagChange, in scope: TagMutationScope,
                       isCancelled: @Sendable () -> Bool = { false }) async -> TagMutationResult {
         do {
-            let desired = FileTags.RawAttribute.present(try FileTags.encode(change.replacement))
+            let desired = FileTags.RawAttribute.present(try change.exactReplacement ?? FileTags.encode(change.replacement))
             guard case .present(let data) = desired, data.count <= TagMutationIO.maximumBytes else {
                 throw TagMutationFailure.oversizedAttribute
             }
