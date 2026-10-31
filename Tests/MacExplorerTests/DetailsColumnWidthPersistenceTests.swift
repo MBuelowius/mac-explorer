@@ -89,7 +89,9 @@ final class ControlledWidthListing {
 final class UnavailableWidthTagSource: TagMetadataCandidateSource {
     private(set) var stopped = false
     func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool { false }
-    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] { [] }
+    func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot {
+        TagMetadataSnapshot(entries: [], availableRawCount: 0)
+    }
     func stop() { stopped = true }
 }
 
