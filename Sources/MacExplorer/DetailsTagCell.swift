@@ -17,6 +17,7 @@ struct DetailsTagLayout {
     let rowHeight: CGFloat
     let height: CGFloat
     let glyphSize: CGFloat
+    let actionWidth: CGFloat
     let chipWidths: [CGFloat]
 
     init(tags: [FileTag], font: NSFont, rowHeight: CGFloat) {
@@ -26,6 +27,7 @@ struct DetailsTagLayout {
         self.height = height
         let glyphSize = min(16, max(0, height - 4))
         self.glyphSize = glyphSize
+        actionWidth = min(20, height)
         let fittedFont = NSFontManager.shared.convert(font, toSize: min(font.pointSize, max(1, height - 4)))
         self.font = fittedFont
         chipWidths = tags.map {
@@ -33,7 +35,7 @@ struct DetailsTagLayout {
             label.font = fittedFont
             label.lineBreakMode = .byTruncatingTail
             let name = min(Self.maximumNameWidth, ceil(label.cellSize.width))
-            return Self.padding * 2 + glyphSize + Self.iconGap + name
+            return Self.padding * 2 + glyphSize + Self.iconGap + name + Self.chipGap + min(20, height)
         }
     }
 
@@ -56,8 +58,44 @@ struct DetailsTagLayout {
 }
 
 @MainActor
+private final class DetailsTagRemoveButton: NSButton {
+    var canRemove: () -> Bool = { false }
+    var remove: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        title = ""
+        image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        focusRingType = .exterior
+        target = self
+        action = #selector(removeTag(_:))
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override var acceptsFirstResponder: Bool { isEnabled && !isHidden && canRemove() }
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, !isHidden, canRemove() else { return false }
+        return sendAction(action, to: target)
+    }
+    @objc private func removeTag(_ sender: Any?) {
+        guard isEnabled, !isHidden, canRemove() else { return }
+        remove?()
+    }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { superview?.mouseDown(with: event) }
+        else { super.mouseDown(with: event) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { superview?.menu(for: event) }
+    override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
+}
+
+@MainActor
 private final class DetailsTagChip: NSButton {
     let glyph = DetailsGlyphImageView()
+    let removeButton = DetailsTagRemoveButton(frame: .zero)
     let label: NSTextField
     let fileTag: FileTag
     let geometry: DetailsTagLayout
@@ -94,13 +132,20 @@ private final class DetailsTagChip: NSButton {
         label.setAccessibilityElement(false)
         addSubview(glyph)
         addSubview(label)
+        // Always visible: keyboard users get the same compact action without a hover prerequisite.
+        addSubview(removeButton)
+        setAccessibilityChildren([removeButton])
         updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var wantsDefaultClipping: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit === removeButton || hit.isDescendant(of: removeButton) { return removeButton }
+        return self
+    }
     override func accessibilityPerformPress() -> Bool {
         guard isEnabled, !isHidden else { return false }
         return sendAction(#selector(activateTag(_:)), to: self)
@@ -130,6 +175,7 @@ private final class DetailsTagChip: NSButton {
 
     private func updateColors() {
         label.textColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
+        removeButton.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
         glyph.contentTintColor = emphasized ? .alternateSelectedControlTextColor : DetailsTagLayout.color(fileTag.color)
         needsDisplay = true
     }
@@ -140,9 +186,15 @@ private final class DetailsTagChip: NSButton {
         let size = min(geometry.glyphSize, max(0, bounds.width - padding * 2), bounds.height)
         glyph.frame = NSRect(x: padding, y: (bounds.height - size) / 2, width: size, height: size)
         let x = min(bounds.width, glyph.frame.maxX + DetailsTagLayout.iconGap)
+        let actionWidth = min(geometry.actionWidth, max(0, bounds.width - padding * 2))
+        let actionHeight = min(geometry.height, bounds.height)
+        removeButton.frame = NSRect(x: max(0, bounds.width - padding - actionWidth),
+                                    y: (bounds.height - actionHeight) / 2,
+                                    width: actionWidth, height: actionHeight)
+        removeButton.isHidden = actionWidth < geometry.actionWidth || bounds.width < x + actionWidth + DetailsTagLayout.chipGap + padding
         let labelHeight = min(bounds.height, ceil(label.cell?.cellSize.height ?? bounds.height))
         label.frame = NSRect(x: x, y: (bounds.height - labelHeight) / 2,
-                             width: min(DetailsTagLayout.maximumNameWidth, max(0, bounds.width - x - padding)), height: labelHeight)
+                             width: min(DetailsTagLayout.maximumNameWidth, max(0, removeButton.frame.minX - DetailsTagLayout.chipGap - x)), height: labelHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -156,6 +208,32 @@ final class DetailsTagCell: NSTableCellView {
     private(set) var geometry: DetailsTagLayout?
     private var activation: ((FileTag) -> Void)?
     private var binding = UUID()
+    private var removal: ((FileTag, @escaping @MainActor () -> Bool) -> Void)?
+    private var removalFileName = ""
+
+    func bindRemoval(fileName: String, _ removal: @escaping (FileTag, @escaping @MainActor () -> Bool) -> Void) {
+        removalFileName = fileName
+        self.removal = removal
+        for chip in subviews.compactMap({ $0 as? DetailsTagChip }) { configureRemoval(chip) }
+    }
+
+    private func configureRemoval(_ chip: DetailsTagChip) {
+        let binding = binding
+        let current: @MainActor () -> Bool = { [weak self, weak chip] in
+            guard let self, let chip else { return false }
+            return self.binding == binding && self.removal != nil && chip.superview === self &&
+                self.superview != nil && !self.isHiddenOrHasHiddenAncestor && !chip.isHidden &&
+                !chip.removeButton.isHidden && chip.removeButton.isEnabled && !chip.fileTag.name.isEmpty
+        }
+        chip.removeButton.isEnabled = removal != nil && !chip.fileTag.name.isEmpty
+        chip.removeButton.toolTip = "Remove tag “\(chip.fileTag.name)” from “\(removalFileName)”"
+        chip.removeButton.setAccessibilityLabel(chip.removeButton.toolTip)
+        chip.removeButton.canRemove = current
+        chip.removeButton.remove = { [weak self, weak chip] in
+            guard let chip else { return }
+            self?.removal?(chip.fileTag, current)
+        }
+    }
 
     func bindActivation(_ activation: @escaping (FileTag) -> Void) {
         self.activation = activation
@@ -176,7 +254,7 @@ final class DetailsTagCell: NSTableCellView {
     }
 
     func configure(tags: [FileTag], font: NSFont, rowHeight: CGFloat) {
-        if geometry?.tags != tags { activation = nil }
+        if geometry?.tags != tags { activation = nil; removal = nil }
         binding = UUID()
         let binding = binding
         for child in subviews { child.removeFromSuperview() }
@@ -199,6 +277,7 @@ final class DetailsTagCell: NSTableCellView {
                       chip.superview === self, self.superview != nil, !chip.isHidden else { return }
                 self.activation?(tag)
             }
+            configureRemoval(chip)
             chip.emphasized = backgroundStyle == .emphasized
             addSubview(chip)
         }

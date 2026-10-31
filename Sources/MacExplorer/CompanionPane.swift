@@ -154,7 +154,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         browser.home.navigate = { [weak self] in self?.navigate($0) }
         browser.selectionChanged = { [weak self] entries in
             guard let self, self.route.scopedTag == nil, !self.stopped else { return }
-            if let responder = self.view.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.activate?() }
+            if !self.browser.isDeliveringDetailsTagRefresh,
+               let responder = self.view.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.activate?() }
             self.selectionChanged?(entries)
         }
         browser.sortChanged = { [weak self] field, ascending in
@@ -366,7 +367,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    private func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
+    func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
         !isClosed && !stopped && isDetailsTagOwnerCurrent() && pendingFolder == nil && generation == listing && acceptedListingGeneration == listing &&
             route == .folder(folder) && browser.acceptedColumnFolder == folder &&
             !browser.isSuspended && !browser.showingHome && !browser.acceptedSearchResults
@@ -461,6 +462,18 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         if location != nil, notification.object as AnyObject? === search { activate?(); options.query = search.stringValue; refresh() }
     }
     @objc func refresh() { navigate(route, refresh: true) }
+
+    func refreshAfterDetailsTagRemoval() -> @MainActor () -> Bool {
+        guard let folder = location else { return { false } }
+        refresh()
+        let listing = generation
+        let navigation = navigationIdentity
+        browser.preserveDetailsTagSelectionPresentation(for: listing)
+        return { [weak self] in
+            guard let self else { return false }
+            return self.navigationIdentity == navigation && self.canActivateDetailsTag(folder: folder, listing: listing)
+        }
+    }
     @objc func goBack() { guard history.canGoBack else { return }; activate?(); var next = history; next.goBack(); navigate(next.location, proposedHistory: next) }
     @objc func goForward() { guard history.canGoForward else { return }; activate?(); var next = history; next.goForward(); navigate(next.location, proposedHistory: next) }
     @objc func goUp() { activate?(); if let location, location.path != "/" { navigate(location.deletingLastPathComponent()) } }

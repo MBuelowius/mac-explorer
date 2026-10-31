@@ -24,6 +24,10 @@ struct TagEditSession: Sendable {
         }
     }
 
+    func removingExactName(_ name: String) throws -> [TagChange] {
+        try snapshots.compactMap { try TagChange.removing(name, from: $0) }
+    }
+
     func toggling(_ tag: FileTag) -> [TagChange] {
         let remove = snapshots.allSatisfy { $0.tags.contains { $0.name == tag.name } }
         return snapshots.map { snapshot in
@@ -37,7 +41,7 @@ struct TagEditOrigin {
     let windowID: UUID
     let navigationID: UUID
     let paneID: ObjectIdentifier
-    let selectedURLs: [URL]
+    let targetURLs: [URL]
     let root: URL
     let excludedRoots: [URL]
     let isCurrent: @MainActor () -> Bool
@@ -81,4 +85,11 @@ func tagEditOutcomeMessage(_ result: TagMutationResult) -> String {
     case .cancelledBeforeWrite: return "Cancelled before this item was changed."
     case .writeSucceededUnverified: return "The tag write succeeded, but its final state could not be verified. Undo was held for inspection."
     }
+}
+
+@MainActor
+struct DetailsTagRemovalRequest {
+    let entry: FileEntry
+    let tag: FileTag
+    let isCurrent: @MainActor () -> Bool
 }

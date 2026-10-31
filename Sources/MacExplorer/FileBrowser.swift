@@ -568,7 +568,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
     var selectionChanged: (([FileEntry]) -> Void)?
     var captureDetailsTagActivation: ((URL, UUID) -> ((FileTag) -> Void)?)?
+    var captureDetailsTagRemoval: ((URL, UUID) -> ((DetailsTagRemovalRequest) -> Void)?)?
     private var detailsTagEntriesIdentity = UUID()
+    private var detailsTagRemovalRefresh: (listing: UUID, selection: [FileEntry])?
+    private(set) var isDeliveringDetailsTagRefresh = false
+
+    func preserveDetailsTagSelectionPresentation(for listing: UUID) {
+        detailsTagRemovalRefresh = (listing, selected)
+    }
     var open: ((FileEntry) -> Void)?
     var sortChanged: ((SortField, Bool) -> Void)?
     var receiveDrop: (([URL], URL?, NSEvent.ModifierFlags, NSDragOperation) -> Bool)?
@@ -1328,7 +1335,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         updatingSelection = false
         message.stringValue = text
         message.isHidden = text.isEmpty
-        selectionChanged?(selected)
+        // Unchanged selections retain their presentation; changed or missing entries still notify.
+        let tagRefresh = detailsTagRemovalRefresh?.listing == token
+        if !tagRefresh || selected != detailsTagRemovalRefresh?.selection {
+            let previousDelivery = isDeliveringDetailsTagRefresh
+            isDeliveringDetailsTagRefresh = tagRefresh
+            defer { isDeliveringDetailsTagRefresh = previousDelivery }
+            selectionChanged?(selected)
+        }
         if viewMode == .columns {
             view.layoutSubtreeIfNeeded()
             updateColumnsGeometry(scrollToEnd: true)
@@ -1533,6 +1547,25 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
                           self.entries.indices.contains(row), self.entries[row] == entry,
                           entry.tags.contains(tag) else { return }
                     activate(tag)
+                }
+            }
+            if !showingHome, !isSuspended, !acceptedSearchResults,
+               let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
+               let token = commitListingToken, let remove = captureDetailsTagRemoval?(folder, token) {
+                let identity = detailsTagEntriesIdentity
+                cell.bindRemoval(fileName: entry.name) { [weak self, weak cell] tag, bindingIsCurrent in
+                    let isCurrent: @MainActor () -> Bool = { [weak self, weak cell] in
+                        guard let self, let cell, bindingIsCurrent(), cell.isDescendant(of: self.table),
+                              cell.window != nil, self.table.row(for: cell) == row,
+                              !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
+                              self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
+                              self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
+                              self.entries.indices.contains(row), self.entries[row] == entry,
+                              entry.tags.contains(tag) else { return false }
+                        return true
+                    }
+                    guard isCurrent() else { return }
+                    remove(DetailsTagRemovalRequest(entry: entry, tag: tag, isCurrent: isCurrent))
                 }
             }
             return cell

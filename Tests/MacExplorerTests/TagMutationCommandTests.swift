@@ -326,7 +326,7 @@ struct TagMutationCommandTests {
         try await withTagCommandFixture(memory) { fixture in
             let (owner, first, _) = try await commandPanes(fixture)
             let origin = try #require(owner.captureTagEditOrigin())
-            let session = try await fixture.application.prepareTagEdit(origin.selectedURLs, [origin.root], [])
+            let session = try await fixture.application.prepareTagEdit(origin.targetURLs, [origin.root], [])
             var delivered = false
             #expect(fixture.application.applyTagEdit(session, changes: session.toggling(FileTag("Accepted"))) { _ in
                 if origin.isCurrent() { delivered = true }

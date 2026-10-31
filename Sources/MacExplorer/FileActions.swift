@@ -199,7 +199,7 @@ extension ExplorerWindow {
                                  tokens: [String], busy: Bool = false) {
         guard origin.isCurrent() else { return }
         let alert = NSAlert()
-        alert.messageText = session.snapshots.count == 1 ? "Tags for \(origin.selectedURLs[0].lastPathComponent)" : "Tags for \(session.snapshots.count) items"
+        alert.messageText = session.snapshots.count == 1 ? "Tags for \(origin.targetURLs[0].lastPathComponent)" : "Tags for \(session.snapshots.count) items"
         alert.informativeText = busy
             ? "Another operation is running. Your entered tags are retained. Choose Save Tags when it finishes."
             : "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."

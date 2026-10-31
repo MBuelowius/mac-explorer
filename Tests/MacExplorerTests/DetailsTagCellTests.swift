@@ -277,7 +277,7 @@ struct DetailsTagCellTests {
                         rendered.layoutSubtreeIfNeeded()
                         #expect(rendered.subviews.map(\.frame.width) == geometry.chipWidths)
                         #expect(rendered.subviews.last!.frame.maxX + DetailsTagLayout.inset == geometry.width)
-                        #expect(geometry.chipWidths[0] == 16 + geometry.glyphSize + 8 + 200)
+                        #expect(geometry.chipWidths[0] == 16 + geometry.glyphSize + 8 + 200 + DetailsTagLayout.chipGap + geometry.actionWidth)
                         for chip in rendered.subviews {
                             chip.layoutSubtreeIfNeeded()
                             let label = try #require(chip.subviews.compactMap { $0 as? NSTextField }.first)

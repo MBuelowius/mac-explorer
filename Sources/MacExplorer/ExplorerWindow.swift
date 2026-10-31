@@ -79,7 +79,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let urls = commandSelection.map(\.url)
         let windowID = id
         return TagEditOrigin(windowID: windowID, navigationID: navigation, paneID: ObjectIdentifier(owner),
-            selectedURLs: urls, root: root, excludedRoots: application.cloudDrives.map(\.url),
+            targetURLs: urls, root: root, excludedRoots: application.cloudDrives.map(\.url),
             isCurrent: { [weak self, weak pane, weak owner, weak originatingWindow] in
                 guard let self, let owner, let originatingWindow, self.window === originatingWindow,
                       !self.isClosed, self.id == windowID,
@@ -94,6 +94,96 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             })
     }
 
+    private func captureDetailsTagRemoval(folder: URL, listing: UUID, pane: CompanionPane? = nil)
+        -> ((DetailsTagRemovalRequest) -> Void)? {
+        let owner = pane?.browser ?? browser
+        let secondary = pane != nil
+        let eligible: @MainActor () -> Bool = { [weak self, weak pane] in
+            guard let self else { return false }
+            if secondary {
+                guard let pane, self.companion === pane else { return false }
+                return pane.canActivateDetailsTag(folder: folder, listing: listing)
+            }
+            return self.canActivateDetailsTag(folder: folder, listing: listing)
+        }
+        guard eligible(), let originatingWindow = window else { return nil }
+        let navigation = pane?.navigationIdentity ?? navigationIdentity
+        let windowID = id
+        return { [weak self, weak pane, weak owner, weak originatingWindow] request in
+            guard let self, let owner, let originatingWindow else { return }
+            // Selection is a validity/presentation snapshot, never the mutation target.
+            let selection = owner.selected.map(\.url)
+            let origin = TagEditOrigin(windowID: windowID, navigationID: navigation,
+                paneID: ObjectIdentifier(owner), targetURLs: [request.entry.url], root: folder,
+                excludedRoots: self.application.cloudDrives.map(\.url), isCurrent: { [weak self, weak pane, weak owner, weak originatingWindow] in
+                    guard let self, let owner, let originatingWindow,
+                          self.window === originatingWindow, owner.view.window === originatingWindow, self.id == windowID,
+                          eligible(), request.isCurrent(), owner.selected.map(\.url) == selection else { return false }
+                    return (secondary ? pane?.navigationIdentity : self.navigationIdentity) == navigation
+                })
+            guard origin.isCurrent() else { return }
+            self.prepareTags(origin: origin) { [weak self] result in
+                guard let self, origin.isCurrent() else { return }
+                switch result {
+                case .failure(let error): self.presentTagError(error)
+                case .success(let session):
+                    let changes: [TagChange]
+                    do { changes = try session.removingExactName(request.tag.name) }
+                    catch { self.presentTagError(error); return }
+                    guard !changes.isEmpty else {
+                        self.deliverDetailsTagRemovalOutcome(nil, origin: origin, success: "Tag already absent.")
+                        return
+                    }
+                    guard origin.isCurrent() else { return }
+                    if !self.application.applyTagEdit(session, changes: changes, completion: { [weak self] message in
+                        self?.deliverDetailsTagRemovalOutcome(message, origin: origin, success: "Tag removed.")
+                    }), origin.isCurrent() {
+                        self.presentTagError(NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                            "Another operation is running. Remove the tag again when it finishes."]))
+                    }
+                }
+            }
+        }
+    }
+
+    private func deliverDetailsTagRemovalOutcome(_ message: String?, origin: TagEditOrigin, success: String) {
+        guard origin.isCurrent(), let originatingWindow = window else { return }
+        if let message {
+            presentTagError(NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
+        }
+        guard origin.isCurrent() else { return }
+        let owner: FileBrowser
+        let delivery: Task<Void, Never>?
+        let isCurrentRefresh: @MainActor () -> Bool
+        if ObjectIdentifier(browser) == origin.paneID {
+            owner = browser
+            refresh(nil)
+            let listing = generation
+            let navigation = navigationIdentity
+            browser.preserveDetailsTagSelectionPresentation(for: listing)
+            delivery = listingTask
+            isCurrentRefresh = { [weak self] in
+                guard let self else { return false }
+                return self.navigationIdentity == navigation && self.canActivateDetailsTag(folder: origin.root, listing: listing)
+            }
+        } else {
+            guard let pane = companion, ObjectIdentifier(pane.browser) == origin.paneID else { return }
+            owner = pane.browser
+            isCurrentRefresh = pane.refreshAfterDetailsTagRemoval()
+            delivery = pane.task
+        }
+        let selection = owner.selected.map(\.url)
+        let request = UUID()
+        tagPreparationTasks[request] = Task { [weak self, weak owner, weak originatingWindow] in
+            defer { self?.tagPreparationTasks.removeValue(forKey: request) }
+            await delivery?.value
+            guard !Task.isCancelled, let self, let owner, let originatingWindow,
+                  self.window === originatingWindow, owner.view.window === originatingWindow,
+                  isCurrentRefresh(), owner.selected.map(\.url) == selection else { return }
+            owner.status.stringValue = message ?? success
+        }
+    }
+
     func prepareTags(origin: TagEditOrigin,
                      stale: (@MainActor () -> Void)? = nil,
                      completion: @escaping @MainActor (Result<TagEditSession, any Error>) -> Void) {
@@ -104,10 +194,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         tagPreparationTasks[request] = Task { [weak self] in
             defer { self?.tagPreparationTasks.removeValue(forKey: request) }
             do {
-                let session = try await prepare(origin.selectedURLs, [origin.root], origin.excludedRoots)
+                let session = try await prepare(origin.targetURLs, [origin.root], origin.excludedRoots)
                 guard !Task.isCancelled, self?.tagPreparationIdentity == request else { return }
                 guard origin.isCurrent() else { stale?(); return }
-                guard session.snapshots.map(\.logicalURL) == origin.selectedURLs else { return }
+                guard session.snapshots.map(\.logicalURL) == origin.targetURLs else { return }
                 completion(.success(session))
             } catch {
                 guard !Task.isCancelled, self?.tagPreparationIdentity == request else { return }
@@ -278,6 +368,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                       let scope = try? ScopedTagLocation(tag: tag.name, roots: [folder]) else { return }
                 self.navigate(.scopedTag(scope))
             }
+        }
+        browser.captureDetailsTagRemoval = { [weak self] folder, listing in
+            self?.captureDetailsTagRemoval(folder: folder, listing: listing)
         }
         let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
@@ -455,7 +548,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.home.openDestination = { [weak self] url, destination in self?.openHomeLocation(url, destination: destination) }
         browser.selectionChanged = { [weak self] selected in
             guard let self else { return }
-            if self.secondaryIsActive, let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
+            if self.secondaryIsActive, !self.browser.isDeliveringDetailsTagRefresh,
+               let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
                 self.secondaryIsActive = false
             }
             if !self.secondaryIsActive, self.history.location.scopedTag == nil {
@@ -1366,6 +1460,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.isDetailsTagOwnerCurrent = { [weak self, weak pane] in
             guard let self, let pane else { return false }
             return !self.isClosed && self.companion === pane
+        }
+        pane.browser.captureDetailsTagRemoval = { [weak self, weak pane] folder, listing in
+            guard let self, let pane, self.companion === pane else { return nil }
+            return self.captureDetailsTagRemoval(folder: folder, listing: listing, pane: pane)
         }
         pane.browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
         pane.selectionChanged = { [weak self, weak pane] entries in
