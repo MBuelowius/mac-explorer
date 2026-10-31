@@ -24,9 +24,14 @@ private final class NativeCloseModal {
         [view] + view.subviews.flatMap(views)
     }
 
-    private var ownedModal: NSWindow? {
+    private var operationModal: NSWindow? {
         guard armed, let window = NSApp.modalWindow,
-              !existingWindows.contains(ObjectIdentifier(window)), let content = window.contentView else { return nil }
+              !existingWindows.contains(ObjectIdentifier(window)) else { return nil }
+        return window
+    }
+
+    private var ownedModal: NSWindow? {
+        guard let window = operationModal, let content = window.contentView else { return nil }
         let labels = views(content).compactMap { ($0 as? NSTextField)?.stringValue }
         guard labels.contains("Close \(count) tabs?"),
               labels.contains("You can reopen recently closed tabs from the Window menu.") else { return nil }
@@ -48,7 +53,8 @@ private final class NativeCloseModal {
         }
         let watchdog = Timer(fire: Date(timeIntervalSinceNow: 5), interval: 0, repeats: false) { [self] _ in
             MainActor.assumeIsolated {
-                guard ownedModal != nil else { return }
+                // A changed label must not disable cleanup of this operation's new modal.
+                guard operationModal != nil else { return }
                 timedOut = true
                 Issue.record("Owned close confirmation did not complete before its deadline.")
                 NSApp.abortModal()
