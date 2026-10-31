@@ -346,6 +346,138 @@ private func changedSourceRejectsReplaceAndAllowsBatchContinuation(_ scenario: S
     }
 }
 
+private enum PostCommitSourceMutationScenario: Sendable, Equatable { case normal, replace, batch }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"] != nil),
+      arguments: [PostCommitSourceMutationScenario.normal, .replace, .batch])
+private func movePreservesSourceChangedAfterCommit(_ scenario: PostCommitSourceMutationScenario) async throws {
+    let volume = try SourceMutationVolumeFixture(); defer { volume.cleanup() }
+    let source = try await volume.source("source.txt")
+    let target = volume.destination.appendingPathComponent(source.lastPathComponent)
+    let original = try Data(contentsOf: source)
+    let changed = Data("modified source bytes".utf8)
+    try #require(original != changed && original.count == changed.count)
+    let sourceMode = try #require(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int)
+    let oldDestination = Data("previous destination".utf8)
+    var sources = [source]
+    if scenario == .replace { try oldDestination.write(to: target) }
+    if scenario == .batch { sources.append(try await volume.source("successful.txt")) }
+    let journal = volume.fixture.root.appendingPathComponent("postcommit-journal.json")
+    let trash = try volume.fixture.folder("Postcommit Trash")
+    struct Mutation: Sendable {
+        var attempts = 0
+        var targetExisted = false
+        var targetHadOriginalBytes = false
+        var written = false
+        var modeAfterWrite: Int?
+        var failure: String?
+    }
+    let mutation = Mutex(Mutation())
+    let recycled = Mutex([URL]())
+    let operations = FileOperations(journal: journal, recycle: { url in
+        recycled.withLock { $0.append(url) }
+        let retained = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: retained)
+        return retained
+    }, postCommitMove: { callbackSource in
+        guard callbackSource == source else { return }
+        let first = mutation.withLock {
+            $0.attempts += 1
+            return $0.attempts == 1
+        }
+        guard first else { return }
+        do {
+            let targetExisted = FileManager.default.fileExists(atPath: target.path)
+            let targetHadOriginalBytes = try Data(contentsOf: target) == original
+            mutation.withLock {
+                $0.targetExisted = targetExisted
+                $0.targetHadOriginalBytes = targetHadOriginalBytes
+            }
+            guard targetExisted && targetHadOriginalBytes else {
+                mutation.withLock { $0.failure = "The owned destination must contain the committed original before mutation." }
+                return
+            }
+            let writer = try FileHandle(forWritingTo: callbackSource)
+            defer { try? writer.close() }
+            try writer.write(contentsOf: changed)
+            try writer.synchronize()
+            try writer.close()
+            let mode = try FileManager.default.attributesOfItem(atPath: callbackSource.path)[.posixPermissions] as? Int
+            mutation.withLock {
+                $0.written = true
+                $0.modeAfterWrite = mode
+            }
+        } catch {
+            mutation.withLock { $0.failure = error.localizedDescription }
+        }
+    })
+    let result = try await operations.transfer(sources, to: volume.destination, mode: .move,
+        collision: { _, _ in .replace }, progress: { _ in })
+    let observed = mutation.withLock { $0 }
+    try #require(observed.attempts == 1)
+    try #require(observed.targetExisted && observed.targetHadOriginalBytes)
+    try #require(observed.failure == nil && observed.written && observed.modeAfterWrite == sourceMode)
+    let records = try await operations.previousRecords()
+    try #require(records.count == 1)
+    let reloaded = try #require(records.first)
+    #expect(reloaded.id == result.record.id)
+    try #require(reloaded.finished != nil && result.record.finished != nil)
+    for record in [result.record, reloaded] {
+        try #require(record.items.count == sources.count)
+        let item = record.items[0]
+        #expect(item.outcome == .failed)
+        #expect(record.failed == 1)
+        #expect(item.staging == nil)
+        #expect(item.source == source && item.destination == target)
+        let message = try #require(item.message)
+        #expect(message.contains("Source removal stopped; inspect \(source.path)."))
+        #expect(message.contains("Committed destination retained at \(target.path)."))
+        if scenario == .replace {
+            let displaced = try #require(item.displaced)
+            #expect(displaced.deletingLastPathComponent() == volume.destination)
+            #expect(displaced.lastPathComponent.hasPrefix(".mac-explorer-replaced-"))
+            #expect(try Data(contentsOf: displaced) == oldDestination)
+            #expect(message.contains("Previous destination retained at \(displaced.path)."))
+        } else {
+            #expect(item.displaced == nil)
+        }
+    }
+    #expect(reloaded.items[0].displaced == result.record.items[0].displaced)
+    #expect(reloaded.items[0].message == result.record.items[0].message)
+    #expect(try Data(contentsOf: source) == changed)
+    #expect(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int == sourceMode)
+    #expect(try Data(contentsOf: target) == original)
+    #expect(recycled.withLock { $0.isEmpty })
+    #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    let names = try FileManager.default.contentsOfDirectory(atPath: volume.destination.path)
+    #expect(!names.contains { $0.hasPrefix(".mac-explorer-copy-") || $0.hasPrefix("Previous ") })
+    if scenario == .batch {
+        #expect(result.record.completed == 1 && reloaded.completed == 1)
+        #expect(result.record.items[1].outcome == .completed && reloaded.items[1].outcome == .completed)
+        #expect(result.record.items[1].staging == nil && reloaded.items[1].staging == nil)
+        try #require(result.undo.count == 1)
+        #expect(result.undo[0].location == volume.destination.appendingPathComponent("successful.txt"))
+        if case .move(let restoredSource) = result.undo[0].inverse {
+            #expect(restoredSource == sources[1])
+        } else {
+            Issue.record("Only the successful next item's MOVE may have Undo.")
+        }
+        #expect(!FileManager.default.fileExists(atPath: sources[1].path))
+        #expect(try Data(contentsOf: result.undo[0].location) == original)
+        try await operations.undo(result.undo)
+        #expect(try Data(contentsOf: sources[1]) == original)
+        #expect(!FileManager.default.fileExists(atPath: result.undo[0].location.path))
+        #expect(try Data(contentsOf: source) == changed)
+        #expect(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int == sourceMode)
+        #expect(try Data(contentsOf: target) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: volume.destination.path) == [target.lastPathComponent])
+        #expect(mutation.withLock { $0.attempts == 1 })
+    } else {
+        #expect(result.record.completed == 0 && reloaded.completed == 0)
+        #expect(result.undo.isEmpty)
+    }
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"] != nil))
 private func unchangedCrossVolumeMoveRetainsUndo() async throws {
     let volume = try SourceMutationVolumeFixture(); defer { volume.cleanup() }

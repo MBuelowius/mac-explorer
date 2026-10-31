@@ -183,6 +183,7 @@ public actor FileOperations {
     private let recycle: @Sendable (URL) throws -> URL
     private let tagEngine: TagMutationEngine
     private let tagJournal: (@Sendable (OperationRecord) throws -> Void)?
+    private let postCommitMove: (@Sendable (URL) -> Void)?
     private var busy = false
     public init(journal: URL? = nil, tagEngine: TagMutationEngine = .init(),
                 recycle: @escaping @Sendable (URL) throws -> URL = { url in
@@ -195,6 +196,16 @@ public actor FileOperations {
         self.recycle = recycle
         self.tagEngine = tagEngine
         self.tagJournal = nil
+        self.postCommitMove = nil
+    }
+
+    init(journal: URL?, recycle: @escaping @Sendable (URL) throws -> URL,
+         postCommitMove: (@Sendable (URL) -> Void)?) {
+        self.journal = journal
+        self.recycle = recycle
+        self.tagEngine = .init()
+        self.tagJournal = nil
+        self.postCommitMove = postCommitMove
     }
 
     init(tagEngine: TagMutationEngine, tagJournal: @escaping @Sendable (OperationRecord) throws -> Void) {
@@ -202,6 +213,7 @@ public actor FileOperations {
         self.recycle = { _ in throw CocoaError(.featureUnsupported) }
         self.tagEngine = tagEngine
         self.tagJournal = tagJournal
+        self.postCommitMove = nil
     }
 
     public func previousRecords() throws -> [OperationRecord] {
@@ -338,6 +350,7 @@ public actor FileOperations {
                     throw error
                 }
                 if mode == .move && !atomicMove {
+                    postCommitMove?(source)
                     do {
                         try sourceVersion?.validate(source)
                     } catch {
