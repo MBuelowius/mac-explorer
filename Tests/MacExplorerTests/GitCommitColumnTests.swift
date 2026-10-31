@@ -487,13 +487,13 @@ extension AppKitWindowTests.GitCommitColumnTests {
             fixture.defaults.set([folder.path: record], forKey: "folderLayouts")
             let settings = ExplorerSettingsValues(defaults: fixture.defaults)
             #expect(settings.defaultDetailsColumns["created"] == false)
-            #expect(settings.defaultDetailsColumns["git"] == false)
+            #expect(settings.defaultDetailsColumns["git"] == true)
             for id in DetailsColumn.allCases where id != .created && id != .git && id != .gitMessageDetails {
                 #expect(settings.defaultDetailsColumns[id.rawValue] == true)
             }
             let settingsWindow = try fixture.settings()
             let content = try #require(settingsWindow.window?.contentView)
-            for (title, state) in [("Last Commit Author", NSControl.StateValue.on), ("Date Committed", .on),
+            for (title, state) in [("Git", NSControl.StateValue.on), ("Last Commit Author", .on), ("Date Committed", .on),
                                    ("Commit Message", .off), ("Commit SHA", .on)] {
                 let button = try #require(commitColumnButtons(content).first { $0.title == title })
                 #expect(button.state == state)

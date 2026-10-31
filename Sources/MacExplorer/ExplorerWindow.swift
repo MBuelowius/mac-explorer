@@ -1014,6 +1014,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let widths = owner.desiredDetailsWidths
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
             guard let self, let owner, context.isCurrent(),
+                  (id != .git || owner.gitStatusColumnAvailable),
                   !id.isCommit || owner.commitColumnsAvailable else { return }
             owner.editDetailsColumn(id, visible: visible)
             ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
@@ -1021,7 +1022,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard let self, let owner, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
             let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths,
-                pathAvailable: owner.pathColumnAvailable, commitAvailable: owner.commitColumnsAvailable)
+                pathAvailable: owner.pathColumnAvailable, commitAvailable: owner.commitColumnsAvailable,
+                gitStatusAvailable: owner.gitStatusColumnAvailable)
             for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })
     }

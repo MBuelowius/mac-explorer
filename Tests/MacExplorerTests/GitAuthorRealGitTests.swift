@@ -159,6 +159,13 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             #expect(probes.count == 1)
             let initial = await probes[0].reads
             #expect(initial.count == 1)
+            let statusRepository = GitRepository()
+            controller.browser.updateGit(try await statusRepository.inspect(primary.root))
+            #expect(fixture.defaults.object(forKey: "column.git") == nil)
+            #expect(UserDefaults.standard.object(forKey: "column.git") == nil)
+            #expect(controller.browser.gitStatusColumnAvailable)
+            try assertCommitCell("Untracked", name: "untracked.txt", columnID: .git, browser: controller.browser)
+            try assertCommitCell("", name: "alpha.txt", columnID: .git, browser: controller.browser)
             controller.browser.select(urls: [primary.root.appendingPathComponent("beta.txt")])
             let selection = controller.browser.selected.map(\.url), history = controller.history
             for id in DetailsColumn.commitColumns {
@@ -193,6 +200,10 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             let pane = try #require(controller.companion)
             if let listing = pane.task { await listing.value }
             await settle(pane.browser)
+            pane.browser.updateGit(try await statusRepository.inspect(secondary.root))
+            #expect(pane.browser.gitStatusColumnAvailable)
+            #expect(pane.browser.desiredDetailsColumns["git"] == true)
+            try assertCommitCell("", name: "gamma.txt", columnID: .git, browser: pane.browser)
             #expect(probes.count == 2)
             for id in DetailsColumn.commitColumns {
                 #expect(pane.browser.desiredDetailsColumns[id.rawValue] == true)

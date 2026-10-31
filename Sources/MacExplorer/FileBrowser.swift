@@ -20,7 +20,7 @@ enum DetailsColumn: String, CaseIterable {
 
     static let commitColumns: [Self] = [.gitDateDetails, .gitMessageDetails, .gitAuthorDetails, .gitSHADetails]
     var isCommit: Bool { Self.commitColumns.contains(self) }
-    var defaultVisible: Bool { self != .created && self != .git }
+    var defaultVisible: Bool { self != .created }
 }
 
 @MainActor
@@ -363,6 +363,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private(set) var acceptedColumnFolder: URL?
     private(set) var acceptedSearchResults = false
     var pathColumnAvailable: Bool { acceptedSearchResults && !showingHome && !isSuspended }
+    var gitStatusColumnAvailable: Bool {
+        git != nil && gitStatusFolder != nil && gitStatusFolder == acceptedColumnFolder
+            && gitStatusFolder == directoryURL?.standardizedFileURL
+            && !acceptedSearchResults && !showingHome && !isSuspended
+    }
 
     // Files 37506839: DetailsLayoutPage.xaml.cs:402-405 (Files Community, MIT).
     // Only the guarded first snapshot may replace the accepted request context.
@@ -508,6 +513,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var springTask: Task<Void, Never>?
     private var springFolder: URL?
     private var git: GitSnapshot?
+    private var gitStatusFolder: URL?
     private var detailsGitStatuses: [String: String] = [:]
     var icons: Bool {
         get { viewMode == .icons }
@@ -1087,7 +1093,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             if let commit = DetailsColumn(rawValue: id.rawValue), commit.isCommit,
                !commitText.values.contains(where: { $0[commit] != nil }) { return false }
             return columns.contains(id) &&
-            table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == false && (id != .git || git != nil)
+            table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == false && (id != .git || gitStatusColumnAvailable)
         }
         let headers = Dictionary(uniqueKeysWithValues: visible.map {
             ($0.rawValue, detailsHeaderWidth(table.tableColumn(withIdentifier: .init($0.rawValue))!))
@@ -1123,7 +1129,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let reduced = [.gallery, .list, .columns].contains(viewMode)
         for column in table.tableColumns {
             let id = column.identifier.rawValue
-            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && git == nil) || (id == "path" && !pathColumnAvailable) || (DetailsColumn(rawValue: id)?.isCommit == true && !commitColumnsAvailable))
+            column.isHidden = id != "name" && (reduced || desiredDetailsColumns[id] != true || (id == "git" && !gitStatusColumnAvailable) || (id == "path" && !pathColumnAvailable) || (DetailsColumn(rawValue: id)?.isCommit == true && !commitColumnsAvailable))
         }
         projectDetailsWidths()
         if commitUpdate { updateCommitViewport(); reloadCommitCells() }
@@ -1143,11 +1149,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             item.representedObject = action
             menu.addItem(item)
         }
-        for id in DetailsColumn.allCases where (id != .git || git != nil) && (id != .path || pathColumnAvailable) && (!id.isCommit || commitColumnsAvailable) {
+        for id in DetailsColumn.allCases where (id != .git || gitStatusColumnAvailable) && (id != .path || pathColumnAvailable) && (!id.isCommit || commitColumnsAvailable) {
             guard let column = table.tableColumn(withIdentifier: .init(id.rawValue)) else { continue }
             let visible = desiredDetailsColumns[id.rawValue] == true
             add(column.title, state: visible ? .on : .off) { [weak self] in
-                guard (id != .git || self?.git != nil), (id != .path || self?.pathColumnAvailable == true), (!id.isCommit || self?.commitColumnsAvailable == true) else { return }
+                guard (id != .git || self?.gitStatusColumnAvailable == true), (id != .path || self?.pathColumnAvailable == true), (!id.isCommit || self?.commitColumnsAvailable == true) else { return }
                 change(id, !visible)
             }
         }
@@ -1221,6 +1227,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
                 removeHistoryColumns(from: index)
             } else { removeHistoryColumns(from: 0) }
         }
+        // A snapshot belongs to the accepted listing folder, even within one repository.
+        if directoryURL?.standardizedFileURL != nextDirectory?.standardizedFileURL {
+            git = nil
+            gitStatusFolder = nil
+            detailsGitStatuses = [:]
+        }
         directoryURL = nextDirectory
         pendingDirectory = nil
         columnSelection = nil
@@ -1267,6 +1279,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let snapshotChanged = git?.root != snapshot?.root || git?.changes != snapshot?.changes
         let previousStatuses = detailsGitStatuses
         git = snapshot
+        gitStatusFolder = snapshot == nil ? nil : directoryURL?.standardizedFileURL
         // An unchanged snapshot can resolve the same symlink path to a different target.
         detailsGitStatuses = [:]
         cacheDetailsGitStatuses()
@@ -1312,6 +1325,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let responder = view.window?.firstResponder as? NSView
         let restoreFocus = responder === table || responder === collection || responder?.isDescendant(of: columnsStack) == true
         showingHome = true
+        git = nil
+        gitStatusFolder = nil
+        detailsGitStatuses = [:]
         projectDetailsColumns()
         sizeSlider.isHidden = true
         statusToSlider.isActive = false

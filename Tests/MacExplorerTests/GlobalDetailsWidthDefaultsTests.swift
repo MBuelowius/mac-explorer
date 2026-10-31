@@ -4,7 +4,7 @@ import Testing
 @testable import MacExplorer
 
 @MainActor
-private func withGlobalDetailsWidthFixture(_ body: @MainActor (DetailsWidthFixture) async throws -> Void) async throws {
+func withGlobalDetailsWidthFixture(_ body: @MainActor (DetailsWidthFixture) async throws -> Void) async throws {
     let keys = [DetailsSizingColumn.defaultsKey, "automaticallyFitsDetailsColumns"]
     let previous = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
     UserDefaults.standard.removeObject(forKey: DetailsSizingColumn.defaultsKey)
@@ -27,7 +27,7 @@ struct GlobalDetailsWidthDefaultsTests {
             #expect(DetailsSizingColumn.decode(["name": Double.nan, "size": Double.infinity, "git": false]).isEmpty)
             let visibility = settings.defaultDetailsColumns.merging(["tags": false, "git": true]) { _, value in value }
             let changed = settings.promoteDetailsDefaults(visibility: visibility,
-                widths: ["name": 420, "modified": 310, "created": 210, "kind": .nan, "size": 170, "tags": 180, "git": 240, "future": 800])
+                widths: ["name": 420, "modified": 310, "created": 210, "kind": .nan, "size": 170, "tags": 180, "git": 240, "future": 800], gitStatusAvailable: true)
             let saved = try #require(fixture.defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey))
             #expect(saved["created"] as? Int == -1)
             #expect(saved["tags"] as? Int == 9000)
@@ -35,9 +35,9 @@ struct GlobalDetailsWidthDefaultsTests {
             #expect((saved["future"] as? [String: String]) == ["unit": "opaque"])
             #expect(settings.defaultDetailsColumnWidths["name"] == 420)
             #expect(settings.defaultDetailsColumnWidths["git"] == 240)
-            #expect(Set(changed) == Set(["column.tags", "column.git", DetailsSizingColumn.defaultsKey]))
+            #expect(Set(changed) == Set(["column.tags", DetailsSizingColumn.defaultsKey]))
             #expect(settings.promoteDetailsDefaults(visibility: visibility,
-                widths: ["name": 420, "modified": 310, "size": 170, "git": 240]).isEmpty)
+                widths: ["name": 420, "modified": 310, "size": 170, "git": 240], gitStatusAvailable: true).isEmpty)
         }
     }
 
@@ -74,7 +74,7 @@ struct GlobalDetailsWidthDefaultsTests {
             let action = try #require(item.action)
             NSApp.sendAction(action, to: item.target, from: item)
             let settings = ExplorerSettingsValues(defaults: fixture.defaults)
-            #expect(settings.defaultDetailsColumnWidths == widths.merging(["created": 177, "tags": 188, "path": 200, "gitAuthorDetails": 200, "gitDateDetails": 200, "gitMessageDetails": 200, "gitSHADetails": 200]) { _, width in width })
+            #expect(settings.defaultDetailsColumnWidths == widths.merging(["created": 177, "tags": 188, "path": 200, "git": 110, "gitAuthorDetails": 200, "gitDateDetails": 200, "gitMessageDetails": 200, "gitSHADetails": 200]) { _, width in width })
             #expect(settings.defaultDetailsColumns["git"] == true)
             #expect(settings.defaultDetailsColumns["tags"] == false)
             #expect(fixture.defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey)?["future"] as? String == "retained")

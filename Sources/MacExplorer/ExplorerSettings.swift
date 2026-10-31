@@ -64,10 +64,10 @@ struct ExplorerSettingsValues {
         DetailsSizingColumn.defaults.merging(DetailsSizingColumn.decode(defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:])) { _, width in width }
     }
 
-    func promoteDetailsDefaults(visibility: [String: Bool], widths: [String: CGFloat], pathAvailable: Bool = false, commitAvailable: Bool = false) -> [String] {
+    func promoteDetailsDefaults(visibility: [String: Bool], widths: [String: CGFloat], pathAvailable: Bool = false, commitAvailable: Bool = false, gitStatusAvailable: Bool = false) -> [String] {
         var changedKeys: [String] = []
         let previousVisibility = defaultDetailsColumns
-        for id in DetailsColumn.allCases where (id != .path || pathAvailable) && (!id.isCommit || commitAvailable) {
+        for id in DetailsColumn.allCases where (id != .git || gitStatusAvailable) && (id != .path || pathAvailable) && (!id.isCommit || commitAvailable) {
             let key = "column.\(id.rawValue)"
             let visible = visibility[id.rawValue] ?? id.defaultVisible
             if Self.columnBool(defaults.object(forKey: key)) != visible {
@@ -77,7 +77,7 @@ struct ExplorerSettingsValues {
         }
         var saved = defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:]
         let previous = saved as NSDictionary
-        for (key, width) in DetailsSizingColumn.validated(widths) where (key != "path" || pathAvailable) && (DetailsColumn(rawValue: key)?.isCommit != true || commitAvailable) && (key == "name" || visibility[key] == true) {
+        for (key, width) in DetailsSizingColumn.validated(widths) where (key != "git" || gitStatusAvailable) && (key != "path" || pathAvailable) && (DetailsColumn(rawValue: key)?.isCommit != true || commitAvailable) && (key == "name" || visibility[key] == true) {
             saved[key] = Double(width)
         }
         if !previous.isEqual(to: saved) {
