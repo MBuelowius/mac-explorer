@@ -388,9 +388,9 @@ func verifiedCrossVolumeMovePreservesPackagesAndCanBeUndone() async throws {
     let content = try fixture.file("Example.bundle/data.txt", contents: String(repeating: "payload", count: 100_000))
     let expected = try Data(contentsOf: content)
     try FileManager.default.createSymbolicLink(atPath: source.appendingPathComponent("link").path, withDestinationPath: "data.txt")
-    let sourceVolume = try source.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-    let targetVolume = try destination.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-    #expect(sourceVolume != targetVolume)
+    let sourceVolume = try #require(try source.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let targetVolume = try #require(try destination.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    try #require(sourceVolume != targetVolume)
     let operations = try fixture.operations()
     let result = try await operations.transfer([source], to: destination, mode: .move, collision: { _, _ in .skip }, progress: { _ in })
     #expect(result.record.completed == 1)
@@ -399,4 +399,6 @@ func verifiedCrossVolumeMovePreservesPackagesAndCanBeUndone() async throws {
     #expect(try FileManager.default.destinationOfSymbolicLink(atPath: destination.appendingPathComponent("Example.bundle/link").path) == "data.txt")
     try await operations.undo(result.undo)
     #expect(try Data(contentsOf: content) == expected)
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: source.appendingPathComponent("link").path) == "data.txt")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
 }
