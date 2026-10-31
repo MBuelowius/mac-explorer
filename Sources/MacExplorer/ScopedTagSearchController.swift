@@ -121,7 +121,8 @@ final class ScopedTagSearchController: NSViewController {
             let owner = queryFactory()
             queryOwner = owner
             let task = try owner.start(namedTag: location.tag, in: location.roots,
-                                       maximumCandidateReads: 5_000, maximumSnapshotEntries: 10_000)
+                                       maximumCandidateReads: 5_000, maximumSnapshotEntries: 10_000,
+                                       gatheringDuration: .seconds(15))
             queryTask = task
             deliveryTask = Task { [weak self] in
                 do {
@@ -187,6 +188,7 @@ final class ScopedTagSearchController: NSViewController {
         case .startFailed: reason = "The indexed search could not start for the selected folders."
         case .emptyRoots: reason = "Select at least one search folder."
         case .invalidCandidateLimit: reason = "The candidate inspection limit must be positive."
+        case .invalidGatheringDuration: reason = "The gathering time limit must be positive."
         case .emptyTagName: reason = "Choose a named tag."
         case .alreadyUsed: reason = "This search request has already been used. Refresh to start a new request."
         }

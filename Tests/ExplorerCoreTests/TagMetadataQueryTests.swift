@@ -702,6 +702,7 @@ private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
         var updateDepth = 0
         var syntheticCount: Int?
         var countReads = 0
+        var countReadStopCounts: [Int] = []
         var resultVisits = 0
         var snapshotLog: [String] = []
         var startWaiter: CheckedContinuation<Void, Never>?
@@ -738,6 +739,7 @@ private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
     override var resultCount: Int {
         state.withLock {
             $0.countReads += 1
+            $0.countReadStopCounts.append($0.stops)
             return $0.syntheticCount ?? (items.count + $0.urls.count)
         }
     }
@@ -1220,5 +1222,306 @@ func scopedTagBoundedCollectionCancellationOrOwnerReleaseRejectsLateEvents(relea
     source.emitLate(.finishedGathering)
     #expect(metadata.state.withLock { $0.tagReads } == [a])
     #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, a])
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
+}
+
+@MainActor private final class InjectedGatheringDeadline {
+    private(set) var durations: [Duration] = []
+    private(set) var tasks: [Task<Void, Never>] = []
+    private var expirations: [@MainActor () -> Void] = []
+
+    func arm(_ duration: Duration, expire: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        durations.append(duration)
+        expirations.append(expire)
+        let task = Task<Void, Never> {}
+        tasks.append(task)
+        return task
+    }
+
+    // Retain callbacks deliberately: cancellation must also reject already queued expiry.
+    func expire(_ index: Int = 0) { expirations[index]() }
+}
+
+@Test(arguments: [false, true]) @MainActor
+func scopedTagNoGatheringBudgetNeverArmsDeadline(explicitNil: Bool) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try explicitNil
+        ? query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 2, gatheringDuration: nil)
+        : query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 2)
+    await source.waitUntilStarted()
+    source.emit(.gatheringProgress)
+    #expect(deadline.durations.isEmpty && source.stops == 0)
+    #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.completion == .finishedGathering && result.coverage == .indexedCandidates)
+}
+
+@Test(arguments: [Duration.zero, .seconds(-1)]) @MainActor
+func scopedTagRejectsNonpositiveGatheringDurationBeforeAnyWork(_ duration: Duration) {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    #expect(throws: TagMetadataQuery.Failure.invalidGatheringDuration) {
+        try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 2,
+                        maximumSnapshotEntries: 3, gatheringDuration: duration)
+    }
+    #expect(source.starts == 0 && source.snapshots == 0 && source.stops == 0)
+    #expect(deadline.durations.isEmpty)
+    #expect(metadata.state.withLock { $0.locationReads.isEmpty && $0.physicalReads.isEmpty && $0.tagReads.isEmpty })
+}
+
+@Test(arguments: [false, true]) @MainActor
+func scopedTagGatheringExpiryCapturesCurrentBelowCapSnapshot(empty: Bool) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    metadata.state.withLock { $0.names = [a: ["Tag"], b: ["tag"]] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              maximumSnapshotEntries: 10, gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    #expect(deadline.durations == [.seconds(15)])
+    // No progress event is required, and the snapshot must include the current batch.
+    source.values = empty ? [] : [b, a, a]
+    deadline.expire()
+    let result = try await task.value
+    #expect(result.completion == .gatheringTimedOut && result.coverage == .partialIndexedCandidates)
+    #expect(result.urls == (empty ? [] : [a]))
+    #expect(result.exclusions.isEmpty && !result.snapshotExtent.isTruncated)
+    #expect(result.candidateMetadataReadCount == (empty ? 0 : 2))
+    #expect(result.duplicateURLCount == (empty ? 0 : 1))
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
+    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    deadline.expire()
+    source.emitLate(.finishedGathering)
+    #expect(source.snapshots == 1 && source.stops == 1)
+}
+
+@Test @MainActor func scopedTagGatheringExpiryKeepsRawTruncationAndInspectionCaps() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    let c = tagQueryRoot.appendingPathComponent("c", isDirectory: false)
+    source.values = [b, a, a, c, tagQueryRoot.appendingPathComponent("tail", isDirectory: false)]
+    metadata.state.withLock { $0.names = [a: ["Tag"], b: ["Tag"], c: ["Tag"]] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 1,
+                              maximumSnapshotEntries: 4, gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    deadline.expire()
+    let result = try await task.value
+    #expect(result.completion == .gatheringTimedOut && result.snapshotExtent.isTruncated)
+    #expect(result.coverage == .partialIndexedCandidates && result.urls == [a])
+    #expect(result.snapshotExtent == .init(availableRawCount: 5, retainedCount: 4))
+    #expect(result.duplicateURLCount == 1 && result.unreadSnapshotCandidateCount == 2)
+    #expect(metadata.state.withLock { $0.tagReads } == [a])
+    #expect(source.snapshotLimits == [4])
+}
+
+@Test @MainActor func scopedTagGatheringBudgetStartsAfterValidationAndEndsBeforeInspection() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let validation = TagQueryPause(), inspection = TagQueryPause()
+    let url = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    source.values = [url]
+    metadata.state.withLock { $0.names[url] = ["Tag"] }
+    let policy = metadata.policy(locationPause: { url in
+        if url == tagQueryRoot { await validation.pause() }
+    }, tagPause: { _ in await inspection.pause() })
+    let query = TagMetadataQuery(source: source, policy: policy, gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              gatheringDuration: .seconds(15))
+    await validation.waitUntilReached()
+    #expect(deadline.durations.isEmpty && source.starts == 0)
+    await validation.release()
+    await source.waitUntilStarted()
+    #expect(deadline.durations == [.seconds(15)])
+    source.emit(.finishedGathering)
+    await inspection.waitUntilReached()
+    let worker = query.pendingMetadataWork
+    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    deadline.expire()
+    source.emitLate(.gatheringProgress)
+    #expect(source.snapshots == 1)
+    await inspection.release()
+    let result = try await task.value
+    await worker?.value
+    #expect(result.completion == .finishedGathering && result.urls == [url])
+}
+
+@Test(arguments: ["finish", "cap", "cancel", "caller", "owner", "startFailure"]) @MainActor
+func scopedTagGatheringDeadlineCleanupRejectsLateExpiry(_ exit: String) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    source.startSucceeds = exit != "startFailure"
+    var owner: TagMetadataQuery? = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    weak var weakOwner = owner
+    let task = try #require(owner).start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 1,
+                                       gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    switch exit {
+    case "finish": source.emit(.finishedGathering)
+    case "cap":
+        source.values = [tagQueryRoot.appendingPathComponent("a", isDirectory: false)]
+        source.emit(.gatheringProgress)
+    case "caller": task.cancel()
+    case "owner": owner = nil
+    case "cancel": owner?.cancel()
+    default: break
+    }
+    if exit != "startFailure" {
+        // Caller cancellation must beat a deadline even before its actor cleanup executes.
+        deadline.expire()
+    }
+    let outcome = await task.result
+    let snapshots = source.snapshots
+    if exit != "startFailure" { deadline.expire() }
+    source.emitLate(.finishedGathering)
+    #expect(source.snapshots == snapshots && source.stops == 1 && source.observerCount == 0)
+    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    if exit == "startFailure" {
+        #expect(deadline.durations.isEmpty)
+        if case .failure(let error) = outcome { #expect(error as? TagMetadataQuery.Failure == .startFailed) }
+        else { Issue.record("Failed start delivered success") }
+    } else if exit == "finish" || exit == "cap" {
+        let result = try outcome.get()
+        #expect(result.completion == (exit == "finish" ? .finishedGathering : .candidateLimitReached))
+    } else {
+        if case .failure(let error) = outcome { #expect(error is CancellationError) }
+        else { Issue.record("Cancelled request delivered success") }
+    }
+    if exit == "owner" { #expect(weakOwner == nil) }
+    owner?.cancel()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func scopedTagGatheringExpiryDuringSnapshotDefersCaptureAndRejectsReentrantFinish(_ secondSnapshot: Bool) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    let url = tagQueryRoot.appendingPathComponent("final", isDirectory: false)
+    metadata.state.withLock { $0.names[url] = ["Tag"] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              maximumSnapshotEntries: 3, gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    let expire: @MainActor () -> Void = { [weak source] in
+        source?.values = [url]
+        deadline.expire()
+        source?.emitLate(.finishedGathering)
+    }
+    source.duringSnapshot = { [weak source] in
+        if secondSnapshot {
+            source?.duringSnapshot = expire
+            source?.emit(.finishedGathering)
+        } else { expire() }
+    }
+    source.emit(.gatheringProgress)
+    let result = try await task.value
+    #expect(result.completion == .gatheringTimedOut && result.urls == [url])
+    #expect(source.snapshots == (secondSnapshot ? 3 : 2) && source.stops == 1)
+    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+}
+
+@Test @MainActor func scopedTagNativeGatheringExpiryStopsBeforeReadingRetainedResults() async throws {
+    let native = TagQueryNativeSpy(), notifications = TagQueryNotifications(), deadline = InjectedGatheringDeadline()
+    native.state.withLock { $0.syntheticCount = 2 }
+    let metadata = InjectedTagMetadata()
+    let query = TagMetadataQuery(source: SpotlightTagCandidates(query: native, notifications: notifications),
+                                 policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              maximumSnapshotEntries: 1, gatheringDuration: .seconds(15))
+    await native.waitUntilStarted()
+    deadline.expire()
+    let result = try await task.value
+    #expect(result.completion == .gatheringTimedOut && result.snapshotExtent.isTruncated)
+    #expect(result.snapshotExtent == .init(availableRawCount: 2, retainedCount: 1))
+    #expect(result.exclusions == [.missingResultURL: 1])
+    #expect(native.state.withLock { $0.countReadStopCounts } == [1])
+    #expect(native.state.withLock { $0.resultVisits == 1 && $0.updateDepth == 0 && $0.stops == 1 })
+    #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
+    notifications.post(name: .NSMetadataQueryDidFinishGathering, object: native)
+    deadline.expire()
+    #expect(native.state.withLock { $0.countReads == 1 && $0.stops == 1 })
+}
+
+@Test(arguments: [false, true]) @MainActor
+func scopedTagGatheringExpirySnapshotCancellationOrOwnerReleaseWins(releaseOwner: Bool) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), deadline = InjectedGatheringDeadline()
+    source.values = [tagQueryRoot.appendingPathComponent("a", isDirectory: false)]
+    var owner: TagMetadataQuery? = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: deadline.arm)
+    weak var weakOwner = owner
+    let task = try #require(owner).start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                                       gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    source.duringSnapshot = {
+        if releaseOwner { owner = nil }
+        else { task.cancel() }
+        deadline.expire()
+        source.emitLate(.finishedGathering)
+    }
+    deadline.expire()
+    let outcome = await task.result
+    if case .failure(let error) = outcome { #expect(error is CancellationError) }
+    else { Issue.record("Cancelled timeout snapshot delivered success") }
+    if releaseOwner { #expect(weakOwner == nil) }
+    #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
+    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    owner?.cancel()
+}
+
+@Test @MainActor func scopedTagGatheringDeadlineCanExpireWhileBeingArmedWithoutLeakingTask() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    var deadline: Task<Void, Never>?
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: { _, expire in
+        expire()
+        let task = Task<Void, Never> {}
+        deadline = task
+        return task
+    })
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              gatheringDuration: .seconds(15))
+    let result = try await task.value
+    #expect(result.completion == .gatheringTimedOut && result.coverage == .partialIndexedCandidates)
+    #expect(deadline?.isCancelled == true)
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
+}
+
+@Test @MainActor
+func scopedTagExpiryRunsInsideItsCancelledDeadlineTaskAndRetainsPartialMatches() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), firing = TagQueryPause()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    source.values = [b, a]
+    metadata.state.withLock { $0.names = [a: ["Tag"], b: ["Tag"]] }
+    var deadline: Task<Void, Never>?
+    var cancelledWhileFiring = false
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(), gatheringDeadline: { _, expire in
+        let task = Task { @MainActor in
+            await firing.pause()
+            expire()
+            cancelledWhileFiring = Task.isCancelled
+        }
+        deadline = task
+        return task
+    })
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 5,
+                              maximumSnapshotEntries: 4, gatheringDuration: .seconds(15))
+    await source.waitUntilStarted()
+    await firing.waitUntilReached()
+    await firing.release()
+    let result = try await task.value
+    await deadline?.value
+    #expect(cancelledWhileFiring && deadline?.isCancelled == true)
+    #expect(result.completion == .gatheringTimedOut && result.coverage == .partialIndexedCandidates)
+    #expect(result.urls == [a, b] && result.candidateMetadataReadCount == 2)
+    #expect(metadata.state.withLock { $0.tagReads } == [a, b])
     #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
 }

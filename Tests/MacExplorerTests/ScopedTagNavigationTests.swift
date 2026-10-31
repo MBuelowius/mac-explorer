@@ -294,6 +294,83 @@ private func withScopedNavigationFixture(_ body: @MainActor (ScopedNavigationFix
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct ScopedTagNavigationTests {
+    @Test func sharedControllersPassGatheringBudgetAndRejectOldDeadlineDelivery() async throws {
+        _ = NSApplication.shared
+        let metadata = ScopedNavigationMetadata()
+        let root = URL(fileURLWithPath: "/scoped-controller-fixture", isDirectory: true)
+        let first = try ScopedTagLocation(tag: " Work ", roots: [root])
+        let next = try ScopedTagLocation(tag: "Other", roots: [root])
+        var durations: [Duration] = []
+        var expirations: [@MainActor () -> Void] = []
+        var deadlines: [Task<Void, Never>] = []
+        var sources: [ScopedNavigationSource] = []
+        var owners: [TagMetadataQuery] = []
+        var queries: [Task<TagMetadataQuery.Result, any Error>] = []
+        var deliveries: [Task<Void, Never>] = []
+        let factory: ScopedTagSearchController.QueryFactory = {
+            let source = ScopedNavigationSource()
+            let owner = TagMetadataQuery(source: source, policy: metadata.policy, gatheringDeadline: { duration, expire in
+                durations.append(duration)
+                expirations.append(expire)
+                let task = Task<Void, Never> {}
+                deadlines.append(task)
+                return task
+            })
+            sources.append(source)
+            owners.append(owner)
+            return owner
+        }
+        // Both native panes use this same controller and start call.
+        let primary = ScopedTagSearchController(queryFactory: factory, finderDispatch: { _ in })
+        let companion = ScopedTagSearchController(queryFactory: factory, finderDispatch: { _ in })
+        @MainActor func drain() async {
+            primary.stop(); companion.stop()
+            for owner in owners { owner.cancel() }
+            for query in queries { query.cancel(); _ = await query.result }
+            for delivery in deliveries { delivery.cancel(); await delivery.value }
+            for owner in owners { await owner.pendingMetadataWork?.value }
+            for deadline in deadlines { await deadline.value }
+        }
+        do {
+            for controller in [primary, companion] {
+                controller.isCurrentRoute = { $0 == first || $0 == next }
+                controller.start(first)
+                queries.append(try #require(controller.queryTask))
+                deliveries.append(try #require(controller.deliveryTask))
+                let source = try #require(sources.last)
+                await source.waitUntilStarted()
+                #expect(durations.last == .seconds(15))
+                let oldExpiry = try #require(expirations.last)
+                let oldDeadline = try #require(deadlines.last)
+                let oldRequest = try #require(controller.state.request)
+                oldExpiry()
+                await controller.deliveryTask?.value
+                #expect(controller.state.result?.completion == .gatheringTimedOut)
+                #expect(controller.resultsView.statusField.stringValue.contains("Search time limit reached."))
+                #expect(oldDeadline.isCancelled && source.observers == 0)
+                controller.start(next)
+                queries.append(try #require(controller.queryTask))
+                deliveries.append(try #require(controller.deliveryTask))
+                let replacement = try #require(sources.last)
+                await replacement.waitUntilStarted()
+                let request = try #require(controller.state.request)
+                #expect(request.id != oldRequest.id)
+                oldExpiry()
+                source.emitLate()
+                #expect(controller.state.request?.id == request.id && controller.state.phase == .loading)
+                #expect(replacement.snapshotLimits.isEmpty)
+                expirations[expirations.count - 1]()
+                await controller.deliveryTask?.value
+                #expect(controller.state.result?.completion == .gatheringTimedOut)
+                #expect(replacement.snapshotLimits == [10_000])
+            }
+            #expect(durations == Array(repeating: .seconds(15), count: 4))
+            #expect(deadlines.allSatisfy(\.isCancelled))
+            #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+        } catch { await drain(); throw error }
+        await drain()
+    }
+
     @Test(arguments: [false, true], ["loading", "empty", "failed", "populated", "cancelled"])
     func scopedFocusOwnsCommandsBeforeSelection(_ secondary: Bool, _ phase: String) async throws {
         try await withScopedNavigationFixture { fixture in

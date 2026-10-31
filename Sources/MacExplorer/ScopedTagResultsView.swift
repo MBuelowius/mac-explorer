@@ -213,16 +213,19 @@ final class ScopedTagResultsView: ScopedTagActivationView, NSTableViewDataSource
             statusField.stringValue = "Search failed: " + message
             statusField.textColor = .systemRed
         case .finished(let result):
+            switch result.completion {
+            case .gatheringTimedOut:
+                statusField.stringValue = "Search time limit reached. Some indexed items may not have been checked."
+            case .candidateLimitReached:
+                statusField.stringValue = "Search limit reached. Some indexed items were not checked."
+            case .finishedGathering:
+                statusField.stringValue = result.exclusions.isEmpty
+                    ? "Search finished." : "Search finished with excluded items."
+            }
             if result.snapshotExtent.isTruncated {
-                statusField.stringValue = "Search snapshot limit reached. Some indexed items were not checked."
-            } else {
-                switch result.completion {
-                case .candidateLimitReached:
-                    statusField.stringValue = "Search limit reached. Some indexed items were not checked."
-                case .finishedGathering:
-                    statusField.stringValue = result.exclusions.isEmpty
-                        ? "Search finished." : "Search finished with excluded items."
-                }
+                let snapshotStatus = "Search snapshot limit reached. Some indexed items were not checked."
+                statusField.stringValue = result.completion == .gatheringTimedOut
+                    ? statusField.stringValue + "\n" + snapshotStatus : snapshotStatus
             }
             if result.urls.isEmpty {
                 statusField.stringValue += "\nNo matches among the indexed items checked."

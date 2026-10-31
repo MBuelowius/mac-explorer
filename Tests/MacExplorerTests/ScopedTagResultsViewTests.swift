@@ -50,6 +50,30 @@ struct ScopedTagResultsViewTests {
         return state
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func timeoutStatusKeepsTruncationAndIndexedEmptyMeaning(_ truncated: Bool, _ empty: Bool) throws {
+        let fixture = Fixture(); defer { fixture.close() }
+        let matches = empty ? [] : [Self.urls[0]]
+        let result = TagMetadataQuery.Result(
+            urls: matches, completion: .gatheringTimedOut, snapshotResultCount: matches.count,
+            duplicateURLCount: 0, candidateMetadataReadCount: matches.count,
+            unreadSnapshotCandidateCount: 0, exclusions: [:],
+            snapshotExtent: .init(availableRawCount: matches.count + (truncated ? 1 : 0), retainedCount: matches.count)
+        )
+        fixture.view.display(try Self.finished(result))
+        let status = fixture.view.statusField
+        #expect(status.stringValue.hasPrefix("Search time limit reached."))
+        #expect(status.stringValue.contains("Search snapshot limit reached.") == truncated)
+        #expect(status.stringValue.contains("No matches among the indexed items checked.") == empty)
+        #expect(!status.stringValue.contains("Search finished") && !status.stringValue.contains("Search failed"))
+        #expect(status.accessibilityLabel() == "Search status")
+        #expect(status.accessibilityValue() as? String == status.stringValue)
+        #expect(fixture.view.coverageField.stringValue.contains("Partial results."))
+        #expect(fixture.view.coverageField.stringValue.contains("can omit matches"))
+        #expect(fixture.view.coverageField.stringValue.contains("Additional unique candidates beyond the retained snapshot: unknown.") == truncated)
+        #expect(fixture.view.table.numberOfRows == matches.count)
+    }
+
     @Test func rendersExactTagRootsRowsAndAccessibleURLIdentity() throws {
         let fixture = Fixture(); defer { fixture.close() }
         fixture.view.display(try Self.finished(Self.result()))

@@ -19,6 +19,7 @@ import Synchronization
     public enum Failure: Error, Equatable, Sendable {
         case emptyRoots
         case invalidCandidateLimit
+        case invalidGatheringDuration
         case emptyTagName
         case invalidRoot(URL)
         case nonlocalRoot(URL)
@@ -31,6 +32,7 @@ import Synchronization
     public enum Completion: Sendable, Equatable {
         case finishedGathering
         case candidateLimitReached
+        case gatheringTimedOut
     }
 
     public enum SnapshotLimitError: Error, Equatable, Sendable {
@@ -94,7 +96,7 @@ import Synchronization
         }
 
         public var coverage: Coverage {
-            completion == .candidateLimitReached || snapshotExtent.isTruncated || !exclusions.isEmpty
+            completion != .finishedGathering || snapshotExtent.isTruncated || !exclusions.isEmpty
                 ? .partialIndexedCandidates : .indexedCandidates
         }
     }
@@ -102,11 +104,27 @@ import Synchronization
     private let request: TagMetadataRequest
 
     public init() {
-        request = TagMetadataRequest(source: SpotlightTagCandidates(), policy: .native)
+        request = TagMetadataRequest(source: SpotlightTagCandidates(), policy: .native,
+                                     gatheringDeadline: Self.armGatheringDeadline)
     }
 
-    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
-        request = TagMetadataRequest(source: source, policy: policy)
+    // The injected arm returns the task to cancel and can deliver expiry synchronously in tests.
+    typealias GatheringDeadline = @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
+
+    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy,
+         gatheringDeadline: @escaping GatheringDeadline = TagMetadataQuery.armGatheringDeadline) {
+        request = TagMetadataRequest(source: source, policy: policy, gatheringDeadline: gatheringDeadline)
+    }
+
+    private static func armGatheringDeadline(after duration: Duration,
+                                             expire: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        let deadline = ContinuousClock.now.advanced(by: duration)
+        return Task {
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return } // Cancellation disarms gathering expiry.
+            guard !Task.isCancelled else { return }
+            expire()
+        }
     }
 
     /// The positive cap bounds candidate inspections, not gathering or snapshot size.
@@ -117,7 +135,7 @@ import Synchronization
     /// The returned task retains request state, independently of this lifetime owner.
     public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) throws -> Task<Result, any Error> {
         try request.start(namedTag: namedTag, in: directoryRoots,
-                          maximumCandidateReads: maximumCandidateReads, maximumSnapshotEntries: nil)
+                          maximumCandidateReads: maximumCandidateReads, maximumSnapshotEntries: nil, gatheringDuration: nil)
     }
 
     /// Bounds retained raw snapshot slots independently of candidate reads. Selection sorts
@@ -127,7 +145,23 @@ import Synchronization
                       maximumSnapshotEntries: Int) throws -> Task<Result, any Error> {
         try request.start(namedTag: namedTag, in: directoryRoots,
                           maximumCandidateReads: maximumCandidateReads,
-                          maximumSnapshotEntries: maximumSnapshotEntries)
+                          maximumSnapshotEntries: maximumSnapshotEntries, gatheringDuration: nil)
+    }
+
+    /// An opt-in response target for gathering only, starting after root validation and a
+    /// successful source start. Main-actor work can delay expiry; metadata reads are not timed.
+    public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int,
+                      gatheringDuration: Duration?) throws -> Task<Result, any Error> {
+        try request.start(namedTag: namedTag, in: directoryRoots,
+                          maximumCandidateReads: maximumCandidateReads, maximumSnapshotEntries: nil,
+                          gatheringDuration: gatheringDuration)
+    }
+
+    public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int,
+                      maximumSnapshotEntries: Int, gatheringDuration: Duration?) throws -> Task<Result, any Error> {
+        try request.start(namedTag: namedTag, in: directoryRoots,
+                          maximumCandidateReads: maximumCandidateReads, maximumSnapshotEntries: maximumSnapshotEntries,
+                          gatheringDuration: gatheringDuration)
     }
 
     public func cancel() { request.cancel() }
@@ -153,6 +187,10 @@ import Synchronization
     private var sourceNeedsStop = false
     private var takingSnapshot = false
     private var finishedDuringSnapshot = false
+    private var timedOutDuringSnapshot = false
+    private let gatheringDeadline: TagMetadataQuery.GatheringDeadline
+    private var deadlineTask: Task<Void, Never>?
+    private var gatheringDuration: Duration?
     private(set) var worker: Task<Void, Never>?
     private var continuation: CheckedContinuation<Result, any Error>?
     private var roots: [URL] = []
@@ -161,13 +199,15 @@ import Synchronization
     private var limit = 0
     private var snapshotLimit: Int?
 
-    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
+    init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy,
+         gatheringDeadline: @escaping TagMetadataQuery.GatheringDeadline) {
         self.source = source
         self.policy = policy
+        self.gatheringDeadline = gatheringDeadline
     }
 
     func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int,
-               maximumSnapshotEntries: Int?) throws -> Task<Result, any Error> {
+               maximumSnapshotEntries: Int?, gatheringDuration: Duration?) throws -> Task<Result, any Error> {
         if cancellation.isCancelled { throw CancellationError() }
         guard phase == .idle else { throw Failure.alreadyUsed }
         guard !directoryRoots.isEmpty else { throw Failure.emptyRoots }
@@ -175,6 +215,7 @@ import Synchronization
         if let maximumSnapshotEntries, maximumSnapshotEntries <= 0 {
             throw TagMetadataQuery.SnapshotLimitError.invalidMaximumSnapshotEntries
         }
+        if let gatheringDuration, gatheringDuration <= .zero { throw Failure.invalidGatheringDuration }
         guard !namedTag.isEmpty else { throw Failure.emptyTagName }
         var normalizedRoots = Set<URL>()
         for root in directoryRoots {
@@ -185,6 +226,7 @@ import Synchronization
         tagName = namedTag
         limit = maximumCandidateReads
         snapshotLimit = maximumSnapshotEntries
+        self.gatheringDuration = gatheringDuration
         phase = .validating
         return Task { try await waitForResult() }
     }
@@ -233,7 +275,36 @@ import Synchronization
         sourceNeedsStop = true
         if !source.start(in: roots, receive: { [weak self] event in self?.receive(event) }) {
             finish(.failure(Failure.startFailed))
+            return
         }
+        guard phase == .gathering, !cancellation.isCancelled, let gatheringDuration else { return }
+        let task = gatheringDeadline(gatheringDuration) { [weak self] in self?.gatheringExpired() }
+        if phase == .gathering { deadlineTask = task }
+        else { task.cancel() }
+    }
+
+    private func cancelDeadline() {
+        deadlineTask?.cancel()
+        deadlineTask = nil
+    }
+
+    private func gatheringExpired() {
+        guard phase == .gathering else { return }
+        guard !cancellation.isCancelled else { cancel(); return }
+        if takingSnapshot {
+            timedOutDuringSnapshot = true
+            return
+        }
+        phase = .reading
+        cancelDeadline()
+        // NSMetadataQuery.stop leaves available results readable. Keep the source/query
+        // alive through capture, after removing observers and stopping further gathering.
+        stopSource()
+        guard phase == .reading, !cancellation.isCancelled else { cancel(); return }
+        let cancellation = cancellation
+        let snapshot = source.snapshot(maximumEntries: snapshotLimit, isCancelled: { cancellation.isCancelled })
+        guard phase == .reading else { return }
+        inspect(snapshot, finishedGathering: false, timedOut: true)
     }
 
     private func receive(_ event: TagMetadataQueryEvent) {
@@ -248,6 +319,13 @@ import Synchronization
         takingSnapshot = true
         var snapshot = source.snapshot(maximumEntries: snapshotLimit, isCancelled: { cancellation.isCancelled })
         takingSnapshot = false
+        guard phase == .gathering else { return }
+        if timedOutDuringSnapshot {
+            // Release the progress prefix before capturing the stopped query's final prefix.
+            snapshot = TagMetadataSnapshot(entries: [], availableRawCount: 0)
+            gatheringExpired()
+            return
+        }
         let finishedGathering = event == .finishedGathering || finishedDuringSnapshot
         if finishedDuringSnapshot && event != .finishedGathering && !cancellation.isCancelled {
             // The final batch may have arrived after the first snapshot's URL collection.
@@ -257,7 +335,18 @@ import Synchronization
             takingSnapshot = false
         }
         finishedDuringSnapshot = false
+        guard phase == .gathering else { return }
+        if timedOutDuringSnapshot {
+            snapshot = TagMetadataSnapshot(entries: [], availableRawCount: 0)
+            gatheringExpired()
+            return
+        }
+        inspect(snapshot, finishedGathering: finishedGathering, timedOut: false)
+    }
+
+    private func inspect(_ snapshot: TagMetadataSnapshot, finishedGathering: Bool, timedOut: Bool) {
         guard !cancellation.isCancelled else { cancel(); return }
+        let cancellation = cancellation
         var exclusions: [Exclusion: Int] = [:]
         var candidates = Set<URL>()
         var duplicates = 0
@@ -272,19 +361,22 @@ import Synchronization
             }
             if !candidates.insert(url).inserted { duplicates += 1 }
         }
-        guard finishedGathering || candidates.count >= limit else { return }
+        guard timedOut || finishedGathering || candidates.count >= limit else { return }
         phase = .reading
+        cancelDeadline()
         stopSource()
+        guard phase == .reading, !cancellation.isCancelled else { cancel(); return }
         let ordered: [URL]
         do {
             ordered = try candidates.sorted {
-                try cancellation.check()
+                // Expiry cancels its own deadline task; sorting follows request cancellation.
+                if cancellation.isCancelled { throw CancellationError() }
                 return $0.absoluteString < $1.absoluteString
             }
         } catch { cancel(); return }
         let selected = Array(ordered.prefix(limit))
-        let completion: Completion = finishedGathering && ordered.count <= limit
-            ? .finishedGathering : .candidateLimitReached
+        let completion: Completion = timedOut ? .gatheringTimedOut
+            : (finishedGathering && ordered.count <= limit ? .finishedGathering : .candidateLimitReached)
         let policy = policy, tagName = tagName, validatedRoots = validatedRoots
         let initialExclusions = exclusions
         let snapshotResultCount = snapshot.entries.count
@@ -333,6 +425,7 @@ import Synchronization
     private func finish(_ outcome: Swift.Result<Result, any Error>) {
         guard phase != .finished else { return }
         phase = .finished
+        cancelDeadline()
         stopSource()
         worker?.cancel()
         worker = nil
@@ -372,6 +465,7 @@ import Synchronization
 
     isolated deinit {
         cancellation.cancel()
+        deadlineTask?.cancel()
         worker?.cancel()
         if sourceNeedsStop { source.stop() }
         continuation?.resume(throwing: CancellationError())
@@ -388,7 +482,8 @@ struct TagMetadataSnapshot: Sendable {
 @MainActor protocol TagMetadataCandidateSource: AnyObject {
     func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool
     func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot
-    /// Stops the query and removes all its observers, including after a failed start.
+    /// Stops gathering and removes all observers, including after a failed start.
+    /// Available results must remain readable by snapshot() after stop().
     func stop()
 }
 
