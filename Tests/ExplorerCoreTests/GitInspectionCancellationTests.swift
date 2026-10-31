@@ -246,6 +246,31 @@ func gitInspectionFoundationChildIsTerminatedAndReaped(duringRegistration: Bool)
 
 private enum GitInspectionTestError: Error { case launch, collection, barrierTimedOut }
 
+@Test func gitInspectionCancelsARealGitChildBeforeStartingTheNextCommand() async throws {
+    let fixture = try GitInspectionFolder()
+    defer { fixture.cleanup() }
+    let input = Pipe()
+    let native = GitInspectionProcess(arguments: ["-C", fixture.root.path, "hash-object", "--stdin"],
+                                      standardInput: input)
+    let child = ObservedGitChild(native)
+    let script = GitInspectionScript { _, _ in child }
+    let repository = GitRepository(makeProcess: script.make)
+    let task = Task { try await repository.inspect(fixture.root) }
+    defer {
+        task.cancel()
+        native.terminate()
+        input.fileHandleForWriting.closeFile()
+    }
+    // Keep Git's stdin open so this owned child cannot finish before cancellation.
+    try await child.collecting.wait()
+    task.cancel()
+    try await child.reaped.wait()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(child.terminations == 1)
+    #expect(try #require(child.collected).status != 0)
+    #expect(script.arguments.count == 1)
+}
+
 // Deadlines only bound broken tests; ordering assertions use explicit barriers.
 private final class GitInspectionBarrier: @unchecked Sendable {
     private let condition = NSCondition()
