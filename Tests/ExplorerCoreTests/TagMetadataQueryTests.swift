@@ -149,6 +149,46 @@ private final class InjectedTagMetadata: Sendable {
     #expect(source.snapshots == 2 && source.stops == 1)
 }
 
+@Test @MainActor func scopedTagQueryRepeatedProgressDefersCandidateReadsAndDeduplicatesTerminalBudget() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    let c = tagQueryRoot.appendingPathComponent("c", isDirectory: false)
+    let d = tagQueryRoot.appendingPathComponent("d", isDirectory: false)
+    metadata.state.withLock { $0.names = [a: ["Tag"], b: ["Tag"], c: ["Tag"], d: ["Tag"]] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 3)
+    await source.waitUntilStarted()
+
+    // Repeated progress URLs must not spend the candidate budget; root validation is separate.
+    for values in [[a, a, b], [b, a]] {
+        source.values = values
+        source.emit(.gatheringProgress)
+        #expect(source.stops == 0 && source.observerCount == 3)
+        #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot])
+        #expect(metadata.state.withLock { $0.physicalReads } == [tagQueryRoot])
+        #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+    }
+
+    source.values = [d, c, a, b, a]
+    source.emit(.finishedGathering)
+    let pendingWork = query.pendingMetadataWork
+    let outcome = await task.result
+    query.cancel()
+    await pendingWork?.value
+    let result = try outcome.get()
+    #expect(result.urls == [a, b, c])
+    #expect(result.completion == .candidateLimitReached)
+    #expect(result.coverage == .partialIndexedCandidates)
+    #expect(result.snapshotResultCount == 5 && result.duplicateURLCount == 1)
+    #expect(result.unreadSnapshotCandidateCount == 1)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, a, b, c])
+    #expect(metadata.state.withLock { $0.physicalReads } == [tagQueryRoot, a, b, c])
+    #expect(metadata.state.withLock { $0.tagReads } == [a, b, c])
+    #expect(source.snapshots == 3 && source.stops == 1 && source.observerCount == 0)
+}
+
 @Test @MainActor func scopedTagQueryCapsBeforeNextCandidateMetadataRead() async throws {
     let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
     let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
