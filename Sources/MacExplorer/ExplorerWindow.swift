@@ -20,7 +20,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             MainActor.assumeIsolated { completion(response) }
         }
     }
-    var fileApplicationPicker: (NSOpenPanel, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { panel, window, completion in
+    var fileApplicationPicker: (@MainActor () -> NSOpenPanel, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { makePanel, window, completion in
+        let panel = makePanel()
         panel.beginSheetModal(for: window) { response in
             MainActor.assumeIsolated { completion(response, panel.url) }
         }

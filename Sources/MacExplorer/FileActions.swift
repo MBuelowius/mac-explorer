@@ -110,15 +110,17 @@ extension ExplorerWindow {
         let entries = commandSelection
         let identity = commandIdentity
         guard !entries.isEmpty else { return }
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.prompt = "Open"
-        panel.title = "Choose an Application"
         let always = NSButton(checkboxWithTitle: "Always use this application for \(entries[0].kind) files", target: nil, action: nil)
         always.isEnabled = !entries[0].isDirectory && entries.allSatisfy { $0.typeIdentifier == entries[0].typeIdentifier }
-        panel.accessoryView = always
-        fileApplicationPicker(panel, window!) { [weak self] response, selectedApplication in
+        fileApplicationPicker({
+            let panel = NSOpenPanel()
+            panel.directoryURL = URL(fileURLWithPath: "/Applications")
+            panel.allowedContentTypes = [.applicationBundle]
+            panel.prompt = "Open"
+            panel.title = "Choose an Application"
+            panel.accessoryView = always
+            return panel
+        }, window!) { [weak self] response, selectedApplication in
             guard response == .OK, let app = selectedApplication, let self, self.isCurrentCommand(identity) else { return }
             let urls = entries.map(\.url)
             if always.state == .on {

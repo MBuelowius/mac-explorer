@@ -712,7 +712,8 @@ struct ScopedTagNavigationTests {
             case "trash": window.trashItems(nil)
             default: window.openWith(nil)
             }
-            #expect(completion != nil || applicationCompletion != nil)
+            if command == "openWith" { _ = try #require(applicationCompletion) }
+            else { _ = try #require(completion) }
             fixture.retainWork(window)
             let scope = try fixture.scope()
             if secondary { window.companion?.navigate(.scopedTag(scope)) } else { window.navigate(.scopedTag(scope)) }
