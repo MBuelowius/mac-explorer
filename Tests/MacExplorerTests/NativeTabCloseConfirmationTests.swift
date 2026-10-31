@@ -47,6 +47,7 @@ private final class NativeCloseModal {
                 guard buttons.filter({ $0.title == "Close Tabs" }).count == 1,
                       buttons.filter({ $0.title == "Cancel" }).count == 1,
                       let button = buttons.first(where: { $0.title == response }) else { return }
+                window.animationBehavior = .none
                 clicked = true
                 button.performClick(nil)
             }
@@ -107,6 +108,7 @@ private final class NativeCloseFixture {
                     Issue.record("Home-only close fixture requested a directory listing.")
                     throw CancellationError()
                 }, gitReader: { _ in nil })
+            controller.window?.animationBehavior = .none
             application.controllers.removeAll { $0 === controller }
             return controller
         }
