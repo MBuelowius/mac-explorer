@@ -647,6 +647,7 @@ struct DetailsAutoFitTests {
             await controller.listingTask?.value
             #expect(browser.desiredDetailsWidths["name"] == 450)
             #expect(browser.detailsAutoFit.isPending)
+            await controller.gitTask?.value
             let change = GitChange(index: "A", worktree: " ")
             let git = GitSnapshot(root: folder, metadata: folder.appendingPathComponent(".git"),
                 branch: "main", author: nil, message: nil, committed: nil, changes: [rows[0].url.path: change])
@@ -661,7 +662,9 @@ struct DetailsAutoFitTests {
             browser.editDetailsColumn(.git, visible: true)
             #expect(browser.detailsAutoFit.isPending)
             let cached = browser.detailsPresentation()
-            #expect(cached.text(rows[0], column: .git) == change.title)
+            #expect(cached.text(rows[0], column: .git).isEmpty)
+            #expect(cached.gitStatuses[rows[0].url.path]?.title == change.title)
+            #expect(cached.width(rows[0], column: .git) == 32)
             clock.advance(.milliseconds(250))
             await browser.automaticDetailsFitTask?.value
             #expect(!browser.detailsAutoFit.isPending)

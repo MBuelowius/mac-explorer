@@ -26,6 +26,7 @@ struct GitStatusGlyphTests {
         #expect(image.image != nil)
         #expect(!image.isHidden)
         #expect(image.frame.size == NSSize(width: 16, height: 16))
+        #expect(image.alignmentRect(forFrame: image.frame).size == NSSize(width: 16, height: 16))
         #expect(cell.textField?.stringValue == "")
         #expect(cell.textField?.isHidden == true)
         #expect(cell.toolTip == title)
@@ -92,6 +93,8 @@ struct GitStatusGlyphTests {
             let captured = browsers.map { $0.detailsPresentation() }
             let capturedEntry = entries[0]
             let fit = { captured[0].width(capturedEntry, column: .git) }
+            _ = controller.watcherRefreshCallback(for: folder, refresh: {})
+            _ = pane.watcherRefreshCallback(for: folder, refresh: {})
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: entries[1].url)
             #expect(snapshot.itemStatus(for: link).title == "Conflict")

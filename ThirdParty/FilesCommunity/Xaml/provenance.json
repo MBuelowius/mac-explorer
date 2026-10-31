@@ -630,6 +630,27 @@
         "Sources/MacExplorer/CompanionPane.swift"
       ],
       "adaptation": "Pinned Git Status header and menu bindings retain separate UserCollapsed intent and context IsHidden state. The C# page-type handler shows Git Status for repositories outside search results and hides it otherwise. Native Git Status inherits visible intent when no explicit global or folder choice exists; Created stays hidden by default. Explicit false choices, opaque layout metadata and unavailable column widths are preserved. Native availability associates a status snapshot with the accepted folder and excludes Home, suspended surfaces and accepted query or recursive search results. Reduced layouts hide non-Name columns while preserving desired width and visibility capture for eligible context. Menu actions, fitting and default promotion recheck current availability. A companion now receives the existing repository-status reader before navigation and owns one outstanding status operation, request identity, accepted-folder state and a weak three-second refresh timer gated by visible window and active application. New accepted folders clear old status; unsuccessful pending navigation retains accepted presentation. Cancellation invalidates delivery immediately while the operation remains tracked until completion. Close, stop, replacement, virtual routes and excluded volumes prevent delivery; explicit draining supports isolated AppKit fixture teardown. Status cells project the existing GitSnapshot rather than the per-item commit-history cache. No new core Git policy, integration preference, content read or hydration mechanism is introduced, and universal file-provider detection is not claimed. Native status and commit headers remain unsortable as described by the separate pinned sort-command trace. Actual pinned XAML and C# were read before implementation; an observed live C# blob 8bfe9654413dfc3766609e65a6d910c07c6b1998 retained the repository/non-search rule on 2026-10-31. The pin is unchanged and no upstream files are newly vendored."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
+        "src/Files.App/ViewModels/ShellViewModel.cs",
+        "src/Files.App/Utils/Git/GitHelpers.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
+        "src/Files.App/ViewModels/ShellViewModel.cs": "MIT",
+        "src/Files.App/Utils/Git/GitHelpers.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/ExplorerCore/GitRepository.swift",
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/DetailsColumnSizing.swift",
+        "Sources/MacExplorer/NavigationViews.swift"
+      ],
+      "adaptation": "The pinned Details status cell is a 16-point ThemedIcon with a status-name tooltip. ShellViewModel assigns icon styles for Added, Deleted, Modified and Untracked and assigns the model status name; the pinned Untracked style uses Removed. GitHelpers derives these values from the first matching direct or descendant tree change and localizes four change kinds. Native cells use public SF Symbols with full existing native status descriptions as tooltip and accessibility label, value and help. Native untracked, conflict, rename and staged symbols preserve richer porcelain descriptions rather than copying the upstream blank or Removed projections; this is an explicit native presentation adaptation, not a claim of LibGit2 status-priority equivalence. Folder change counts remain text and clean cells remain empty. Selected glyphs use the native selected-control text color and unselected glyphs use label color. A dedicated status image view uses a fixed 16-point frame and alignment rectangle, excluding SF Symbol baseline insets from the column icon box; ordinary file icons retain their existing alignment behavior. One UI-neutral typed status cache is populated at accepted entry or Git-snapshot boundaries; cell redraw, collection tooltips and fitting consume captured values without Git or physical-path lookup. Fitting measures the 16-point file glyph plus native padding and folder summary text, retaining existing width limits and overrides. The inspector selection suffix migrates to the typed snapshot result while retaining its existing selection-time lookup. The old string snapshot API is removed after caller migration. Core XY/title priority, repository reads, cancellation, pane ownership, visibility defaults and unsortable headers are unchanged. Actual pinned XAML and C# were read before implementation. The pinned GitHelpers blob 71984e7d50fad499cfa0923015d2f61026b0dcc2 was identical to the observed live default-branch file on 2026-10-31; no current upstream HEAD or Windows runtime proof is inferred. No upstream source or assets are newly vendored."
     }
   ]
 }

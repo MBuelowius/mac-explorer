@@ -81,6 +81,12 @@ private final class BrowserStatus: NSTextField {
 }
 
 @MainActor
+private final class GitStatusImageView: NSImageView {
+    // Status cells reserve a fixed icon box instead of the symbol's baseline metrics.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+}
+
+@MainActor
 final class FileCell: NSTableCellView {
     var metadata = false
     private var showsGitStatus = false
@@ -100,7 +106,7 @@ final class FileCell: NSTableCellView {
         case .staged: symbol = "checkmark.circle"
         }
         if imageView == nil {
-            let image = NSImageView()
+            let image = GitStatusImageView()
             image.translatesAutoresizingMaskIntoConstraints = false
             image.imageScaling = .scaleProportionallyUpOrDown
             addSubview(image)
