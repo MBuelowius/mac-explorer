@@ -61,6 +61,16 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             if let parent {
                 key = "folderPath:\(parent.path)"
                 subtitlesByKey[key] = parent.path
+            } else if self == .kind {
+                // Files 37506839 groups ordinary folders by ItemType and files by lowercased extension.
+                // Keep native directory classification; Windows shortcuts are not POSIX symlinks.
+                let ext = entry.url.pathExtension
+                // Win32 leaves dotless names null; Path.GetExtension can also return an empty string.
+                let extensionLabel = ext.isEmpty ? (entry.url.lastPathComponent.contains(".") ? "" : nil) : ".\(ext)"
+                key = entry.isDirectory ? entry.kind : extensionLabel?.lowercased() ?? " "
+                if groups[key] == nil, !entry.isDirectory {
+                    subtitlesByKey[key] = extensionLabel
+                }
             } else {
                 // A real tag named Untagged must remain distinct from the localized no-tag header.
                 key = self == .tags ? entry.tags.first.map { "tag:\($0.name)" } ?? "untagged" : title
@@ -84,7 +94,7 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
                 let comparison = $0.localizedStandardCompare($1)
                 return comparison == .orderedSame ? $0 < $1 : comparison == .orderedAscending
             }
-        case .tags:
+        case .kind, .tags:
             keys = groups.keys.sorted {
                 let left = titlesByKey[$0]!, right = titlesByKey[$1]!
                 let comparison = left.localizedStandardCompare(right)
