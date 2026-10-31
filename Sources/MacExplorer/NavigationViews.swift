@@ -440,13 +440,60 @@ final class FolderTree: NSViewController, NSOutlineViewDataSource, NSOutlineView
 
 @MainActor
 final class FileInspector: NSViewController {
+    private final class Surface: NSView {
+        var visibilityChanged: (() -> Void)?
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); visibilityChanged?() }
+        override func viewDidHide() { super.viewDidHide(); visibilityChanged?() }
+        override func viewDidUnhide() { super.viewDidUnhide(); visibilityChanged?() }
+    }
+
     private let icon = NSImageView()
     private let heading = NSTextField(wrappingLabelWithString: "Select an item")
     private let metadata = NSTextField(wrappingLabelWithString: "")
     private let preview = NSButton(title: "Quick Look", target: nil, action: #selector(ExplorerWindow.quickLook(_:)))
+    private let dateRenderer: DateLabelRenderer
+    private let dateNow: () -> Date
+    private let readIcon: (URL) -> NSImage
+    private(set) var dateTimeFormat: DateTimeFormat
+    private(set) var entries: [FileEntry] = []
+    private(set) var git: GitSnapshot?
+    private var metadataPrefix = ""
+    private var metadataSuffix = ""
+    private var dateTimer: Timer?
+    private(set) var dateClockGeneration: UUID?
+    private var observers: [any NSObjectProtocol] = []
+    private var datesMayAppear = false
+    private var isClosed = false
+    var presentationAllowed: () -> Bool = { true }
+    var dateClockIsRunning: Bool { dateTimer != nil }
+
+    init(dateTimeFormat: DateTimeFormat = .application,
+         dateRenderer: DateLabelRenderer = DateLabelRenderer(), dateNow: @escaping () -> Date = Date.init,
+         readIcon: @escaping (URL) -> NSImage = { NSWorkspace.shared.icon(forFile: $0.path) }) {
+        self.dateTimeFormat = dateTimeFormat
+        self.dateRenderer = dateRenderer
+        self.dateNow = dateNow
+        self.readIcon = readIcon
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
-        view = NSView()
+        let surface = Surface()
+        surface.visibilityChanged = { [weak self] in self?.synchronizeDateClock() }
+        view = surface
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                     NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.willCloseNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                let window = notification.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, window === self.view.window else { return }
+                    if name == NSWindow.willCloseNotification { self.closePresentation() }
+                    else { self.synchronizeDateClock() }
+                }
+            })
+        }
         let stack = NSStackView(views: [icon, heading, metadata, preview])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -463,22 +510,104 @@ final class FileInspector: NSViewController {
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
             icon.heightAnchor.constraint(equalToConstant: 96), icon.widthAnchor.constraint(equalToConstant: 96)
         ])
-        update([])
+        renderSelection()
     }
 
     func update(_ entries: [FileEntry], git: GitSnapshot? = nil) {
+        stopDateClock()
+        self.entries = entries
+        self.git = git
+        metadataPrefix = ""
+        metadataSuffix = ""
+        if let item = entries.first, entries.count == 1 {
+            metadataPrefix = "\(item.kind)\n\(item.isDirectory ? "" : ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))\n\nModified\n"
+            metadataSuffix = "\n\nLocation\n\(item.url.deletingLastPathComponent().path)" + (item.isPlaceholder ? "\n\nStored in iCloud. Opening or previewing may download this item." : "")
+            if !item.tags.isEmpty { metadataSuffix += "\n\nTags\n" + item.tags.map(\.name).joined(separator: ", ") }
+            if let git, item.url.isWithin(git.root) { metadataSuffix += "\n\nGit\n\(git.branch)\n\(git.status(for: item.url))\n" + (git.message ?? "No commits yet") + (git.author.map { "\n\($0)" } ?? "") }
+        }
+        renderSelection()
+        synchronizeDateClock()
+    }
+
+    private func renderSelection() {
         guard isViewLoaded else { return }
         preview.isEnabled = !entries.isEmpty
         if let item = entries.first, entries.count == 1 {
-            icon.image = NSWorkspace.shared.icon(forFile: item.url.path)
+            icon.image = readIcon(item.url)
             heading.stringValue = item.name
-            metadata.stringValue = "\(item.kind)\n\(item.isDirectory ? "" : ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))\n\nModified\n\(item.modified.formatted(date: .abbreviated, time: .shortened))\n\nCreated\n\(item.created.formatted(date: .abbreviated, time: .shortened))\n\nLocation\n\(item.url.deletingLastPathComponent().path)" + (item.isPlaceholder ? "\n\nStored in iCloud. Opening or previewing may download this item." : "")
-            if !item.tags.isEmpty { metadata.stringValue += "\n\nTags\n" + item.tags.map(\.name).joined(separator: ", ") }
-            if let git, item.url.isWithin(git.root) { metadata.stringValue += "\n\nGit\n\(git.branch)\n\(git.status(for: item.url))\n" + (git.message ?? "No commits yet") + (git.author.map { "\n\($0)" } ?? "") }
+            refreshDateLabels()
         } else {
             icon.image = NSImage(systemSymbolName: entries.isEmpty ? "doc" : "doc.on.doc", accessibilityDescription: nil)
             heading.stringValue = entries.isEmpty ? "Select an item" : "\(entries.count) items selected"
             metadata.stringValue = entries.isEmpty ? "Select a file or folder to see its details." : "\(entries.filter(\.isDirectory).count) folders\n\(ByteCountFormatter.string(fromByteCount: entries.filter { !$0.isDirectory }.reduce(0) { $0 + $1.size }, countStyle: .file)) in files"
         }
+    }
+
+    func setDateTimeFormat(_ format: DateTimeFormat) {
+        guard dateTimeFormat != format else { return }
+        stopDateClock()
+        dateTimeFormat = format
+        refreshDateLabels()
+        synchronizeDateClock()
+    }
+
+    private func refreshDateLabels() {
+        guard isViewLoaded, entries.count == 1, let item = entries.first else { return }
+        let snapshot = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow())
+        metadata.stringValue = metadataPrefix + snapshot.longString(from: item.modified) + "\n\nCreated\n" + snapshot.longString(from: item.created) + metadataSuffix
+    }
+
+    private var dateClockEligible: Bool {
+        guard !isClosed, datesMayAppear, dateTimeFormat == .application, entries.count == 1,
+              isViewLoaded, !view.isHiddenOrHasHiddenAncestor, presentationAllowed(), let window = view.window,
+              window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
+        return window.tabGroup.map { $0.selectedWindow === window } ?? true
+    }
+
+    func dateClockTick(generation: UUID) {
+        guard dateClockGeneration == generation else { return }
+        guard dateClockEligible else { stopDateClock(); return }
+        refreshDateLabels()
+    }
+
+    private func stopDateClock() {
+        dateClockGeneration = nil
+        dateTimer?.invalidate()
+        dateTimer = nil
+    }
+
+    func synchronizeDateClock() {
+        guard dateClockEligible else { stopDateClock(); return }
+        guard dateTimer == nil else { return }
+        refreshDateLabels()
+        let generation = UUID()
+        dateClockGeneration = generation
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dateClockTick(generation: generation) }
+        }
+        dateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        datesMayAppear = true
+        synchronizeDateClock()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        datesMayAppear = false
+        stopDateClock()
+    }
+
+    func closePresentation() {
+        isClosed = true
+        stopDateClock()
+    }
+
+    isolated deinit {
+        dateTimer?.invalidate()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 }

@@ -24,6 +24,19 @@ struct DateLabelSnapshot {
     let now: Date
     fileprivate let renderer: DateLabelRenderer
 
+    func longString(from date: Date) -> String {
+        let year = renderer.calendar.component(.year, from: date)
+        guard year > 1601, year < 9999 else { return "" }
+        switch format {
+        case .system: return renderer.system.string(from: date)
+        case .universal: return renderer.universal.string(from: date)
+        case .application:
+            let absolute = renderer.full.string(from: date) + " " + renderer.shortTime.string(from: date)
+            let elapsed = now.timeIntervalSince(date)
+            return elapsed >= 0 && elapsed < 7 * 86_400 ? absolute + " " + string(from: date) : absolute
+        }
+    }
+
     func string(from date: Date) -> String {
         let year = renderer.calendar.component(.year, from: date)
         guard year > 1601, year < 9999 else { return "" }
@@ -48,6 +61,7 @@ struct DateLabelSnapshot {
 final class DateLabelRenderer {
     fileprivate let calendar: Calendar
     fileprivate let full: DateFormatter
+    fileprivate let shortTime: DateFormatter
     fileprivate let system: DateFormatter
     fileprivate let universal: DateFormatter
     fileprivate let relative: RelativeDateTimeFormatter
@@ -62,6 +76,11 @@ final class DateLabelRenderer {
         full.timeZone = timeZone
         full.dateStyle = .full
         full.timeStyle = .none
+        shortTime = DateFormatter()
+        shortTime.locale = locale
+        shortTime.timeZone = timeZone
+        shortTime.dateStyle = .none
+        shortTime.timeStyle = .short
         system = DateFormatter()
         system.locale = locale
         system.timeZone = timeZone

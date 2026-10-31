@@ -29,7 +29,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private(set) var navigationIdentity = UUID()
     private(set) var isClosed = false
     let sidebar = FolderTree()
-    let inspector = FileInspector()
+    let inspector: FileInspector
+    private var inspectorCollapseObservation: NSKeyValueObservation?
     let filePreview = FilePreviewPane()
     private var previewPaneItem: NSSplitViewItem!
     private var propertiesWindows: [URL: FilePropertiesWindowController] = [:]
@@ -51,6 +52,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 sidebar.cancelPendingNavigation()
                 synchronizeSidebarSelection()
                 if commandRoute.scopedTag != nil { clearFilePresentation() }
+                else { synchronizeInspectorSelection() }
             }
         }
     }
@@ -118,6 +120,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         self.commitFactory = commitFactory
         browser = FileBrowser(commitFactory: commitFactory)
         self.layoutDefaults = layoutDefaults
+        inspector = FileInspector(dateTimeFormat: DateTimeFormat(defaults: layoutDefaults))
         self.readDirectory = readDirectory
         self.standardLocations = standardLocations
         self.scopedTagQueryFactory = scopedTagQueryFactory
@@ -209,6 +212,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         inspectorItem.canCollapse = true
         inspectorItem.isCollapsed = true
         splits.addSplitViewItem(inspectorItem)
+        inspector.presentationAllowed = { [weak self] in
+            guard let self else { return false }
+            return !self.isClosed && !self.inspectorItem.isCollapsed
+        }
+        inspectorCollapseObservation = inspectorItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.inspector.synchronizeDateClock() }
+        }
         previewPaneItem = NSSplitViewItem(inspectorWithViewController: filePreview)
         previewPaneItem.minimumThickness = 280
         previewPaneItem.maximumThickness = 440
@@ -749,6 +759,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared()?.orderOut(nil) }
     }
 
+    private func synchronizeInspectorSelection() {
+        guard !isClosed, fileCommandsAllowed else { inspector.update([]); return }
+        inspector.update(commandSelection, git: secondaryIsActive ? nil : gitSnapshot)
+    }
+
     private func updateLocationTitle() {
         let primary = history.location.scopedTag?.title ?? history.current.map { application.locationTitle(for: $0) } ?? "Home"
         window?.title = companion?.route.scopedTag.map { primary + " | " + $0.title } ?? primary
@@ -914,6 +929,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func applyPresentationSettings(_ values: ExplorerSettingsValues, changedKey key: String? = nil) {
         if key == DateTimeFormat.preferenceKey {
             let format = DateTimeFormat(defaults: values.defaults)
+            inspector.setDateTimeFormat(format)
             for controller in propertiesWindows.values where controller.window?.isVisible == true {
                 controller.properties.setDateTimeFormat(format)
             }
@@ -1249,7 +1265,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func goUp(_ sender: Any?) { if let current = commandLocation, current.path != "/" { navigateInActivePane(current.deletingLastPathComponent()) } }
     @objc func goHome(_ sender: Any?) { showHome() }
-    @objc func toggleInspector(_ sender: Any?) { leaveCompactOverlay(); inspectorItem.isCollapsed.toggle(); validateCommands() }
+    @objc func toggleInspector(_ sender: Any?) {
+        leaveCompactOverlay()
+        inspectorItem.isCollapsed.toggle()
+        if !inspectorItem.isCollapsed { synchronizeInspectorSelection() }
+        inspector.synchronizeDateClock()
+        validateCommands()
+    }
     @objc func toggleSidebar(_ sender: Any?) { leaveCompactOverlay(); splits.splitViewItems[0].isCollapsed.toggle(); updateChromeAlignment() }
 
     @objc func toggleCompactOverlay(_ sender: Any?) {
@@ -1793,6 +1815,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard !isClosed else { return }
         browser.revokeAutomaticDetailsFitListing()
         isClosed = true
+        inspector.closePresentation()
         browser.gitCommitDetails.stop()
         navigationIdentity = UUID()
         scopedTagSearch.stop()
