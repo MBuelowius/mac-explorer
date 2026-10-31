@@ -946,6 +946,18 @@ func scopedTagNativeSnapshotVisitsOnlyCappedRawSlots(available: Int) {
     ])
 }
 
+@Test(arguments: [false, true]) @MainActor
+func scopedTagNativeCancelledSnapshotDoesNotPreallocateRawResults(bounded: Bool) {
+    let native = TagQueryNativeSpy()
+    native.state.withLock { $0.syntheticCount = 1_000_000 }
+    let source = SpotlightTagCandidates(query: native)
+    let snapshot = source.snapshot(maximumEntries: bounded ? 1_000_000 : nil, isCancelled: { true })
+    #expect(snapshot.availableRawCount == 1_000_000)
+    #expect(snapshot.entries.isEmpty && snapshot.entries.capacity == 0)
+    #expect(native.state.withLock { $0.countReads == 1 && $0.resultVisits == 0 && $0.updateDepth == 0 })
+    #expect(native.state.withLock { $0.snapshotLog } == ["disable", "enable"])
+}
+
 @Test @MainActor func scopedTagBoundedCountsDescribeOnlyRetainedEntries() async throws {
     let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
     let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)

@@ -447,7 +447,6 @@ private final class TagMetadataCancellation: Sendable {
         let availableRawCount = query.resultCount
         let retainedCount = min(availableRawCount, maximumEntries ?? availableRawCount)
         var urls: [URL?] = []
-        urls.reserveCapacity(retainedCount)
         for index in 0..<retainedCount {
             if isCancelled() { break }
             let item = query.result(at: index) as? NSMetadataItem
