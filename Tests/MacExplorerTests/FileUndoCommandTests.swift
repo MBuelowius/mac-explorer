@@ -3,6 +3,42 @@ import Testing
 @testable import ExplorerCore
 @testable import MacExplorer
 
+private enum FileUndoSheetWaitError: Error { case deadline, cleanedUp }
+
+@MainActor
+private final class FileUndoSheetCompletion {
+    private var completed = false
+    private var pending: (CheckedContinuation<Void, Error>, DispatchWorkItem)?
+
+    func signal() {
+        completed = true
+        guard let (continuation, deadline) = pending else { return }
+        pending = nil
+        deadline.cancel()
+        continuation.resume()
+    }
+
+    func wait() async throws {
+        try Task.checkCancellation()
+        if completed { return }
+        try await withCheckedThrowingContinuation { continuation in
+            precondition(pending == nil)
+            let deadline = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.finish(throwing: .deadline) }
+            }
+            pending = (continuation, deadline)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: deadline)
+        }
+    }
+
+    func finish(throwing error: FileUndoSheetWaitError = .cleanedUp) {
+        guard let (continuation, deadline) = pending else { return }
+        pending = nil
+        deadline.cancel()
+        continuation.resume(throwing: error)
+    }
+}
+
 private actor FileUndoBarrier {
     private var actions: [UndoAction] = []
     private var pending: CheckedContinuation<FileUndoReport, Never>?
@@ -187,7 +223,7 @@ struct FileUndoCommandTests {
             let delivered = try #require(fixture.deliveries.first?.1)
             #expect(delivered.title == "Undo did not start")
             #expect((delivered.report.originalError as? NSError) === error)
-            #expect(delivered.disclosure.contains("Receipt changed"))
+            #expect(delivered.message.contains("Receipt changed"))
             #expect(delivered.status(at: 0) == "Not attempted")
         }
     }
@@ -246,9 +282,9 @@ struct FileUndoCommandTests {
             #expect(retained.report.completedOriginalIndices.isEmpty)
             #expect(retained.report.failedOrUncertainOriginalIndex == 0)
             #expect((retained.report.originalError is CancellationError) == cancelled)
-            #expect(retained.disclosure.contains("0 actions completed"))
-            #expect(retained.disclosure.contains("may have changed files"))
-            #expect(retained.disclosure.contains("Automatic Undo of this group is unavailable"))
+            #expect(retained.message.contains("0 actions completed"))
+            #expect(retained.message.contains("may have changed files"))
+            #expect(retained.message.contains("Automatic Undo of this group is unavailable"))
             #expect(fixture.application.undoStack.isEmpty)
             #expect(fixture.deliveries.count == 1)
         }
@@ -330,6 +366,53 @@ struct FileUndoCommandTests {
     }
 
     @Test
+    func defaultSheetBoundsLargeGroupAndShowsRetainedActivity() async throws {
+        try await withFixture { fixture in
+            let origin = fixture.window()
+            origin.presentFileUndoReport = nil
+            let window = try #require(origin.window)
+            window.animationBehavior = .none
+            window.makeKeyAndOrderFront(nil)
+            let completion = FileUndoSheetCompletion()
+            defer { completion.finish() }
+            let nativeSheet = origin.fileCommandSheet
+            var presented: NSAlert?
+            origin.fileCommandSheet = { alert, owner, finished in
+                presented = alert
+                nativeSheet(alert, owner) { response in
+                    finished(response)
+                    completion.signal()
+                }
+            }
+            let count = 1_024
+            let actions = (0..<count).map {
+                fixture.action("recorded-\($0)-" + String(repeating: "long-path-", count: 20))
+            }
+            fixture.application.undoStack = [actions]
+            let task = try await fixture.start(origin)
+            await fixture.barrier.finish(completed: Array((1..<count).reversed()), uncertain: 0,
+                phase: .execution, error: NSError(domain: "UndoFixture", code: 72,
+                    userInfo: [NSLocalizedDescriptionKey: "Original large-group failure"]))
+            await task.value
+            let alert = try #require(presented)
+            #expect(window.attachedSheet === alert.window)
+            #expect(alert.informativeText.count < 2_048)
+            #expect(alert.informativeText.contains("1023 actions completed"))
+            #expect(alert.informativeText.contains("1 possibly changed"))
+            #expect(alert.informativeText.contains("Original large-group failure"))
+            #expect(!alert.informativeText.contains(actions[0].recordedLocation.path))
+            let showActivity = try #require(alert.buttons.first { $0.title == "Show Activity" })
+            showActivity.performClick(nil)
+            try await completion.wait()
+            let panel = try #require(fixture.application.activityPanel)
+            let retained = try #require(panel.undoReports.first)
+            #expect(retained.report.originalActions.map(\.receiptID) == actions.map(\.receiptID))
+            #expect(retained.details(at: count - 1).contains(actions[count - 1].recordedLocation.path))
+            #expect(fixture.application.undoStack.isEmpty)
+        }
+    }
+
+    @Test
     func activityDisplaysRecordedPathsAndClassificationsWithoutFiles() async throws {
         try await withFixture { fixture in
             let actions = [fixture.action("never-attempted"), fixture.action("possibly-changed"), fixture.action("completed")]
@@ -341,7 +424,7 @@ struct FileUndoCommandTests {
             let panel = try #require(fixture.application.activityPanel)
             #expect(panel.undoReports.map(\.id) == [retained.id])
             #expect(retained.summary.contains("1 completed · 1 possibly changed · 1 not attempted"))
-            #expect(retained.disclosure.contains("Original failure"))
+            #expect(retained.message.contains("Original failure"))
             for index in actions.indices {
                 #expect(retained.details(at: index).contains(actions[index].recordedLocation.path))
                 let destination = try #require(actions[index].recordedMoveDestination)

@@ -1929,8 +1929,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 else {
                     let alert = NSAlert()
                     alert.messageText = retained.title
-                    alert.informativeText = retained.disclosure
-                    alert.beginSheetModal(for: originatingWindow)
+                    alert.informativeText = retained.message
+                    alert.addButton(withTitle: "OK")
+                    alert.addButton(withTitle: "Show Activity")
+                    self.fileCommandSheet(alert, originatingWindow) { response in
+                        if response == .alertSecondButtonReturn { application.showActivity(nil) }
+                    }
                 }
             }
         }

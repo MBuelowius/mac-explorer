@@ -65,8 +65,9 @@ struct FileUndoSessionReport: Identifiable, Sendable {
     }
     var message: String {
         let error = report.originalError?.localizedDescription ?? ""
-        if report.rejectionPhase == .preflight { return "Undo did not start. \(error)" }
-        return "Undo stopped after \(report.completedOriginalIndices.count) actions completed. The failed action may have changed files. Remaining actions were not attempted. Automatic Undo of this group is unavailable; details are retained for this session.\n\(error)"
+        let counts = "\(report.completedOriginalIndices.count) actions completed; \(report.failedOrUncertainOriginalIndex == nil ? 0 : 1) possibly changed; \(report.unstartedOriginalIndices.count) not attempted."
+        if report.rejectionPhase == .preflight { return "\(counts)\n\n\(error)" }
+        return "\(counts)\n\nThe failed action may have changed files. Automatic Undo of this group is unavailable; details are retained for this session.\n\(error)"
     }
     func status(at index: Int) -> String {
         if report.completedOriginalIndices.contains(index) { return "Completed" }
@@ -78,9 +79,6 @@ struct FileUndoSessionReport: Identifiable, Sendable {
         var lines = ["\(action.title): \(status(at: index))", "Recorded location: \(action.recordedLocation.path)"]
         if let destination = action.recordedMoveDestination { lines.append("Recorded destination: \(destination.path)") }
         return lines.joined(separator: "\n")
-    }
-    var disclosure: String {
-        ([message] + report.originalActions.indices.map { details(at: $0) }).joined(separator: "\n\n")
     }
 }
 
