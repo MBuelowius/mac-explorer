@@ -511,6 +511,9 @@ public actor FileOperations {
                 let sourceVolume = try action.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
                 let targetVolume = try destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
                 if sourceVolume != nil && sourceVolume == targetVolume {
+                    guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                        throw ExplorerError.changedSinceOperation
+                    }
                     try movePreservingCase(from: action.location, to: destination)
                 } else {
                     let sourceVersion = try TransferSourceVersion.capture(action.location)

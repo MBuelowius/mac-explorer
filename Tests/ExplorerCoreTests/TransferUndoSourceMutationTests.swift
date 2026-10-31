@@ -457,13 +457,13 @@ private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflig
     #expect(observed.writtenPath == later.location, "The hook must write only the owned later current/source.txt.")
     #expect(observed.identityRetained && observed.modeRetained)
     #expect(unexpectedFailure == nil)
-    #expect(rejected, "Investigation: the later same-volume inverse must reject changedSinceOperation before moving its changed source; baseline is unverified.")
+    #expect(rejected, "Regression: the later same-volume inverse must reject changedSinceOperation before moving its changed source.")
     #expect(!manager.fileExists(atPath: first.location.path), "The first cross-volume inverse must finish removing its unchanged current source.")
     let firstPresent = manager.fileExists(atPath: firstRestored.path)
     #expect(firstPresent, "The first inverse must retain its restored original B copy.")
     if firstPresent { #expect(try Data(contentsOf: firstRestored) == originalB) }
     let laterPresent = manager.fileExists(atPath: later.location.path)
-    #expect(laterPresent, "The changed later current source must remain in place, even if baseline Undo unexpectedly succeeds.")
+    #expect(laterPresent, "The changed later current source must remain in place after rejection.")
     #expect(!manager.fileExists(atPath: laterRestored.path), "The later original destination must remain absent.")
     if laterPresent {
         #expect(try Data(contentsOf: later.location) == changed)
@@ -482,6 +482,141 @@ private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflig
     #expect(try manager.contentsOfDirectory(atPath: volume.root.path) == ["current"])
     #expect(try manager.contentsOfDirectory(atPath: volume.destination.path) == ["second.txt"])
     #expect(try manager.contentsOfDirectory(atPath: volume.current.path) == ["source.txt"])
+}
+
+private enum MixedVolumeUndoSourceCase: CaseIterable, Sendable {
+    case equalBytesReplacement
+    case unchanged
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil),
+      arguments: MixedVolumeUndoSourceCase.allCases)
+private func mixedVolumeUndoRevalidatesLaterSameVolumeSource(_ scenario: MixedVolumeUndoSourceCase) async throws {
+    let volume = try UndoSourceMutationVolumeFixture(); defer { volume.cleanup() }
+    let originalA = try await volume.prepareCompatibleSource()
+    let originalB = Data("original second bytes".utf8)
+    let manager = FileManager.default
+    var mounted = statfs()
+    try #require(statfs(volume.destination.path, &mounted) == 0)
+    let format = withUnsafeBytes(of: mounted.f_fstypename) {
+        String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+    try #require(format == "exfat")
+    try originalB.write(to: volume.secondTarget)
+    try manager.createDirectory(at: volume.current, withIntermediateDirectories: false)
+    let moved = try await volume.operations.transfer([volume.source, volume.secondTarget], to: volume.current, mode: .move,
+        collision: { _, _ in .skip }, progress: { _ in })
+    try #require(moved.record.completed == 2 && moved.undo.count == 2)
+    let first = moved.undo[1], later = moved.undo[0]
+    guard case .move(let firstRestored) = first.inverse, case .move(let laterRestored) = later.inverse else {
+        Issue.record("Both mixed-volume forward MOVEs must issue move inverses.")
+        return
+    }
+    try #require(first.location == volume.current.appendingPathComponent("second.txt"))
+    try #require(later.location == volume.current.appendingPathComponent("source.txt"))
+    try #require(firstRestored == volume.secondTarget && laterRestored == volume.source)
+    let rootID = try #require(try volume.root.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let mountedID = try #require(try volume.destination.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let currentID = try #require(try volume.current.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let firstID = try #require(try first.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let laterID = try #require(try later.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let firstRestoreID = try #require(try firstRestored.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    let laterRestoreID = try #require(try laterRestored.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+    try #require(rootID != mountedID && currentID == rootID)
+    try #require(firstID == currentID && firstRestoreID == mountedID && firstID != firstRestoreID)
+    try #require(laterID == currentID && laterRestoreID == rootID && laterID == laterRestoreID)
+    var rootStat = stat(), mountedStat = stat(), currentStat = stat(), firstStat = stat(), laterStat = stat()
+    try #require(lstat(volume.root.path, &rootStat) == 0 && lstat(volume.destination.path, &mountedStat) == 0)
+    try #require(lstat(volume.current.path, &currentStat) == 0)
+    try #require(lstat(first.location.path, &firstStat) == 0 && lstat(later.location.path, &laterStat) == 0)
+    try #require(currentStat.st_dev == rootStat.st_dev && rootStat.st_dev != mountedStat.st_dev)
+    try #require(firstStat.st_dev == currentStat.st_dev && firstStat.st_dev != mountedStat.st_dev)
+    try #require(laterStat.st_dev == currentStat.st_dev && laterStat.st_dev == rootStat.st_dev)
+    let expectedDevice = laterStat.st_dev, originalInode = laterStat.st_ino, expectedMode = laterStat.st_mode
+    try #require(!manager.fileExists(atPath: firstRestored.path) && !manager.fileExists(atPath: laterRestored.path))
+    try #require(try Data(contentsOf: first.location) == originalB)
+    try #require(try Data(contentsOf: later.location) == originalA)
+
+    let replacement = volume.current.appendingPathComponent("replacement.txt")
+    defer { _ = unlink(replacement.path) }
+    var replacementStat = stat()
+    if scenario == .equalBytesReplacement {
+        try originalA.write(to: replacement)
+        try #require(chmod(replacement.path, expectedMode & 0o7777) == 0)
+        try #require(lstat(replacement.path, &replacementStat) == 0)
+        var stillOriginal = stat()
+        try #require(lstat(later.location.path, &stillOriginal) == 0)
+        try #require(stillOriginal.st_dev == expectedDevice && stillOriginal.st_ino == originalInode)
+        try #require(stillOriginal.st_mode == expectedMode)
+        try #require(replacementStat.st_dev == expectedDevice && replacementStat.st_ino != originalInode)
+        try #require(replacementStat.st_mode == expectedMode)
+        try #require(try Data(contentsOf: replacement) == originalA)
+        let replacementID = try #require(try replacement.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+        try #require(replacementID == laterID)
+    }
+    let expectedInode = scenario == .equalBytesReplacement ? replacementStat.st_ino : originalInode
+    let hook = Mutex(UndoMutationHook())
+    let operations = FileOperations(journal: nil, recycle: { _ in
+        throw CocoaError(.featureUnsupported)
+    }, postCommitMove: nil, postCommitUndoMove: { currentSource in
+        let once = hook.withLock { $0.attempts += 1; return $0.attempts == 1 }
+        guard once else { return }
+        do {
+            try #require(currentSource == first.location)
+            try #require(try Data(contentsOf: firstRestored) == originalB)
+            try #require(try Data(contentsOf: currentSource) == originalB)
+            try #require(!FileManager.default.fileExists(atPath: laterRestored.path))
+            try #require(try Data(contentsOf: later.location) == originalA)
+            var before = stat(), after = stat()
+            try #require(lstat(later.location.path, &before) == 0)
+            try #require(before.st_dev == expectedDevice && before.st_ino == originalInode && before.st_mode == expectedMode)
+            if scenario == .equalBytesReplacement {
+                var candidate = stat()
+                try #require(lstat(replacement.path, &candidate) == 0)
+                try #require(candidate.st_dev == before.st_dev && candidate.st_ino == expectedInode && candidate.st_ino != before.st_ino)
+                try #require(candidate.st_mode == before.st_mode)
+                try #require(try Data(contentsOf: replacement) == originalA)
+                try #require(rename(replacement.path, later.location.path) == 0)
+            }
+            try #require(lstat(later.location.path, &after) == 0)
+            try #require(after.st_dev == expectedDevice && after.st_ino == expectedInode && after.st_mode == expectedMode)
+            try #require(try Data(contentsOf: later.location) == originalA)
+            try #require(try Data(contentsOf: currentSource) == originalB)
+        } catch {
+            hook.withLock { $0.failure = error.localizedDescription }
+        }
+    })
+    var rejected = false
+    var unexpectedFailure: String?
+    do { try await operations.undo(moved.undo) }
+    catch ExplorerError.changedSinceOperation { rejected = true }
+    catch { unexpectedFailure = error.localizedDescription }
+    let observed = hook.withLock { $0 }
+    try #require(observed.attempts == 1, "The first cross-volume inverse must invoke the hook exactly once.")
+    try #require(observed.failure == nil, "Hook setup and observations must complete successfully.")
+    #expect(unexpectedFailure == nil)
+    #expect(rejected == (scenario == .equalBytesReplacement))
+    #expect(!manager.fileExists(atPath: first.location.path))
+    #expect(try Data(contentsOf: firstRestored) == originalB)
+    if scenario == .equalBytesReplacement {
+        #expect(!manager.fileExists(atPath: laterRestored.path))
+        #expect(try Data(contentsOf: later.location) == originalA)
+        var retained = stat()
+        try #require(lstat(later.location.path, &retained) == 0)
+        #expect(retained.st_dev == expectedDevice && retained.st_ino == expectedInode && retained.st_ino != originalInode)
+        #expect(retained.st_mode == expectedMode)
+        #expect(try manager.contentsOfDirectory(atPath: volume.root.path) == ["current"])
+        #expect(try manager.contentsOfDirectory(atPath: volume.current.path) == ["source.txt"])
+    } else {
+        #expect(!manager.fileExists(atPath: later.location.path))
+        #expect(try Data(contentsOf: laterRestored) == originalA)
+        #expect(try manager.contentsOfDirectory(atPath: volume.root.path).sorted() == ["current", "source.txt"])
+        #expect(try manager.contentsOfDirectory(atPath: volume.current.path).isEmpty)
+    }
+    #expect(try manager.contentsOfDirectory(atPath: volume.destination.path) == ["second.txt"])
+    for directory in [volume.root, volume.destination, volume.current] {
+        #expect(try !manager.contentsOfDirectory(atPath: directory.path).contains { $0.hasPrefix(".mac-explorer-undo-") })
+    }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil))
