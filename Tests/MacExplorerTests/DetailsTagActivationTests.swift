@@ -3,10 +3,14 @@ import Testing
 @testable import ExplorerCore
 @testable import MacExplorer
 
-// Authored UNRUN. Native event delivery and focus acceptance remain manager-owned.
 extension AppKitWindowTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor
 struct DetailsTagActivationTests {
+    private func textFields(in view: NSView) -> [String] {
+        let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
+        return own + view.subviews.flatMap { textFields(in: $0) }
+    }
+
     private func prepare(_ fixture: DetailsWidthFixture, name: String) async throws
         -> (ExplorerWindow, CompanionPane, FileEntry, FileEntry, ControlledWidthListing, ControlledWidthListing) {
         let folder = try fixture.folder("Source")
@@ -64,11 +68,14 @@ struct DetailsTagActivationTests {
         #expect(button.sendAction(action, to: button.target))
     }
 
-    @Test(arguments: [false, true], [" Work ", "A \"quoted\" tag", "one,two", "東京 é"])
+    @Test(arguments: [false, true], ["Team Work", " Work ", "A \"quoted\" tag", "one,two", "東京 é"])
     func exactTypedScopeBelongsToOriginalPaneWithOtherPaneActive(_ secondary: Bool, _ name: String) async throws {
         try await withDetailsWidthFixture { fixture in
+            fixture.defaults.set(true, forKey: "rememberFolderLayout")
+            UserDefaults.standard.set(true, forKey: "rememberFolderLayout")
             let (controller, pane, primaryEntry, secondaryEntry, primary, companion) = try await prepare(fixture, name: name)
             let entry = secondary ? secondaryEntry : primaryEntry
+            let capturedName = try #require(entry.tags.first).name
             let owner = secondary ? pane.browser : controller.browser
             let other = secondary ? controller.browser : pane.browser
             let folder = try #require(secondary ? pane.location : controller.history.current)
@@ -82,26 +89,33 @@ struct DetailsTagActivationTests {
             other.select(urls: other.entries.map(\.url))
             let otherSelection = other.selected
             controller.secondaryIsActive = !secondary
+            controller.inspector.update(other.selected)
+            controller.filePreview.updateSelection(other.selected)
+            let inspector = textFields(in: controller.inspector.view)
+            let preview = textFields(in: controller.filePreview.view)
+            #expect(inspector.contains(other.selected[0].name))
             let active = controller.secondaryIsActive
             let rendered = try cell(owner)
             let control = try button(rendered)
             #expect(control.isEnabled)
             #expect(control.acceptsFirstResponder)
             #expect(control.accessibilityRole() == .button)
-            #expect(control.accessibilityLabel()?.contains(name) == true)
-            #expect(control.toolTip == "Find tag “\(name)” in the indexed folder/subfolders")
+            #expect(control.accessibilityLabel()?.contains(capturedName) == true)
+            #expect(control.toolTip == "Find tag “\(capturedName)” in the indexed folder/subfolders")
             #expect(control.target === control)
             try deliver(control)
-            let scope = try ScopedTagLocation(tag: name, roots: [folder])
+            let scope = try ScopedTagLocation(tag: capturedName, roots: [folder])
             #expect((secondary ? pane.route : controller.history.location) == .scopedTag(scope))
             let search = secondary ? pane.scopedTagSearch : controller.scopedTagSearch
-            #expect(search.state.request?.tag == name)
+            #expect(search.state.request?.tag == capturedName)
             #expect(search.state.request?.roots == [folder])
             #expect(owner.isSuspended)
             #expect(controller.secondaryIsActive == active)
             #expect((secondary ? controller.history : pane.history) == otherHistory)
             #expect((secondary ? controller.options : pane.options) == otherOptions)
             #expect(other.selected == otherSelection)
+            #expect(textFields(in: controller.inspector.view) == inspector)
+            #expect(textFields(in: controller.filePreview.view) == preview)
             #expect((secondary ? pane.options : controller.options) == ownerOptions)
             fixture.track(search)
             let queryOwner = search.queryOwner
@@ -146,6 +160,8 @@ struct DetailsTagActivationTests {
             case "entry":
                 owner.entries = [entry]
             case "tag":
+                if let folder = controller.history.current { _ = controller.watcherRefreshCallback(for: folder, refresh: {}) }
+                if let folder = pane.location { _ = pane.watcherRefreshCallback(for: folder, refresh: {}) }
                 try FileTags.write([FileTag("Replacement", color: 6)], to: entry.url)
                 owner.entries = [try FileEntry(url: entry.url)]
             case "detached": rendered.removeFromSuperview()
@@ -166,6 +182,7 @@ struct DetailsTagActivationTests {
                     await pane.drainGitStatus()
                     await pane.browser.gitCommitDetails.shutdown()
                     controller.openCompanion(.home)
+                    #expect(controller.companion !== pane)
                     controller.companion?.address.readFolders = { _, _ in [] }
                 } else { owner.entries = [] }
             default: Issue.record("Unknown invalidation")
@@ -192,6 +209,14 @@ struct DetailsTagActivationTests {
         let current = try button(rendered)
         try deliver(old)
         #expect(delivered.isEmpty)
+        current.isEnabled = false
+        #expect(!current.accessibilityPerformPress())
+        #expect(delivered.isEmpty)
+        current.isEnabled = true
+        current.isHidden = true
+        #expect(!current.accessibilityPerformPress())
+        #expect(delivered.isEmpty)
+        current.isHidden = false
         #expect(current.accessibilityPerformPress())
         #expect(delivered == [tag])
         rendered.configure(tags: [], font: .systemFont(ofSize: 18), rowHeight: 30)

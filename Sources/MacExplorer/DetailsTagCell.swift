@@ -79,6 +79,7 @@ private final class DetailsTagChip: NSButton {
         action = #selector(activateTag)
         toolTip = "Find tag “\(tag.name)” in the indexed folder/subfolders"
         setAccessibilityElement(true)
+        setAccessibilityRole(.button)
         setAccessibilityLabel("Find tag “\(tag.name)” in this folder and subfolders")
         setAccessibilityHelp(toolTip)
         glyph.image = NSImage(systemSymbolName: "tag.fill", accessibilityDescription: nil)?
@@ -100,6 +101,10 @@ private final class DetailsTagChip: NSButton {
     override var wantsDefaultClipping: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, !isHidden else { return false }
+        return sendAction(#selector(activateTag(_:)), to: self)
+    }
 
     @objc private func activateTag(_ sender: Any?) { activate?() }
 

@@ -656,20 +656,30 @@
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
       "paths": [
         "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
-        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Views/Shells/BaseShellPage.cs",
+        "src/Files.App/Utils/Storage/Search/FolderSearch.cs",
+        "src/Files.App/Services/Settings/FileTagsSettingsService.cs",
+        "src/Files.App/Utils/FileTags/FileTagsDatabase.cs"
       ],
       "vendored": false,
       "sourceLicenseHeaders": {
         "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
-        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT"
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Views/Shells/BaseShellPage.cs": "MIT",
+        "src/Files.App/Utils/Storage/Search/FolderSearch.cs": "MIT",
+        "src/Files.App/Services/Settings/FileTagsSettingsService.cs": "MIT",
+        "src/Files.App/Utils/FileTags/FileTagsDatabase.cs": "MIT"
       },
       "destinations": [
         "Sources/MacExplorer/DetailsTagCell.swift",
         "Sources/MacExplorer/DetailsColumnSizing.swift",
         "Sources/MacExplorer/ExplorerSettings.swift",
-        "Sources/MacExplorer/FileBrowser.swift"
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/CompanionPane.swift"
       ],
-      "adaptation": "The pinned Details TagsRepeater binds FileTagsUI in horizontal name-and-icon pills with a 24-point height, 4-point inter-pill gap, 8-point internal padding and icon gap, 16-point custom-colored tag icon, 200-point name cap, ellipsis and full-name tooltip. The actual C# TagItem_Tapped submits a formatted tag search; RemoveTagIcon_Tapped removes the matching stored tag ID and refreshes tag groups. Native Details instead presents passive cached Finder tag chips in both panes, preserving FileEntry.tags order and names. Finder color indices use native system colors, with a neutral fallback for uncolored or unknown values. Row-constrained height, glyph and font sizes adapt the source geometry to compact native rows; fitting uses the same cached chip geometry and the existing column limits. Full aggregate and per-tag tooltips and a Tags accessibility value retain names clipped by narrow columns. Empty rebinding clears chips, tooltips and accessibility values. Native selected-control text roles preserve selected-cell readability. A shared metadata glyph image view retains the fixed icon box without SF Symbol alignment insets, including the existing Git status frame contract. Rendering and fitting introduce no tag metadata or content reads, writes, Git reads, provider queries, navigation or preference changes. Existing guarded tag edit and filter commands remain their current owners. Upstream pill tap, hover-remove and write interactions are not ported in this presentation slice. Actual pinned XAML and C# were read before implementation, and corresponding live raw-source markup and handlers were deliberately checked on 2026-10-31 after connector transport failures. No fresh upstream HEAD or blob identity is inferred from that web comparison; the pin is unchanged. The inspected source headers declare MIT. No upstream implementation, symbols or other assets are newly vendored. Source and hosted attribute checks do not certify physical contrast, tooltip hover, VoiceOver or interaction acceptance."
+      "adaptation": "The pinned Details TagsRepeater binds FileTagsUI in 24-point name-and-icon pills with 4-point inter-pill spacing, 8-point padding and icon gap, a 16-point colored tag icon, a 200-point name cap, ellipsis and a full-name tooltip. TagItem_Tapped submits FolderSearch.FormatTagQuery through BaseShellPage.SubmitSearch, which cancels prior search and opens results in the same associated tab rooted at WorkingDirectory; Columns changes to Details. FolderSearch resolves names to stored tag IDs and searches descendant FileTagsDatabase records under that folder. Home uses an empty database root. Native buttons instead pass the exact cached Finder tag name through typed ScopedTagLocation rooted only in the original owning pane's accepted ordinary folder. Existing indexed, partial and excluded-coverage UI remains visible. This is an explicit Finder/index adaptation, without global database coverage, UID matching, AQS parsing or substitution of the immediate-folder sidebar filter. Spaces, quotes, commas and Unicode remain data. Existing FileTags.write normalization is unchanged; activation uses the captured FileEntry.tags name. Pending navigation, stale listing or entry identity, changed tag membership, detached or rebound controls, Home, virtual routes and closed, stopped or replaced owners reject delivery. The captured owner receives navigation while the other pane can remain active; shared inspector, preview and Quick Look clearing runs only for the active owner. Back retains existing history and saved-folder-layout policy. Buttons expose an explicit button role, full action label, indexed-scope tooltip, native focus ring and guarded accessibility press that reports target/action dispatch. Standard table context-menu forwarding is retained in source. Empty rebinding clears controls and accessibility values; font refresh rebuilds cached geometry and invalidates old controls. Native Finder colors, constrained row/font/glyph sizing, capped fitting, selected text roles and the fixed glyph box remain adaptations. Rendering and fitting perform no metadata, content or provider reads. There is no directory picker, broader fallback, new core policy, hover-remove or write action; existing guarded edit/filter commands remain unchanged. All referenced pinned XAML and C# headers declare MIT and were read before implementation; no upstream implementation or assets are newly vendored. On 2026-10-31 live BaseShellPage blob 9dcefe2ac3bdd389b8bab51116732b1608d497d0 matched the pin. Live FolderSearch blob 531e280452004d0547badcbd30d70b944d1022e2 differs from pinned d128143c4454d8b37fb1ccb6d7ad442da164ac6f while the inspected FormatTagQuery method remains the same; other live search behavior is not claimed identical. The pin is unchanged. Hosted control and attribute tests do not certify physical keyboard, context menus, drag, hover, contrast, VoiceOver or OS focus acceptance."
     }
   ]
 }

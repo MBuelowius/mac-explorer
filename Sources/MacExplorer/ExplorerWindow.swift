@@ -749,7 +749,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             layoutPopover?.close()
             if let proposedHistory { history = proposedHistory } else { history.visit(destination) }
             browser.suspendFolderSurface()
-            clearFilePresentation()
+            if !secondaryIsActive { clearFilePresentation() }
             scopedTagSearch.view.isHidden = false
             search.searchField.stringValue = ""
             search.searchField.isEnabled = false
@@ -1222,7 +1222,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.changed = { [weak self, weak pane] in
             guard let self, self.companion === pane else { return }
             self.sidebar.cancelPendingNavigation()
-            if pane?.route.scopedTag != nil { self.clearFilePresentation() }
+            if self.secondaryIsActive, pane?.route.scopedTag != nil { self.clearFilePresentation() }
             self.updateLocationTitle()
             self.application.refreshTabHeaders()
             if self.secondaryIsActive {
