@@ -73,13 +73,18 @@ public actor GitRepository {
         return changes
     }
     private func run(_ arguments: [String], at folder: URL, expectedStatuses: Set<Int32> = [0]) async throws -> String {
+        let output = try await runOutput(arguments, at: folder, expectedStatuses: expectedStatuses)
+        return String(decoding: output.data, as: UTF8.self)
+    }
+
+    func runOutput(_ arguments: [String], at folder: URL, globalOptions: [String] = [], expectedStatuses: Set<Int32> = [0]) async throws -> GitInspectionOutput {
         try Task.checkCancellation()
-        let process = makeProcess(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path] + arguments)
+        let process = makeProcess(["--no-optional-locks", "-c", "core.fsmonitor=false"] + globalOptions + ["-C", folder.path] + arguments)
         let output = try await GitInspectionCommand(process: process).output()
         let text = String(decoding: output.data, as: UTF8.self)
         try Task.checkCancellation()
         guard expectedStatuses.contains(output.status) else { throw NSError(domain: "Git", code: Int(output.status), userInfo: [NSLocalizedDescriptionKey: text.trimmingCharacters(in: .whitespacesAndNewlines)]) }
-        return text
+        return output
     }
 }
 
