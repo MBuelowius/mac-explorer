@@ -8,6 +8,14 @@ private final class PropertiesPageStack: NSStackView {
     override var isFlipped: Bool { true }
 }
 
+@MainActor
+private final class PropertiesSurface: NSView {
+    var visibilityChanged: (() -> Void)?
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); visibilityChanged?() }
+    override func viewDidHide() { super.viewDidHide(); visibilityChanged?() }
+    override func viewDidUnhide() { super.viewDidUnhide(); visibilityChanged?() }
+}
+
 // Native translation of Files Community properties pages (MIT); macOS fields replace Windows-only settings.
 @MainActor
 final class FileProperties: NSViewController, NSTextFieldDelegate {
@@ -29,12 +37,49 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
     private var permissionSnapshot: FilePermissionSnapshot?
     private var sizeWork: Task<Int64, Error>?
     private var sizePresentation: Task<Void, Never>?
+    private let dateRenderer: DateLabelRenderer
+    private let dateNow: () -> Date
+    private let readDetails: (URL) throws -> URLResourceValues
+    private var dateFields: [(date: Date, field: NSTextField)] = []
+    private(set) var dateTimeFormat: DateTimeFormat
+    private var dateTimer: Timer?
+    private(set) var dateClockGeneration: UUID?
+    private var dateWindowObservers: [any NSObjectProtocol] = []
+    private var datesMayAppear = false
+    var dateClockIsRunning: Bool { dateTimer != nil }
 
-    init(url: URL) { self.url = url; super.init(nibName: nil, bundle: nil) }
+    init(url: URL, dateTimeFormat: DateTimeFormat = .application,
+         dateRenderer: DateLabelRenderer = DateLabelRenderer(), dateNow: @escaping () -> Date = Date.init,
+         readDetails: @escaping (URL) throws -> URLResourceValues = {
+             try $0.resourceValues(forKeys: [.contentAccessDateKey, .fileAllocatedSizeKey, .isHiddenKey,
+                                            .isReadableKey, .isWritableKey, .isExecutableKey, .typeIdentifierKey, .volumeNameKey])
+         }) {
+        self.url = url
+        self.dateTimeFormat = dateTimeFormat
+        self.dateRenderer = dateRenderer
+        self.dateNow = dateNow
+        self.readDetails = readDetails
+        super.init(nibName: nil, bundle: nil)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
-        view = NSView()
+        let surface = PropertiesSurface()
+        surface.visibilityChanged = { [weak self] in self?.synchronizeDateClock() }
+        view = surface
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                     NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
+            dateWindowObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                let window = notification.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, window === self.view.window else { return }
+                    if name == NSWindow.willCloseNotification {
+                        self.datesMayAppear = false
+                        self.stopDateClock()
+                    } else { self.synchronizeDateClock() }
+                }
+            })
+        }
         pages.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pages)
         status.translatesAutoresizingMaskIntoConstraints = false
@@ -63,8 +108,8 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
             value("Kind", entry.kind)
             value("Location", url.path)
             button("Copy Location", #selector(copyLocation))
-            value("Created", entry.created.formatted(date: .long, time: .standard))
-            value("Modified", entry.modified.formatted(date: .long, time: .standard))
+            dateValue("Created", entry.created)
+            dateValue("Modified", entry.modified)
             add(size)
             size.stringValue = entry.isDirectory ? "Size: not calculated" : "Size: \(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)) (\(entry.size) bytes)"
             if entry.isDirectory {
@@ -100,12 +145,12 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
             if entry.isSymbolicLink { value("Permissions", "Symbolic link permissions cannot be edited here.") }
             page("Details")
             heading("File System")
-            let details = try url.resourceValues(forKeys: [.contentAccessDateKey, .fileAllocatedSizeKey, .isHiddenKey, .isReadableKey, .isWritableKey, .isExecutableKey, .typeIdentifierKey, .volumeNameKey])
+            let details = try readDetails(url)
             value("Name extension", url.pathExtension.isEmpty ? "None" : url.pathExtension)
             value("Content type", details.typeIdentifier ?? "Unknown")
             value("Volume", details.volumeName ?? "Unknown")
             if let bytes = details.fileAllocatedSize { value("Size on disk", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
-            if let accessed = details.contentAccessDate { value("Accessed", accessed.formatted(date: .long, time: .standard)) }
+            if let accessed = details.contentAccessDate { dateValue("Accessed", accessed) }
             value("Hidden", details.isHidden == true ? "Yes" : "No")
             value("Current access", "Read: \(details.isReadable == true ? "Yes" : "No"), Write: \(details.isWritable == true ? "Yes" : "No"), Execute: \(details.isExecutable == true ? "Yes" : "No")")
             if entry.isSymbolicLink {
@@ -181,7 +226,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         let header = NSStackView(views: [icon, name]); header.spacing = 12
         add(header)
     }
-    private func value(_ name: String, _ value: String) {
+    @discardableResult private func value(_ name: String, _ value: String) -> NSTextField {
         let label = NSTextField(labelWithString: name)
         label.textColor = .secondaryLabelColor
         label.widthAnchor.constraint(equalToConstant: 110).isActive = true
@@ -192,6 +237,67 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         row.alignment = .firstBaseline; row.spacing = 12
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         add(row)
+        return field
+    }
+    private func dateValue(_ name: String, _ date: Date) {
+        let text = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow()).string(from: date)
+        let field = value(name, text)
+        field.toolTip = text
+        dateFields.append((date, field))
+    }
+    func setDateTimeFormat(_ format: DateTimeFormat) {
+        guard dateTimeFormat != format else { return }
+        dateTimeFormat = format
+        refreshDateLabels()
+        synchronizeDateClock()
+    }
+    private func refreshDateLabels() {
+        let snapshot = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow())
+        for (date, field) in dateFields {
+            let text = snapshot.string(from: date)
+            if field.stringValue != text {
+                let editor = field.currentEditor() as? NSTextView
+                let selection = editor?.selectedRange()
+                field.stringValue = text
+                if let selection {
+                    let start = min(selection.location, (text as NSString).length)
+                    editor?.setSelectedRange(NSRange(location: start, length: min(selection.length, (text as NSString).length - start)))
+                }
+            }
+            field.toolTip = text
+        }
+    }
+    private var dateClockEligible: Bool {
+        guard datesMayAppear, dateTimeFormat == .application, !dateFields.isEmpty, isViewLoaded,
+              !view.isHiddenOrHasHiddenAncestor, let window = view.window else { return false }
+        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+    }
+    func dateClockTick(generation: UUID) {
+        guard dateClockGeneration == generation else { return }
+        guard dateClockEligible else { stopDateClock(); return }
+        refreshDateLabels()
+    }
+    private func stopDateClock() {
+        dateClockGeneration = nil
+        dateTimer?.invalidate()
+        dateTimer = nil
+    }
+    private func synchronizeDateClock() {
+        guard dateClockEligible else { stopDateClock(); return }
+        guard dateTimer == nil else { return }
+        refreshDateLabels()
+        let generation = UUID()
+        dateClockGeneration = generation
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dateClockTick(generation: generation) }
+        }
+        dateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        datesMayAppear = true
+        synchronizeDateClock()
     }
     private func permissionGrid(enabled: Bool) {
         let grid = NSGridView()
@@ -312,8 +418,16 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         sizePresentation?.cancel(); sizeWork?.cancel(); sizePresentation = nil; sizeWork = nil
         size.stringValue = "Size calculation stopped."
     }
-    deinit { sizeWork?.cancel(); sizePresentation?.cancel() }
-    func cancelOperations() { cancelSize(); cancelComparisonSelection(); hashRows.forEach { $0.cancel() } }
+    isolated deinit {
+        dateTimer?.invalidate()
+        for observer in dateWindowObservers { NotificationCenter.default.removeObserver(observer) }
+        sizeWork?.cancel(); sizePresentation?.cancel()
+    }
+    func cancelOperations() {
+        datesMayAppear = false
+        stopDateClock()
+        cancelSize(); cancelComparisonSelection(); hashRows.forEach { $0.cancel() }
+    }
     override func viewDidDisappear() { super.viewDidDisappear(); cancelOperations() }
 }
 
@@ -321,8 +435,8 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
 final class FilePropertiesWindowController: NSWindowController, NSWindowDelegate {
     let properties: FileProperties
 
-    init(url: URL, onTagsChanged: ((URL) -> Void)? = nil) {
-        properties = FileProperties(url: url)
+    init(url: URL, dateTimeFormat: DateTimeFormat = .application, onTagsChanged: ((URL) -> Void)? = nil) {
+        properties = FileProperties(url: url, dateTimeFormat: dateTimeFormat)
         properties.onTagsChanged = onTagsChanged
         let window = NSWindow(contentViewController: properties)
         super.init(window: window)

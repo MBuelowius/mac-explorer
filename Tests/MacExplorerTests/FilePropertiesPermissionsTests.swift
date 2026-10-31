@@ -41,7 +41,7 @@ private final class PropertiesPermissionFixture {
         let application = NSApplication.shared
         previousDelegate = application.delegate
         application.delegate = applicationDelegate
-        properties = FileProperties(url: url)
+        properties = FileProperties(url: url, dateTimeFormat: .system)
         window = NSWindow(contentViewController: properties)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -98,7 +98,7 @@ struct FilePropertiesPermissionsTests {
             "home.widgets.hidden": ["Cloud Drives", "Locations", "Devices and Drives", "Recent Files"],
             "sidebar.sections.hidden": ["Useful Locations", "Cloud Drives", "Locations", "Tags"],
             "adaptiveLayout": false, "adaptiveFolderLayouts": [String: Bool](),
-            "alwaysOpenDualPane": false, "showPreviewPane": false
+            "alwaysOpenDualPane": false, "showPreviewPane": false, DateTimeFormat.preferenceKey: "system"
         ]
         let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }

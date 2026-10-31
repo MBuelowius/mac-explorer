@@ -36,7 +36,7 @@ private final class PropertiesLayoutFixture {
             if symbolicLink { try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target) }
             previousDelegate = NSApplication.shared.delegate
             NSApplication.shared.delegate = applicationDelegate
-            controller = FilePropertiesWindowController(url: url)
+            controller = FilePropertiesWindowController(url: url, dateTimeFormat: .system)
             window = controller.window!
             window.isReleasedWhenClosed = false
             window.animationBehavior = .none

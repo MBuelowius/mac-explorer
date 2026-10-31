@@ -912,6 +912,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func customizeToolbar(_ sender: Any?) { commandBar.showCustomizationMenu(relativeTo: commandBar) }
     func applyPresentationSettings(_ values: ExplorerSettingsValues, changedKey key: String? = nil) {
+        if key == DateTimeFormat.preferenceKey {
+            let format = DateTimeFormat(defaults: values.defaults)
+            for controller in propertiesWindows.values where controller.window?.isVisible == true {
+                controller.properties.setDateTimeFormat(format)
+            }
+        }
         if key == nil || key == "explorerIconSize" {
             browser.iconSize = values.iconSize
             companion?.browser.iconSize = values.iconSize
@@ -1065,7 +1071,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if let existing = propertiesWindows[url], existing.window?.isVisible == true {
             controller = existing
         } else {
-            controller = FilePropertiesWindowController(url: url) { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
+            controller = FilePropertiesWindowController(url: url, dateTimeFormat: DateTimeFormat(defaults: layoutDefaults)) { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
         }
         propertiesWindows[url] = controller
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
