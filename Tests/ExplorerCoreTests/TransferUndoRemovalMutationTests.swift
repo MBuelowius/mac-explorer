@@ -16,6 +16,7 @@ private struct UndoRemovalVolumeFixture: Sendable {
     var replacement: URL { current.appendingPathComponent("replacement.txt") }
     var originalB: URL { external.appendingPathComponent("second.txt") }
     var currentB: URL { current.appendingPathComponent("second.txt") }
+    var currentC: URL { current.appendingPathComponent("third.txt") }
 
     init(isDirectory: Bool) throws {
         self.isDirectory = isDirectory
@@ -71,7 +72,7 @@ private struct UndoRemovalVolumeFixture: Sendable {
 
     func cleanup() {
         // Unlink only fixture filenames; unexpected entries keep their directories alive.
-        for file in [originalPayload, currentPayload, replacement, originalB, currentB] { _ = unlink(file.path) }
+        for file in [originalPayload, currentPayload, replacement, originalB, currentB, currentC] { _ = unlink(file.path) }
         if isDirectory {
             for directory in [originalA, currentA] {
                 _ = rmdir(directory.appendingPathComponent("nested").path)
@@ -105,8 +106,8 @@ private struct UndoRemovalHookObservation: Sendable {
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil),
-      arguments: UndoRemovalMutationCase.allCases)
-private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenario: UndoRemovalMutationCase) async throws {
+      arguments: UndoRemovalMutationCase.allCases, [false, true])
+private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenario: UndoRemovalMutationCase, reporting: Bool) async throws {
     let fixture = try UndoRemovalVolumeFixture(isDirectory: scenario.isDirectory)
     defer { fixture.cleanup() }
     let manager = FileManager.default
@@ -253,9 +254,26 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     var rejected = false
     var succeeded = false
     var unexpectedFailure: String?
-    // Undo reverses this order: restore B across volumes, then remove the copied A.
+    let cBytes = Data("unstarted third bytes".utf8)
+    var actions = [later, first]
+    if reporting {
+        let c = try await forward.createFile(in: fixture.current, name: "third.txt", contents: cBytes)
+        actions.insert(c, at: 0)
+    }
+    // Undo reverses this order: restore B, remove A, then remove C (reporting fixture only).
     do {
-        try await operations.undo([later, first])
+        if reporting {
+            let report = await operations.undoReporting(actions)
+            #expect(report.originalActions.map(\.recordedLocation) == actions.map(\.recordedLocation))
+            #expect(report.originalActions.map(\.fingerprint) == actions.map(\.fingerprint))
+            #expect(report.completedOriginalIndices == (scenario.rejectsRemoval ? [2] : [2, 1, 0]))
+            #expect(report.failedOrUncertainOriginalIndex == (scenario.rejectsRemoval ? 1 : nil))
+            #expect(report.unstartedOriginalIndices == (scenario.rejectsRemoval ? [0] : []))
+            #expect(report.rejectionPhase == (scenario.rejectsRemoval ? .execution : nil))
+            if let error = report.originalError { throw error }
+        } else {
+            try await operations.undo(actions)
+        }
         succeeded = true
     } catch ExplorerError.changedSinceOperation {
         rejected = true
@@ -317,7 +335,9 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     }
     #expect(try manager.contentsOfDirectory(atPath: fixture.root.path).sorted() == ["current", "source.txt"])
     #expect(try manager.contentsOfDirectory(atPath: fixture.external.path) == ["second.txt"])
-    #expect(try manager.contentsOfDirectory(atPath: fixture.current.path) == (changed ? ["source.txt"] : []))
+    if reporting && changed { #expect(try Data(contentsOf: fixture.currentC) == cBytes) }
+    let expectedCurrent = (changed ? ["source.txt"] : []) + (reporting && changed ? ["third.txt"] : [])
+    #expect(try manager.contentsOfDirectory(atPath: fixture.current.path).sorted() == expectedCurrent)
     for directory in [fixture.root, fixture.current, fixture.external] {
         #expect(try !manager.contentsOfDirectory(atPath: directory.path).contains { $0.hasPrefix(".mac-explorer-") })
     }

@@ -14,6 +14,7 @@ private struct UndoSourceMutationVolumeFixture: Sendable {
     var secondTarget: URL { destination.appendingPathComponent("second.txt") }
     var replacement: URL { destination.appendingPathComponent("replacement.txt") }
     var current: URL { root.appendingPathComponent("current", isDirectory: true) }
+    var currentC: URL { current.appendingPathComponent("third.txt") }
     var sourceTree: URL { root.appendingPathComponent("tree", isDirectory: true) }
     var targetTree: URL { destination.appendingPathComponent("tree", isDirectory: true) }
 
@@ -65,6 +66,7 @@ private struct UndoSourceMutationVolumeFixture: Sendable {
         _ = unlink(replacement.path)
         _ = unlink(current.appendingPathComponent("source.txt").path)
         _ = unlink(current.appendingPathComponent("second.txt").path)
+        _ = unlink(currentC.path)
         _ = rmdir(current.path)
         for tree in [sourceTree, targetTree] {
             _ = unlink(tree.appendingPathComponent("nested/file.txt").path)
@@ -126,8 +128,9 @@ private struct UndoSourceMutationVolumeFixture: Sendable {
     }
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil))
-private func undoPreservesSourceChangedAfterRestoreCommit() async throws {
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil),
+      arguments: [false, true])
+private func undoPreservesSourceChangedAfterRestoreCommit(reporting: Bool) async throws {
     let volume = try UndoSourceMutationVolumeFixture(); defer { volume.cleanup() }
     let original = try await volume.prepareCompatibleSource()
     let changed = Data("modified source bytes".utf8)
@@ -200,7 +203,18 @@ private func undoPreservesSourceChangedAfterRestoreCommit() async throws {
     })
     var rejected = false
     do {
-        try await operations.undo(moved.undo)
+        if reporting {
+            let report = await operations.undoReporting(moved.undo)
+            #expect(report.originalActions.map(\.recordedLocation) == moved.undo.map(\.recordedLocation))
+            #expect(report.originalActions.map(\.fingerprint) == moved.undo.map(\.fingerprint))
+            #expect(report.completedOriginalIndices.isEmpty)
+            #expect(report.failedOrUncertainOriginalIndex == 0)
+            #expect(report.unstartedOriginalIndices.isEmpty)
+            #expect(report.rejectionPhase == .execution)
+            if let error = report.originalError { throw error }
+        } else {
+            try await operations.undo(moved.undo)
+        }
     } catch ExplorerError.changedSinceOperation {
         rejected = true
     }
@@ -359,8 +373,9 @@ private func undoRejectsLaterActionChangedAfterGroupPreflight() async throws {
     #expect(try FileManager.default.contentsOfDirectory(atPath: volume.destination.path) == [later.location.lastPathComponent])
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil))
-private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflight() async throws {
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil),
+      arguments: [false, true])
+private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflight(reporting: Bool) async throws {
     let volume = try UndoSourceMutationVolumeFixture(); defer { volume.cleanup() }
     let originalA = try await volume.prepareCompatibleSource()
     let originalB = Data("original second bytes".utf8)
@@ -448,7 +463,26 @@ private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflig
     })
     var rejected = false
     var unexpectedFailure: String?
-    do { try await operations.undo(moved.undo) }
+    let cBytes = Data("unstarted third bytes".utf8)
+    var actions = moved.undo
+    if reporting {
+        let c = try await volume.operations.createFile(in: volume.current, name: "third.txt", contents: cBytes)
+        actions.insert(c, at: 0)
+    }
+    do {
+        if reporting {
+            let report = await operations.undoReporting(actions)
+            #expect(report.originalActions.map(\.recordedLocation) == actions.map(\.recordedLocation))
+            #expect(report.originalActions.map(\.fingerprint) == actions.map(\.fingerprint))
+            #expect(report.completedOriginalIndices == [2])
+            #expect(report.failedOrUncertainOriginalIndex == 1)
+            #expect(report.unstartedOriginalIndices == [0])
+            #expect(report.rejectionPhase == .execution)
+            if let error = report.originalError { throw error }
+        } else {
+            try await operations.undo(actions)
+        }
+    }
     catch ExplorerError.changedSinceOperation { rejected = true }
     catch { unexpectedFailure = error.localizedDescription }
     let observed = mutation.withLock { $0 }
@@ -481,7 +515,8 @@ private func mixedVolumeUndoRejectsLaterSameVolumeSourceChangedAfterGroupPreflig
     }
     #expect(try manager.contentsOfDirectory(atPath: volume.root.path) == ["current"])
     #expect(try manager.contentsOfDirectory(atPath: volume.destination.path) == ["second.txt"])
-    #expect(try manager.contentsOfDirectory(atPath: volume.current.path) == ["source.txt"])
+    if reporting { #expect(try Data(contentsOf: volume.currentC) == cBytes) }
+    #expect(try manager.contentsOfDirectory(atPath: volume.current.path).sorted() == (reporting ? ["source.txt", "third.txt"] : ["source.txt"]))
 }
 
 private enum MixedVolumeUndoSourceCase: CaseIterable, Sendable {

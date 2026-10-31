@@ -157,10 +157,28 @@ public struct UndoAction: Sendable {
     let inverse: Inverse
     let fingerprint: String?
     public let title: String
+    public var recordedLocation: URL { location }
+    public var recordedMoveDestination: URL? {
+        if case .move(let destination) = inverse { return destination }
+        return nil
+    }
     public var tagReceipt: TagMutationReceipt? {
         if case .tags(let receipt) = inverse { return receipt }
         return nil
     }
+}
+
+/// Indices refer to `originalActions`; only completed indices are in execution order.
+public struct FileUndoReport: Sendable {
+    public enum RejectionPhase: Sendable, Equatable { case preflight, execution }
+    public let originalActions: [UndoAction]
+    public let completedOriginalIndices: [Int]
+    /// A started inverse may have committed changes even when no inverse completed.
+    public let failedOrUncertainOriginalIndex: Int?
+    /// Original order, excluding every inverse that started.
+    public let unstartedOriginalIndices: [Int]
+    public let rejectionPhase: RejectionPhase?
+    public let originalError: (any Error)?
 }
 
 public struct OperationResult: Sendable {
@@ -493,62 +511,82 @@ public actor FileOperations {
     }
 
     public func undo(_ actions: [UndoAction]) throws {
-        guard !busy else { throw ExplorerError.busy }
-        // Tag groups require the receipt-preserving async path, before any content fingerprint.
-        guard !actions.contains(where: { if case .tags = $0.inverse { return true }; return false }) else {
-            throw TagMutationFailure.mixedUndoGroup
-        }
-        // Validate the entire group before applying any inverse.
-        for action in actions {
-            guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else { throw ExplorerError.changedSinceOperation }
-            if case .move(let destination) = action.inverse, exists(destination),
-               try FileEntry(url: destination).id != FileEntry(url: action.location).id { throw CocoaError(.fileWriteFileExists) }
-        }
-        for action in actions.reversed() {
-            switch action.inverse {
-            case .remove:
-                let sourceVersion = try TransferSourceVersion.capture(action.location)
-                guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
-                    throw ExplorerError.changedSinceOperation
-                }
-                try sourceVersion.validate(action.location)
-                try manager.removeItem(at: action.location)
-            case .move(let destination):
-                let sourceVolume = try action.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-                let targetVolume = try destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-                if sourceVolume != nil && sourceVolume == targetVolume {
-                    guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
-                        throw ExplorerError.changedSinceOperation
-                    }
-                    try movePreservingCase(from: action.location, to: destination)
-                } else {
+        let report = undoReporting(actions)
+        if let error = report.originalError { throw error }
+    }
+
+    public func undoReporting(_ actions: [UndoAction]) -> FileUndoReport {
+        var completed: [Int] = []
+        var startedIndex: Int?
+        do {
+            guard !busy else { throw ExplorerError.busy }
+            // Tag groups require the receipt-preserving async path, before any content fingerprint.
+            guard !actions.contains(where: { if case .tags = $0.inverse { return true }; return false }) else {
+                throw TagMutationFailure.mixedUndoGroup
+            }
+            // Validate the entire group before applying any inverse.
+            for action in actions {
+                guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else { throw ExplorerError.changedSinceOperation }
+                if case .move(let destination) = action.inverse, exists(destination),
+                   try FileEntry(url: destination).id != FileEntry(url: action.location).id { throw CocoaError(.fileWriteFileExists) }
+            }
+            for index in actions.indices.reversed() {
+                let action = actions[index]
+                startedIndex = index
+                switch action.inverse {
+                case .remove:
                     let sourceVersion = try TransferSourceVersion.capture(action.location)
-                    let staging = destination.deletingLastPathComponent().appendingPathComponent(".mac-explorer-undo-\(UUID().uuidString)")
-                    do {
-                        try manager.copyItem(at: action.location, to: staging)
-                        guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else {
-                            try sourceVersion.validate(action.location)
-                            throw try Self.transferVerificationError(at: staging)
-                        }
-                        preCommitUndoMove?(action.location)
-                        guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
-                            throw ExplorerError.changedSinceOperation
-                        }
-                        try sourceVersion.validate(action.location)
-                        try manager.moveItem(at: staging, to: destination)
-                    } catch {
-                        if exists(staging) { try manager.removeItem(at: staging) }
-                        throw error
-                    }
-                    postCommitUndoMove?(action.location)
                     guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
                         throw ExplorerError.changedSinceOperation
                     }
                     try sourceVersion.validate(action.location)
                     try manager.removeItem(at: action.location)
+                case .move(let destination):
+                    let sourceVolume = try action.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+                    let targetVolume = try destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+                    if sourceVolume != nil && sourceVolume == targetVolume {
+                        guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                            throw ExplorerError.changedSinceOperation
+                        }
+                        try movePreservingCase(from: action.location, to: destination)
+                    } else {
+                        let sourceVersion = try TransferSourceVersion.capture(action.location)
+                        let staging = destination.deletingLastPathComponent().appendingPathComponent(".mac-explorer-undo-\(UUID().uuidString)")
+                        do {
+                            try manager.copyItem(at: action.location, to: staging)
+                            guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else {
+                                try sourceVersion.validate(action.location)
+                                throw try Self.transferVerificationError(at: staging)
+                            }
+                            preCommitUndoMove?(action.location)
+                            guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                                throw ExplorerError.changedSinceOperation
+                            }
+                            try sourceVersion.validate(action.location)
+                            try manager.moveItem(at: staging, to: destination)
+                        } catch {
+                            if exists(staging) { try manager.removeItem(at: staging) }
+                            throw error
+                        }
+                        postCommitUndoMove?(action.location)
+                        guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                            throw ExplorerError.changedSinceOperation
+                        }
+                        try sourceVersion.validate(action.location)
+                        try manager.removeItem(at: action.location)
+                    }
+                case .tags: throw TagMutationFailure.mixedUndoGroup
                 }
-            case .tags: throw TagMutationFailure.mixedUndoGroup
+                completed.append(index)
             }
+            return FileUndoReport(originalActions: actions, completedOriginalIndices: completed,
+                failedOrUncertainOriginalIndex: nil, unstartedOriginalIndices: [],
+                rejectionPhase: nil, originalError: nil)
+        } catch {
+            return FileUndoReport(originalActions: actions, completedOriginalIndices: completed,
+                failedOrUncertainOriginalIndex: startedIndex,
+                unstartedOriginalIndices: startedIndex.map { Array(actions.indices.prefix($0)) } ?? Array(actions.indices),
+                rejectionPhase: startedIndex == nil ? .preflight : .execution, originalError: error)
         }
     }
 
