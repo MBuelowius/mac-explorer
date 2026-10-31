@@ -35,6 +35,17 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         try await reader.read(url, options: options, receive: receive)
     }
     private(set) var task: Task<Void, Never>?
+    var gitReader: @Sendable (URL) async throws -> GitSnapshot? = { _ in nil }
+    var gitFolderExcluded: (URL) -> Bool = { _ in false }
+    private(set) var gitTask: Task<Void, Never>?
+    private(set) var gitSnapshot: GitSnapshot?
+    private var gitRequestIdentity = UUID()
+    private var gitTimer: Timer?
+    private var acceptedGitFolder: URL?
+    private var acceptedGitSearch = false
+    private var gitNavigationPending = false
+    private var pendingFolder: URL?
+    private var gitRefreshPending = false
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
     private var watcherLocation: URL?
@@ -81,6 +92,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic companion pane") }
+
+    isolated deinit { gitTask?.cancel(); gitTimer?.invalidate() }
 
     override func loadView() {
         view = NSView()
@@ -231,6 +244,17 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
+                        if firstSnapshot {
+                            let folder = url.standardizedFileURL
+                            if self.acceptedGitFolder != folder {
+                                self.gitSnapshot = nil
+                                self.address.updateGit(nil)
+                            }
+                            self.acceptedGitFolder = folder
+                            self.acceptedGitSearch = !requested.query.isEmpty || requested.recursive
+                            self.gitNavigationPending = false
+                            self.pendingFolder = nil
+                        }
                         if firstSnapshot { self.browser.acceptDetailsSearchContext(requested) }
                         if firstSnapshot, restoreColumns, let settings = self.columnSettings?() {
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
@@ -256,6 +280,10 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         self.browser.acceptAutomaticDetailsFitListing()
                         self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive)
                         FolderAppearance.apply(to: self.browser, folder: url)
+                        if firstSnapshot {
+                            self.startGitUpdates()
+                            self.refreshGit()
+                        }
                         self.browser.status.stringValue = "\(snapshot.entries.count) \(snapshot.entries.count == 1 ? "item" : "items")" + (snapshot.skipped > 0 ? " · \(snapshot.skipped) unavailable" : "")
                         self.address.updateNavigation(self.history)
                         if snapshot.finished { self.watch(url); self.changed?() }
@@ -264,11 +292,17 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
             } catch is CancellationError {
                 guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
                 self.browser.resumeAcceptedCommitPresentation()
+                self.gitNavigationPending = false
+                self.pendingFolder = nil
+                self.startGitUpdates()
                 return
             }
             catch {
                 guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
                 self.browser.resumeAcceptedCommitPresentation()
+                self.gitNavigationPending = false
+                self.pendingFolder = nil
+                self.startGitUpdates()
                 if let retained = self.location,
                    self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
                     self.watch(retained)
@@ -305,6 +339,9 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
 
     func beginListingRequest(for url: URL) -> UUID {
+        invalidateGitRequest()
+        gitNavigationPending = true
+        pendingFolder = url.standardizedFileURL
         browser.gitCommitDetails.beginNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
@@ -318,7 +355,73 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         return generation
     }
 
-    func stop() { browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func stop() { invalidateGitRequest(); pendingFolder = nil; browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+
+    private func invalidateGitRequest() {
+        gitRequestIdentity = UUID()
+        gitRefreshPending = false
+        gitTask?.cancel()
+        gitTimer?.invalidate()
+        gitTimer = nil
+    }
+
+    func drainGitStatus() async {
+        invalidateGitRequest()
+        await gitTask?.value
+    }
+
+    private var gitFolder: URL? {
+        guard !isClosed, !stopped, !gitNavigationPending, !acceptedGitSearch,
+              let folder = acceptedGitFolder, location?.standardizedFileURL == folder,
+              !browser.acceptedSearchResults, !browser.isSuspended, !browser.showingHome,
+              !gitFolderExcluded(folder) else { return nil }
+        return folder
+    }
+
+    private func startGitUpdates() {
+        gitTimer?.invalidate()
+        gitTimer = nil
+        guard gitFolder != nil else { return }
+        gitTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                if self?.view.window?.isVisible == true, NSApp.isActive { self?.refreshGit() }
+            }
+        }
+    }
+
+    func refreshGit() {
+        guard let folder = gitFolder else { return }
+        // Keep one source operation alive even if a provider delays cancellation.
+        guard gitTask == nil else {
+            if gitTask?.isCancelled == true { gitRefreshPending = true }
+            return
+        }
+        let identity = UUID()
+        gitRequestIdentity = identity
+        gitRefreshPending = false
+        gitTask = Task { [weak self, gitReader] in
+            defer {
+                if let self {
+                    self.gitTask = nil
+                    if self.gitRefreshPending { self.refreshGit() }
+                }
+            }
+            do {
+                guard !Task.isCancelled, self?.gitRequestIdentity == identity,
+                      self?.gitFolder == folder else { return }
+                let snapshot = try await gitReader(folder)
+                guard !Task.isCancelled, let self, self.gitRequestIdentity == identity,
+                      self.gitFolder == folder else { return }
+                self.gitSnapshot = snapshot
+                self.address.updateGit(snapshot)
+                self.browser.updateGit(snapshot)
+            } catch {
+                guard !Task.isCancelled, let self, self.gitRequestIdentity == identity,
+                      self.gitFolder == folder else { return }
+                self.address.updateGit(self.gitSnapshot, error: error.localizedDescription)
+            }
+        }
+    }
     func closePane() { isClosed = true; stop() }
     func releaseVolume(_ url: URL) {
         guard !isClosed else { return }
@@ -329,11 +432,11 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 ? "A selected search folder’s volume is unavailable. Reconnect it before refreshing."
                 : "A volume changed. Refresh to revalidate the selected search folders."
             scopedTagSearch.unavailable(scope, reason: reason)
-        } else if location?.isWithin(url) == true { stop() }
+        } else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true { stop() }
     }
     func volumeRemoved(_ url: URL) {
         if route.scopedTag != nil { releaseVolume(url) }
-        else if location?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) }
+        else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) }
     }
     func focusSearch() { guard location != nil else { return }; view.window?.makeFirstResponder(search); activate?() }
     func controlTextDidBeginEditing(_ notification: Notification) { activate?() }

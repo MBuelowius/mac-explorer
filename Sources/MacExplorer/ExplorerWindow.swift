@@ -1166,6 +1166,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
         }
         let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch, commitFactory: commitFactory)
+        pane.gitReader = gitReader
+        pane.gitFolderExcluded = { [weak self, weak pane] folder in
+            guard let self, self.companion === pane, !self.isClosed else { return true }
+            return self.application.ejecting.contains { folder.isWithin($0) }
+        }
         if let readDirectory { pane.readDirectory = readDirectory }
         pane.columnSettings = { [weak self] in ExplorerSettingsValues(defaults: self?.layoutDefaults ?? .standard) }
         pane.browser.updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).defaultDetailsColumns)
