@@ -33,6 +33,20 @@ public enum GitItemHistoryError: Error, Sendable {
     case unavailableHistory
 }
 
+public enum GitItemHistoryCachePolicy: Sendable {
+    case reload
+    case reuseSnapshot
+}
+
+struct GitItemHistoryCacheEntry: Sendable {
+    let root: URL
+    let head: String
+    let commitLimit: Int
+    let relativePathBytes: Set<Data>
+    let outcomes: [String: GitItemHistoryOutcome]
+    let examinedCommitCount: Int
+}
+
 extension GitRepository {
     /// Only lexical direct children from an ordinary folder listing are accepted.
     /// Empty requests throw; nonrepositories return nil; unborn repositories return noCommit.
@@ -41,12 +55,30 @@ extension GitRepository {
     /// Git's default reverse commit-time traversal can differ from LibGit2 at timestamp ties.
     /// This metadata preflight is not provider detection or object/config filesystem isolation:
     /// worktree metadata and alternates can point outside the requested folder.
+    /// Always reloads history, bypassing any previously cached snapshot.
     public func itemHistory(in folder: URL, items: [URL], commitLimit: Int = 128) async throws -> GitItemHistory? {
-        try await itemHistory(in: folder, items: items, commitLimit: commitLimit, isUbiquitous: Self.recognizedUbiquitous)
+        try await itemHistory(in: folder, items: items, commitLimit: commitLimit,
+                              cachePolicy: .reload, isUbiquitous: Self.recognizedUbiquitous)
+    }
+
+    /// Reuses a successful bounded metadata snapshot only after fresh validation, root and HEAD reads.
+    /// Root, nonoptional HEAD, limit and the exact normalized relative path set must match.
+    /// Matching HEAD does not prove unchanged shallow boundaries, grafts, replacement refs,
+    /// config or older object availability. Outcomes (including noCommit/historyLimit) and
+    /// examinedCommitCount describe the original read. URLs and order come from this request.
+    /// Reload clears the snapshot immediately and propagates fresh errors without stale fallback.
+    public func itemHistory(in folder: URL, items: [URL], commitLimit: Int = 128,
+                            cachePolicy: GitItemHistoryCachePolicy) async throws -> GitItemHistory? {
+        try await itemHistory(in: folder, items: items, commitLimit: commitLimit,
+                              cachePolicy: cachePolicy, isUbiquitous: Self.recognizedUbiquitous)
     }
 
     func itemHistory(in folder: URL, items: [URL], commitLimit: Int,
+                     cachePolicy: GitItemHistoryCachePolicy = .reload,
                      isUbiquitous: @Sendable (URL) throws -> Bool) async throws -> GitItemHistory? {
+        itemHistoryGeneration &+= 1
+        let generation = itemHistoryGeneration
+        if case .reload = cachePolicy { itemHistoryCache = nil }
         try Task.checkCancellation()
         guard (1...256).contains(commitLimit), !items.isEmpty, items.count <= 64,
               Self.localFileURL(folder) else { throw GitItemHistoryError.invalidRequest }
@@ -127,6 +159,17 @@ extension GitRepository {
         guard headText.hasSuffix("\n") else { throw GitItemHistoryError.malformedOutput }
         let head = String(headText.dropLast())
         guard Self.historyOID(head) else { throw GitItemHistoryError.malformedOutput }
+        let relativePathBytes = Set(paths.map { Data($0.utf8) })
+        if case .reuseSnapshot = cachePolicy, generation == itemHistoryGeneration,
+           let snapshot = itemHistoryCache, snapshot.root == root, snapshot.head == head,
+           snapshot.commitLimit == commitLimit, snapshot.relativePathBytes == relativePathBytes {
+            let result = GitItemHistory(root: root, capturedHEAD: head, examinedCommitCount: snapshot.examinedCommitCount,
+                                        items: children.indices.map {
+                                            GitItemHistoryEntry(url: children[$0].url, outcome: snapshot.outcomes[paths[$0]]!)
+                                        })
+            try Task.checkCancellation()
+            return result
+        }
         let revisionText = try await historyText(["rev-list", "--parents", "--max-count=\(commitLimit + 1)", head], at: root)
         let revisions = try Self.historyRevisions(revisionText, head: head, maximum: commitLimit + 1)
         var outcomes: [GitItemHistoryOutcome?] = Array(repeating: nil, count: children.count)
@@ -162,10 +205,15 @@ extension GitRepository {
                 for index in changed { outcomes[index] = .commit(metadata) }
             }
         }
-        try Task.checkCancellation()
         let remainder: GitItemHistoryOutcome = revisions.count > commitLimit ? .historyLimit : .noCommit
-        return GitItemHistory(root: root, capturedHEAD: head, examinedCommitCount: examined,
-                              items: children.indices.map { GitItemHistoryEntry(url: children[$0].url, outcome: outcomes[$0] ?? remainder) })
+        let entries = children.indices.map { GitItemHistoryEntry(url: children[$0].url, outcome: outcomes[$0] ?? remainder) }
+        let snapshot = GitItemHistoryCacheEntry(root: root, head: head, commitLimit: commitLimit,
+                                               relativePathBytes: relativePathBytes,
+                                               outcomes: Dictionary(uniqueKeysWithValues: paths.indices.map { (paths[$0], entries[$0].outcome) }),
+                                               examinedCommitCount: examined)
+        try Task.checkCancellation()
+        if generation == itemHistoryGeneration { itemHistoryCache = snapshot }
+        return GitItemHistory(root: root, capturedHEAD: head, examinedCommitCount: examined, items: entries)
     }
 
     private static let historyOptions = ["--no-lazy-fetch", "--literal-pathspecs"]

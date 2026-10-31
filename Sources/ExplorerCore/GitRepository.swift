@@ -32,6 +32,13 @@ public struct GitSnapshot: Sendable {
 
 public actor GitRepository {
     private let makeProcess: @Sendable ([String]) -> any GitInspectionChild
+    var itemHistoryCache: GitItemHistoryCacheEntry?
+    var itemHistoryGeneration: UInt64 = 0
+
+    public func invalidateItemHistoryCache() {
+        itemHistoryGeneration &+= 1
+        itemHistoryCache = nil
+    }
 
     public init() { makeProcess = { GitInspectionProcess(arguments: $0) } }
     init(makeProcess: @escaping @Sendable ([String]) -> any GitInspectionChild) {

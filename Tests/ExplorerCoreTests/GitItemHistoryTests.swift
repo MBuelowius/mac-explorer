@@ -72,12 +72,14 @@ private let historyY = String(repeating: "2", count: 40)
 @Test func itemHistoryRejectsInvalidRequestsAndRecognizedUbiquityBeforeGit() async throws {
     let folder = try HistoryFolder(marker: true)
     defer { folder.cleanup() }
-    let script = HistoryTranscript(folder.root, frames: [])
+    let script = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root, name: "child"))
     let repository = GitRepository(makeProcess: script.make)
     let child = folder.root.appendingPathComponent("child")
+    _ = try await repository.itemHistory(in: folder.root, items: [child], commitLimit: 1, cachePolicy: .reuseSnapshot)
     let invalid: [(URL, [URL], Int)] = [
         (folder.root, [], 128), (folder.root, [child], 0), (folder.root, [child], 257),
         (folder.root, Array(repeating: child, count: 65), 1),
+        (folder.root, Array(repeating: folder.root.appendingPathComponent(String(repeating: "x", count: 2_048)), count: 64), 1),
         (folder.root, [folder.root], 1), (folder.root, [folder.root.deletingLastPathComponent().appendingPathComponent("sibling")], 1),
         (folder.root, [child.appendingPathComponent("nested")], 1),
         (folder.root, [URL(string: "file://server/tmp/child")!], 1),
@@ -87,14 +89,264 @@ private let historyY = String(repeating: "2", count: 40)
         (folder.root, [folder.root.appendingPathComponent(String(repeating: "x", count: 65_537))], 1)
     ]
     for (root, items, limit) in invalid {
-        await #expect(throws: GitItemHistoryError.self) { try await repository.itemHistory(in: root, items: items, commitLimit: limit) }
+        await #expect(throws: GitItemHistoryError.self) {
+            try await repository.itemHistory(in: root, items: items, commitLimit: limit, cachePolicy: .reuseSnapshot)
+        }
     }
     for rejected in [folder.root, folder.root.deletingLastPathComponent(), folder.root.appendingPathComponent(".git")] {
         await #expect(throws: GitItemHistoryError.self) {
-            try await repository.itemHistory(in: folder.root, items: [child], commitLimit: 1, isUbiquitous: { $0 == rejected })
+            try await repository.itemHistory(in: folder.root, items: [child], commitLimit: 1,
+                                             cachePolicy: .reuseSnapshot, isUbiquitous: { $0 == rejected })
         }
     }
-    #expect(script.calls.isEmpty)
+    script.expectComplete()
+}
+
+@Test func itemHistoryDefaultAndExplicitReloadClearSnapshotAndThrowOlderObjectError() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    let freshFailure = startup(folder.root, revisions: "\(historyA) \(historyB)\n\(historyB)\n", limit: 1) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", "file"], tree("file", historyX)),
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyB, "--", "file"], "missing older object", status: 128)
+    ]
+    for explicit in [false, true] {
+        let script = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root) + freshFailure + snapshotFrames(folder.root))
+        let repository = GitRepository(makeProcess: script.make)
+        _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+        await #expect(throws: NSError.self) {
+            if explicit {
+                _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reload)
+            } else {
+                _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1)
+            }
+        }
+        _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+        script.expectComplete()
+    }
+}
+
+@Test func itemHistorySnapshotProjectsAliasesOrderDuplicatesAndAllOutcomes() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let alias = folder.root.appendingPathComponent("alias")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder.root)
+    try FileManager.default.createSymbolicLink(at: folder.root.appendingPathComponent("changed"),
+                                             withDestinationURL: folder.root.deletingLastPathComponent())
+    let names = ["changed", "old", "missing"]
+    let frames = startup(folder.root, revisions: "\(historyA) \(historyB)\n\(historyB)\n", limit: 1) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--"] + names,
+                     tree("changed", historyX, mode: "120000") + tree("old", historyX)),
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyB, "--", "changed", "old"], tree("old", historyX)),
+        metadataFrame(historyA, "Original author", "Original subject")
+    ]
+    let preflight = Array(startup(folder.root, revisions: "", limit: 1).prefix(2))
+    let script = HistoryTranscript(folder.root, frames: frames + [
+        .init(["rev-parse", "--show-toplevel"], folder.root.path + "\n", at: alias.resolvingSymlinksInPath()),
+        preflight[1]
+    ])
+    let repository = GitRepository(makeProcess: script.make)
+    let original = try #require(await repository.itemHistory(in: folder.root, items: names.map { folder.root.appendingPathComponent($0) },
+                                                            commitLimit: 1, cachePolicy: .reuseSnapshot))
+    let urls = ["missing", "changed", "old"].map { alias.appendingPathComponent($0) }
+    let duplicate = try #require(URL(string: alias.absoluteString + "/./changed"))
+    let reused = try #require(await repository.itemHistory(in: alias, items: urls + [duplicate], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(reused.items.map(\.url) == urls)
+    #expect(reused.items.map(\.outcome) == [original.items[2].outcome, original.items[0].outcome, original.items[1].outcome])
+    #expect(reused.items[0].outcome == .noCommit)
+    #expect(commit(reused.items[1].outcome)?.subject == "Original subject")
+    #expect(reused.items[2].outcome == .historyLimit)
+    #expect(reused.examinedCommitCount == original.examinedCommitCount)
+    #expect(reused.examinedCommitCount == 1)
+    #expect(script.calls.count == frames.count + 2)
+    script.expectComplete()
+}
+
+@Test func itemHistorySameHeadSnapshotKeepsOriginalGraphUntilReload() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    let original = startup(folder.root, revisions: "\(historyA) \(historyB)\n\(historyB)\n", limit: 1) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", "file"], tree("file", historyX)),
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyB, "--", "file"], tree("file", historyX))
+    ]
+    // A shallow boundary or replacement graph can change while HEAD stays fixed.
+    let script = HistoryTranscript(folder.root, frames: original + Array(original.prefix(2)) + snapshotFrames(folder.root))
+    let repository = GitRepository(makeProcess: script.make)
+    let first = try #require(await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    let reused = try #require(await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(first.items[0].outcome == .historyLimit)
+    #expect(reused.items[0].outcome == .historyLimit)
+    let fresh = try #require(await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reload))
+    #expect(commit(fresh.items[0].outcome)?.fullSHA == historyA)
+    script.expectComplete()
+}
+
+@Test func itemHistorySnapshotRequiresExactRootHeadLimitPathsAndActor() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    let other = folder.root.appendingPathComponent("File")
+    let script = HistoryTranscript(folder.root, frames:
+        snapshotFrames(folder.root) + snapshotFrames(folder.root, limit: 2) +
+        snapshotFrames(folder.root, name: "File", limit: 2) +
+        snapshotFrames(folder.root, name: "File", limit: 2, head: historyB))
+    let repository = GitRepository(makeProcess: script.make)
+    _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 2, cachePolicy: .reuseSnapshot)
+    _ = try await repository.itemHistory(in: folder.root, items: [other], commitLimit: 2, cachePolicy: .reuseSnapshot)
+    _ = try await repository.itemHistory(in: folder.root, items: [other], commitLimit: 2, cachePolicy: .reuseSnapshot)
+    script.expectComplete()
+
+    let rootMiss = startup(folder.root, revisions: historyA + "\n", limit: 1)
+    let parent = folder.root.deletingLastPathComponent()
+    let relative = folder.root.lastPathComponent + "/file"
+    let rootScript = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root) + [
+        .init(rootMiss[0].arguments, parent.path + "\n"),
+        .init(rootMiss[1].arguments, historyA + "\n", at: parent),
+        .init(rootMiss[2].arguments, historyA + "\n", at: parent),
+        .init(["ls-tree", "-z", "--full-tree", historyA, "--", relative], tree(relative, historyX), at: parent),
+        .init(metadataArguments(historyA), String(decoding: metadataFrame(historyA, "Author", "Other root").data, as: UTF8.self), at: parent)
+    ])
+    let rootRepository = GitRepository(makeProcess: rootScript.make)
+    _ = try await rootRepository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    let changedRoot = try #require(await rootRepository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(changedRoot.root == parent)
+    rootScript.expectComplete()
+
+    let isolated = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root) + snapshotFrames(folder.root))
+    let firstActor = GitRepository(makeProcess: isolated.make)
+    _ = try await firstActor.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    _ = try await GitRepository(makeProcess: isolated.make).itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    isolated.expectComplete()
+}
+
+@Test func itemHistorySnapshotNeverBypassesUnbornOrHeadErrorsOrCachesUnborn() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    let unborn: [HistoryFrame] = [
+        .init(["rev-parse", "--show-toplevel"], folder.root.path + "\n"),
+        .init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], "", status: 1),
+        .init(["symbolic-ref", "--quiet", "HEAD"], "refs/heads/main\n"),
+        .init(["show-ref", "--verify", "--quiet", "--", "refs/heads/main"], "", status: 1)
+    ]
+    let script = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root) + [
+        unborn[0], .init(unborn[1].arguments, "missing object", status: 128),
+        unborn[0], unborn[1], unborn[2], .init(unborn[3].arguments, "")
+    ] + unborn + unborn)
+    let repository = GitRepository(makeProcess: script.make)
+    _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    await #expect(throws: NSError.self) {
+        try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    }
+    await #expect(throws: GitItemHistoryError.self) {
+        try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    }
+    for _ in 0..<2 {
+        let result = try #require(await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot))
+        #expect(result.capturedHEAD == nil)
+        #expect(result.items[0].outcome == .noCommit)
+    }
+    script.expectComplete()
+}
+
+@Test func itemHistorySnapshotDistinguishesCanonicalUnicodePathBytes() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    // Foundation preserves distinct path bytes for this canonically equivalent pair on macOS.
+    let composed = "\u{2126}.txt", decomposed = "\u{03a9}.txt"
+    #expect(composed == decomposed)
+    #expect(Data(composed.utf8) != Data(decomposed.utf8))
+    let script = HistoryTranscript(folder.root, frames:
+        snapshotFrames(folder.root, name: composed, subject: "Composed") +
+        snapshotFrames(folder.root, name: decomposed, subject: "Decomposed"))
+    let repository = GitRepository(makeProcess: script.make)
+    let first = try #require(await repository.itemHistory(in: folder.root, items: [folder.root.appendingPathComponent(composed)],
+                                                         commitLimit: 1, cachePolicy: .reuseSnapshot))
+    let second = try #require(await repository.itemHistory(in: folder.root, items: [folder.root.appendingPathComponent(decomposed)],
+                                                          commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(commit(first.items[0].outcome)?.subject == "Composed")
+    #expect(commit(second.items[0].outcome)?.subject == "Decomposed")
+    script.expectComplete()
+}
+
+@Test func itemHistorySnapshotSubsetMissesAndInvalidationClearsEntry() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    let missing = folder.root.appendingPathComponent("missing")
+    let pair = startup(folder.root, revisions: historyA + "\n", limit: 1) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", "file", "missing"], tree("file", historyX)),
+        metadataFrame(historyA, "Author", "Pair")
+    ]
+    let script = HistoryTranscript(folder.root, frames: pair + snapshotFrames(folder.root) + snapshotFrames(folder.root))
+    let repository = GitRepository(makeProcess: script.make)
+    _ = try await repository.itemHistory(in: folder.root, items: [file, missing], commitLimit: 1)
+    _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    await repository.invalidateItemHistoryCache()
+    _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot)
+    script.expectComplete()
+}
+
+@Test func itemHistorySupersededReadsCannotInstallOrClearNewerSnapshots() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let file = folder.root.appendingPathComponent("file")
+    for scenario in ["success", "olderPreflight", "invalidate", "failedReload", "newerCancellation", "olderCancellation", "olderError"] {
+        let oldFrames = snapshotFrames(folder.root, subject: "Old")
+        let blockedIndex = scenario == "olderPreflight" ? 1 : 2
+        let child = HistoryBlockedChild(historyA + "\n", status: scenario == "olderError" ? 128 : 0)
+        defer { child.release.signal() }
+        let hasNewSnapshot = ["success", "olderPreflight", "olderCancellation", "olderError"].contains(scenario)
+        let newer: [HistoryFrame]
+        if hasNewSnapshot { newer = snapshotFrames(folder.root, subject: "New") }
+        else if scenario == "failedReload" {
+            newer = [.init(["rev-parse", "--show-toplevel"], "fresh failure", status: 128)]
+        } else { newer = [] }
+        let oldFinishes = !["olderCancellation", "olderError"].contains(scenario)
+        let probe = snapshotFrames(folder.root, subject: "Probe")
+        let script = HistoryTranscript(folder.root, frames: Array(oldFrames.prefix(blockedIndex)) + [
+            .init(oldFrames[blockedIndex].arguments, "", child: child)
+        ] + newer + (oldFinishes ? Array(oldFrames.dropFirst(blockedIndex + 1)) : []) + (hasNewSnapshot ? Array(probe.prefix(2)) : probe))
+        let repository = GitRepository(makeProcess: script.make)
+        let old = Task { try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot) }
+        defer { old.cancel() }
+        try await child.started.wait()
+        if hasNewSnapshot {
+            _ = try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reload)
+        } else if scenario == "invalidate" {
+            await repository.invalidateItemHistoryCache()
+        } else if scenario == "failedReload" {
+            await #expect(throws: NSError.self) {
+                try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reload)
+            }
+        } else {
+            let cancelled = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reload)
+            }
+            await #expect(throws: CancellationError.self) { try await cancelled.value }
+        }
+        if scenario == "olderCancellation" {
+            old.cancel()
+            #expect(child.terminationCount == 1)
+            #expect(!child.reaped)
+        }
+        child.release.signal()
+        if scenario == "olderCancellation" {
+            await #expect(throws: CancellationError.self) { try await old.value }
+        } else if scenario == "olderError" {
+            await #expect(throws: NSError.self) { try await old.value }
+        } else {
+            let result = try #require(await old.value)
+            #expect(commit(result.items[0].outcome)?.subject == "Old")
+        }
+        #expect(child.reaped)
+        let result = try #require(await repository.itemHistory(in: folder.root, items: [file], commitLimit: 1, cachePolicy: .reuseSnapshot))
+        #expect(commit(result.items[0].outcome)?.subject == (hasNewSnapshot ? "New" : "Probe"))
+        script.expectComplete()
+    }
 }
 
 @Test func itemHistoryNonrepositoryAndUnbornAreExplicit() async throws {
@@ -287,25 +539,37 @@ private func metadataFrame(_ oid: String, _ author: String, _ subject: String) -
     return HistoryFrame(metadataArguments(oid), "\(oid)\0\(author)\0\(date)\0\(subject)\0")
 }
 
-private func startup(_ root: URL, revisions: String, limit: Int) -> [HistoryFrame] {
+private func startup(_ root: URL, revisions: String, limit: Int, head: String = historyA) -> [HistoryFrame] {
     [.init(["rev-parse", "--show-toplevel"], root.path + "\n"),
-     .init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], historyA + "\n"),
-     .init(["rev-list", "--parents", "--max-count=\(limit + 1)", historyA], revisions)]
+     .init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], head + "\n"),
+     .init(["rev-list", "--parents", "--max-count=\(limit + 1)", head], revisions)]
+}
+
+private func snapshotFrames(_ root: URL, name: String = "file", limit: Int = 1,
+                            head: String = historyA, subject: String = "Snapshot") -> [HistoryFrame] {
+    startup(root, revisions: head + "\n", limit: limit, head: head) + [
+        .init(["ls-tree", "-z", "--full-tree", head, "--", name], tree(name, historyX)),
+        metadataFrame(head, "Author", subject)
+    ]
 }
 
 private struct HistoryFrame: Sendable {
     let arguments: [String]
     let data: Data
     let status: Int32
+    let child: HistoryBlockedChild?
+    let directory: URL?
 
-    init(_ arguments: [String], _ text: String, status: Int32 = 0) {
-        self.init(arguments: arguments, data: Data(text.utf8), status: status)
+    init(_ arguments: [String], _ text: String, status: Int32 = 0, child: HistoryBlockedChild? = nil, at directory: URL? = nil) {
+        self.init(arguments: arguments, data: Data(text.utf8), status: status, child: child, directory: directory)
     }
 
-    init(arguments: [String], data: Data, status: Int32) {
+    init(arguments: [String], data: Data, status: Int32, child: HistoryBlockedChild? = nil, directory: URL? = nil) {
         self.arguments = arguments
         self.data = data
         self.status = status
+        self.child = child
+        self.directory = directory
     }
 }
 
@@ -324,7 +588,9 @@ private final class HistoryTranscript: @unchecked Sendable {
             return HistoryChild(output: GitInspectionOutput(data: Data(), status: 99))
         }
         let frame = frames[index]
-        #expect(arguments == ["--no-optional-locks", "-c", "core.fsmonitor=false", "--no-lazy-fetch", "--literal-pathspecs", "-C", root.path] + frame.arguments)
+        let expected = ["--no-optional-locks", "-c", "core.fsmonitor=false", "--no-lazy-fetch", "--literal-pathspecs", "-C", (frame.directory ?? root).path] + frame.arguments
+        #expect(arguments.map { Data($0.utf8) } == expected.map { Data($0.utf8) })
+        if let child = frame.child { return child }
         return HistoryChild(output: GitInspectionOutput(data: frame.data, status: frame.status))
     }
 
@@ -369,6 +635,10 @@ private final class HistoryBlockedChild: GitInspectionChild, @unchecked Sendable
     private let lock = NSLock()
     private var terminations = 0
     private var collected = false
+    private let output: GitInspectionOutput
+    init(_ text: String = "", status: Int32 = 143) {
+        output = GitInspectionOutput(data: Data(text.utf8), status: status)
+    }
     var terminationCount: Int { lock.withLock { terminations } }
     var reaped: Bool { lock.withLock { collected } }
     func launch() {}
@@ -376,7 +646,7 @@ private final class HistoryBlockedChild: GitInspectionChild, @unchecked Sendable
         started.signal()
         guard release.wait(timeout: .now() + 10) == .success else { throw HistoryTestError.deadline }
         lock.withLock { collected = true }
-        return GitInspectionOutput(data: Data(), status: 143)
+        return output
     }
     func terminate() { lock.withLock { terminations += 1 } }
 }
