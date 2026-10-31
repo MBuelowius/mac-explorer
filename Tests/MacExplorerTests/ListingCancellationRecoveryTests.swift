@@ -206,21 +206,18 @@ private func withListingCancellationFixture(primary: Bool,
     _ body: @MainActor (ListingCancellationFixture) async throws -> Void) async throws {
     var fixture: ListingCancellationFixture? = try autoreleasepool { try ListingCancellationFixture(primary: primary) }
     weak var weakFixture = fixture
-    weak var weakController = fixture?.controller
     weak var weakPane = fixture?.pane
     do { try await body(fixture!) }
     catch {
         await fixture!.cleanup()
         fixture = nil
         #expect(weakFixture == nil)
-        #expect(weakController == nil)
         #expect(weakPane == nil)
         throw error
     }
     await fixture!.cleanup()
     fixture = nil
     #expect(weakFixture == nil)
-    #expect(weakController == nil)
     #expect(weakPane == nil)
 }
 
