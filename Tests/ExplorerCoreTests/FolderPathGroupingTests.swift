@@ -164,7 +164,11 @@ struct FolderPathGroupingTests {
                 #expect(field.sections(in: entries, direction: .descending, dateUnit: unit, now: now, calendar: calendar, locale: Locale(identifier: "en_US_POSIX")) == Array(groups.reversed()))
             }
         }
-        for grouping in [FileGrouping.none, .kind, .name, .size] {
+        let kinds = FileGrouping.kind.sections(in: entries)
+        #expect(kinds.count == 1)
+        #expect(kinds.first?.subtitle == ".txt")
+        #expect(kinds.first?.indexes == Array(entries.indices))
+        for grouping in [FileGrouping.none, .name, .size] {
             #expect(grouping.sections(in: entries).allSatisfy { $0.subtitle == nil })
         }
     }
