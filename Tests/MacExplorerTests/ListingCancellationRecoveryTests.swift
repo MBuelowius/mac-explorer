@@ -59,8 +59,9 @@ private final class ListingCancellationFixture {
     }
 
     private var operation: DirectoryReadOperation {
-        { [self] url, options, receive in
-            await MainActor.run { self.reads += 1 }
+        let reader = reader
+        return { [weak self] url, options, receive in
+            await MainActor.run { self?.reads += 1 }
             try await reader.operation(url, options, receive)
         }
     }
@@ -203,7 +204,7 @@ private struct CancellationRetainedState: Equatable {
 @MainActor
 private func withListingCancellationFixture(primary: Bool,
     _ body: @MainActor (ListingCancellationFixture) async throws -> Void) async throws {
-    var fixture: ListingCancellationFixture? = try ListingCancellationFixture(primary: primary)
+    var fixture: ListingCancellationFixture? = try autoreleasepool { try ListingCancellationFixture(primary: primary) }
     weak var weakFixture = fixture
     weak var weakController = fixture?.controller
     weak var weakPane = fixture?.pane
@@ -211,12 +212,16 @@ private func withListingCancellationFixture(primary: Bool,
     catch {
         await fixture!.cleanup()
         fixture = nil
-        #expect(weakFixture == nil && weakController == nil && weakPane == nil)
+        #expect(weakFixture == nil)
+        #expect(weakController == nil)
+        #expect(weakPane == nil)
         throw error
     }
     await fixture!.cleanup()
     fixture = nil
-    #expect(weakFixture == nil && weakController == nil && weakPane == nil)
+    #expect(weakFixture == nil)
+    #expect(weakController == nil)
+    #expect(weakPane == nil)
 }
 
 extension AppKitWindowTests {
