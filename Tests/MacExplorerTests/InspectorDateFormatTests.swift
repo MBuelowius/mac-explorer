@@ -283,3 +283,55 @@ struct InspectorDateFormatTests {
     }
 }
 }
+
+extension AppKitWindowTests.InspectorDateFormatTests {
+    @Test func distinctCapturedDatesSurviveBackingFileReplacement() async throws {
+        try await withDetailsWidthFixture { fixture in
+            let folder = try fixture.folder("DistinctDates")
+            let url = folder.appendingPathComponent("Original.txt")
+            try #require(FileManager.default.createFile(atPath: url.path, contents: Data("Original".utf8)))
+            let created = try #require(ISO8601DateFormatter().date(from: "2000-01-02T08:00:00Z"))
+            let modified = try #require(ISO8601DateFormatter().date(from: "2001-02-03T04:05:06+05:30"))
+            try FileManager.default.setAttributes([.creationDate: created, .modificationDate: modified], ofItemAtPath: url.path)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            #expect(attributes[.creationDate] as? Date == created)
+            #expect(attributes[.modificationDate] as? Date == modified)
+            let entry = try FileEntry(url: url)
+            let zone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+            let locale = Locale(identifier: "en_US_POSIX")
+            let renderer = DateLabelRenderer(locale: locale, timeZone: zone)
+            var icons = 0
+            let inspector = FileInspector(dateTimeFormat: .universal, dateRenderer: renderer,
+                dateNow: { Date(timeIntervalSince1970: 2_000_000_000) }, readIcon: { _ in icons += 1; return NSImage() })
+            defer { inspector.closePresentation() }
+            inspector.update([entry])
+            let metadata = try #require(try inspectorStack(inspector).arrangedSubviews[2] as? NSTextField)
+            #expect(metadata.stringValue.contains("Modified\n2001-02-03 04:05:06"))
+            #expect(metadata.stringValue.contains("Created\n2000-01-02 13:30:00"))
+            try FileManager.default.moveItem(at: url, to: folder.appendingPathComponent("Captured.txt"))
+            try #require(FileManager.default.createFile(atPath: url.path, contents: Data("Replacement".utf8)))
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_500_000_000)], ofItemAtPath: url.path)
+            let replacement = try FileManager.default.attributesOfItem(atPath: url.path)
+            #expect(replacement[.modificationDate] as? Date != modified)
+            for format in DateTimeFormat.allCases {
+                inspector.setDateTimeFormat(format)
+                let date = DateFormatter()
+                date.locale = locale; date.timeZone = zone
+                let time = DateFormatter()
+                time.locale = locale; time.timeZone = zone; time.timeStyle = .short
+                switch format {
+                case .application: date.dateStyle = .full
+                case .system: date.dateStyle = .short; date.timeStyle = .short
+                case .universal:
+                    date.calendar = Calendar(identifier: .gregorian)
+                    date.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                }
+                for (name, value) in [("Modified", modified), ("Created", created)] {
+                    let expected = date.string(from: value) + (format == .application ? " " + time.string(from: value) : "")
+                    #expect(metadata.stringValue.contains(name + "\n" + expected))
+                }
+                #expect(inspector.entries == [entry] && icons == 1)
+            }
+        }
+    }
+}
