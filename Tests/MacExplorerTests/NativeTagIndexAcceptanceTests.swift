@@ -8,10 +8,14 @@ private struct NativeTagIndexUnavailable: Error, CustomStringConvertible {
     var description: String { "native tag index unavailable: \(reason)" }
 }
 
+private final class NativeTagIndexCancellation: Sendable {
+    let flag = Mutex(false)
+}
+
 @MainActor
 private final class NativeTagIndexReadiness {
     private let source = SpotlightTagCandidates()
-    private let cancelled = Mutex(false)
+    private let cancelled = NativeTagIndexCancellation()
     private var continuation: CheckedContinuation<Void, any Error>?
     private var deadline: Task<Void, Never>?
     private var active = false
@@ -37,7 +41,8 @@ private final class NativeTagIndexReadiness {
                 deadline = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(45)) }
                     catch { return }
-                    self?.finish(.failure(NativeTagIndexUnavailable(reason: "45s readiness deadline; not all controls indexed")))
+                    guard let self else { return }
+                    finish(.failure(NativeTagIndexUnavailable(reason: "45s readiness deadline; observedURLs=\(observedCount), requiredControls=\(expected.count), snapshots=\(snapshots); not all controls indexed")))
                 }
                 starting = true
                 let accepted = source.start(in: [root]) { [weak self] _ in self?.observe() }
@@ -50,19 +55,19 @@ private final class NativeTagIndexReadiness {
                 }
             }
         } onCancel: {
-            cancelled.withLock { $0 = true }
+            cancelled.flag.withLock { $0 = true }
             Task { @MainActor in self.finish(.failure(CancellationError())) }
         }
     }
 
     private func observe() {
         guard active else { return }
-        guard !cancelled.withLock({ $0 }) else { finish(.failure(CancellationError())); return }
+        guard !cancelled.flag.withLock({ $0 }) else { finish(.failure(CancellationError())); return }
         guard !starting, !snapshotting else { deferredEvent = true; return }
         snapshotting = true
         let cancelled = cancelled
         let start = ContinuousClock.now
-        let values = source.snapshot(isCancelled: { cancelled.withLock { $0 } })
+        let values = source.snapshot(isCancelled: { cancelled.flag.withLock { $0 } })
         snapshotDuration += start.duration(to: ContinuousClock.now)
         snapshots += 1
         // The production adapter disables/restores updates and reads only public URL/path attributes.
@@ -86,7 +91,7 @@ private final class NativeTagIndexReadiness {
         elapsed = began.duration(to: ContinuousClock.now)
         let pending = continuation
         continuation = nil
-        if cancelled.withLock({ $0 }) { pending?.resume(throwing: CancellationError()) }
+        if cancelled.flag.withLock({ $0 }) { pending?.resume(throwing: CancellationError()) }
         else { pending?.resume(with: result) }
     }
 }
@@ -140,21 +145,31 @@ private final class NativeTagIndexRun {
 // Unlike the existing spy, this subclass executes the real Foundation start/stop implementations.
 // Cancelling immediately after accepted start avoids racing a sleep against a fast completion.
 private final class NativeTagIndexCancelQuery: NSMetadataQuery, @unchecked Sendable {
-    @MainActor var accepted = false
-    @MainActor var stops = 0
-    @MainActor var afterStart: (() -> Void)?
+    private struct State: Sendable {
+        var accepted = false
+        var stops = 0
+        var afterStart: (@MainActor @Sendable () -> Void)?
+    }
+    private let state = Mutex(State())
+    var accepted: Bool { state.withLock { $0.accepted } }
+    var stops: Int { state.withLock { $0.stops } }
+    @MainActor var afterStart: (@MainActor @Sendable () -> Void)? {
+        get { state.withLock { $0.afterStart } }
+        set { state.withLock { $0.afterStart = newValue } }
+    }
 
     override func start() -> Bool {
         let result = super.start()
-        MainActor.assumeIsolated {
-            accepted = result
-            if result { afterStart?() }
+        let callback = state.withLock { state in
+            state.accepted = result
+            return result ? state.afterStart : nil
         }
+        if let callback { MainActor.assumeIsolated { callback() } }
         return result
     }
 
     override func stop() {
-        MainActor.assumeIsolated { stops += 1 }
+        state.withLock { $0.stops += 1 }
         super.stop()
     }
 }
@@ -245,16 +260,19 @@ private final class NativeTagIndexFixture {
     }
 
     func cleanup() async throws {
-        guard created else { return }
-        guard let scope, let identity else {
-            throw NativeTagIndexUnavailable(reason: "fixture ownership identity unavailable; retain for manager cleanup: \(parent.path)")
-        }
-        let current = try await engine.snapshot(parent, in: scope)
-        guard current.identity == identity else {
-            throw NativeTagIndexUnavailable(reason: "fixture identity changed; retain: \(parent.path)")
-        }
-        try FileManager.default.removeItem(at: parent)
-        created = false
+        // Identity verification must still run when the acceptance task was cancelled.
+        try await Task { @MainActor [self] in
+            guard created else { return }
+            guard let scope, let identity else {
+                throw NativeTagIndexUnavailable(reason: "fixture ownership identity unavailable; retain for manager cleanup: \(parent.path)")
+            }
+            let current = try await engine.snapshot(parent, in: scope)
+            guard current.identity == identity else {
+                throw NativeTagIndexUnavailable(reason: "fixture identity changed; retain: \(parent.path)")
+            }
+            try FileManager.default.removeItem(at: parent)
+            created = false
+        }.value
     }
 }
 
@@ -294,7 +312,7 @@ struct NativeTagIndexAcceptanceTests {
             print("NativeTagIndex provider cap=64 results=\(paths.count) snapshotCandidates=\(result.snapshotResultCount) inspected=\(result.candidateMetadataReadCount) duplicates=\(result.duplicateURLCount) coverage=\(result.coverage) exclusions=\(result.exclusions) elapsed=\(began.duration(to: ContinuousClock.now))")
 
             let capBegan = ContinuousClock.now
-            let capped = try await NativeTagIndexRun().perform(tag: fixture.tag, roots: roots, cap: 1)
+            let capped = try await NativeTagIndexRun().perform(tag: fixture.tag, roots: [fixture.nested], cap: 1)
             #expect(capped.candidateMetadataReadCount == 1)
             #expect(capped.urls.count == 1)
             #expect(capped.completion == .candidateLimitReached)
