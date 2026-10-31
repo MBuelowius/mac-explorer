@@ -3,7 +3,7 @@ import ExplorerCore
 
 // Native adaptation of Files 37506839c60b405b5d6c4966052666842121bca9,
 // DetailsLayoutPage.xaml:1110-1175 (Files Community, MIT). Finder colors replace
-// database colors; row-constrained chips remain passive native metadata.
+// database colors; activation uses an owner-captured native indexed folder scope.
 @MainActor
 struct DetailsTagLayout {
     static let inset: CGFloat = 8
@@ -56,11 +56,12 @@ struct DetailsTagLayout {
 }
 
 @MainActor
-private final class DetailsTagChip: NSView {
+private final class DetailsTagChip: NSButton {
     let glyph = DetailsGlyphImageView()
     let label: NSTextField
     let fileTag: FileTag
     let geometry: DetailsTagLayout
+    var activate: (() -> Void)?
     var emphasized = false {
         didSet { updateColors() }
     }
@@ -70,17 +71,25 @@ private final class DetailsTagChip: NSView {
         self.geometry = geometry
         label = NSTextField(labelWithString: tag.name)
         super.init(frame: .zero)
-        toolTip = tag.name
-        setAccessibilityElement(false)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        focusRingType = .exterior
+        target = self
+        action = #selector(activateTag)
+        toolTip = "Find tag “\(tag.name)” in the indexed folder/subfolders"
+        setAccessibilityElement(true)
+        setAccessibilityLabel("Find tag “\(tag.name)” in this folder and subfolders")
+        setAccessibilityHelp(toolTip)
         glyph.image = NSImage(systemSymbolName: "tag.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: geometry.glyphSize, weight: .regular))
         glyph.imageScaling = .scaleProportionallyUpOrDown
-        glyph.toolTip = tag.name
+        glyph.toolTip = toolTip
         glyph.setAccessibilityElement(false)
         label.font = geometry.font
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
-        label.toolTip = tag.name
+        label.toolTip = toolTip
         label.setAccessibilityElement(false)
         addSubview(glyph)
         addSubview(label)
@@ -89,7 +98,30 @@ private final class DetailsTagChip: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var wantsDefaultClipping: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    @objc private func activateTag(_ sender: Any?) { activate?() }
+
+    private var table: NSTableView? {
+        var ancestor = superview
+        while let view = ancestor {
+            if let table = view as? NSTableView { return table }
+            ancestor = view.superview
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { table?.mouseDown(with: event) }
+        else { super.mouseDown(with: event) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { table?.menu(for: event) }
+    override func rightMouseDown(with event: NSEvent) { table?.rightMouseDown(with: event) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
 
     private func updateColors() {
         label.textColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
@@ -117,9 +149,19 @@ private final class DetailsTagChip: NSView {
 @MainActor
 final class DetailsTagCell: NSTableCellView {
     private(set) var geometry: DetailsTagLayout?
+    private var activation: ((FileTag) -> Void)?
+    private var binding = UUID()
+
+    func bindActivation(_ activation: @escaping (FileTag) -> Void) {
+        self.activation = activation
+        for chip in subviews.compactMap({ $0 as? DetailsTagChip }) { chip.isEnabled = !chip.fileTag.name.isEmpty }
+    }
 
     override var wantsDefaultClipping: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
             for chip in subviews.compactMap({ $0 as? DetailsTagChip }) {
@@ -129,6 +171,9 @@ final class DetailsTagCell: NSTableCellView {
     }
 
     func configure(tags: [FileTag], font: NSFont, rowHeight: CGFloat) {
+        if geometry?.tags != tags { activation = nil }
+        binding = UUID()
+        let binding = binding
         for child in subviews { child.removeFromSuperview() }
         imageView = nil
         textField = nil
@@ -136,13 +181,19 @@ final class DetailsTagCell: NSTableCellView {
         self.geometry = geometry
         let value = tags.isEmpty ? nil : tags.map(\.name).joined(separator: ", ")
         toolTip = value
-        setAccessibilityElement(value != nil)
-        setAccessibilityRole(.staticText)
+        setAccessibilityElement(false)
+        setAccessibilityRole(.group)
         setAccessibilityLabel(value == nil ? nil : "Tags")
         setAccessibilityValue(value)
         setAccessibilityHelp(value)
         for tag in tags {
             let chip = DetailsTagChip(tag: tag, geometry: geometry)
+            chip.isEnabled = activation != nil && !tag.name.isEmpty
+            chip.activate = { [weak self, weak chip] in
+                guard let self, let chip, self.binding == binding,
+                      chip.superview === self, self.superview != nil, !chip.isHidden else { return }
+                self.activation?(tag)
+            }
             chip.emphasized = backgroundStyle == .emphasized
             addSubview(chip)
         }

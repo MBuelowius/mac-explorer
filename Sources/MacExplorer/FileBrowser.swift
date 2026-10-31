@@ -561,11 +561,14 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private(set) var isSuspended = false
     var entries: [FileEntry] = [] {
         didSet {
+            detailsTagEntriesIdentity = UUID()
             invalidateDetailsSizing()
             cacheDetailsGitStatuses()
         }
     }
     var selectionChanged: (([FileEntry]) -> Void)?
+    var captureDetailsTagActivation: ((URL, UUID) -> ((FileTag) -> Void)?)?
+    private var detailsTagEntriesIdentity = UUID()
     var open: ((FileEntry) -> Void)?
     var sortChanged: ((SortField, Bool) -> Void)?
     var receiveDrop: (([URL], URL?, NSEvent.ModifierFlags, NSDragOperation) -> Bool)?
@@ -1518,6 +1521,20 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         if field == "tags" {
             let cell = DetailsTagCell()
             cell.configure(tags: entry.tags, font: presentation.font, rowHeight: presentation.rowHeight)
+            if !showingHome, !isSuspended, !acceptedSearchResults,
+               let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
+               let token = commitListingToken, let activate = captureDetailsTagActivation?(folder, token) {
+                let identity = detailsTagEntriesIdentity
+                cell.bindActivation { [weak self, weak cell] tag in
+                    guard let self, let cell, cell.isDescendant(of: self.table),
+                          !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
+                          self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
+                          self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
+                          self.entries.indices.contains(row), self.entries[row] == entry,
+                          entry.tags.contains(tag) else { return }
+                    activate(tag)
+                }
+            }
             return cell
         }
         let text = presentation.text(entry, column: DetailsSizingColumn(rawValue: field)!)

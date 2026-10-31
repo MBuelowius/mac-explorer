@@ -22,6 +22,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     private let content = NSView()
     private let fileActions = NSStackView()
     private(set) var navigationIdentity = UUID()
+    var isDetailsTagOwnerCurrent: () -> Bool = { false }
     private var stopped = false
     private(set) var isClosed = false
     var options = BrowseOptions()
@@ -89,6 +90,16 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         scopedTagSearch.isCurrentRoute = { [weak self] scope in self?.route == .scopedTag(scope) && self?.stopped == false }
         scopedTagSearch.activate = { [weak self] in self?.activate?() }
         scopedTagSearch.refresh = { [weak self] in self?.refresh() }
+        browser.captureDetailsTagActivation = { [weak self] folder, listing in
+            guard let self, self.canActivateDetailsTag(folder: folder, listing: listing) else { return nil }
+            let identity = self.navigationIdentity
+            return { [weak self] tag in
+                guard let self, self.navigationIdentity == identity,
+                      self.canActivateDetailsTag(folder: folder, listing: listing),
+                      let scope = try? ScopedTagLocation(tag: tag.name, roots: [folder]) else { return }
+                self.navigate(.scopedTag(scope))
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic companion pane") }
@@ -353,6 +364,12 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         task?.cancel()
         generation = UUID()
         return generation
+    }
+
+    private func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
+        !isClosed && !stopped && isDetailsTagOwnerCurrent() && pendingFolder == nil && generation == listing && acceptedListingGeneration == listing &&
+            route == .folder(folder) && browser.acceptedColumnFolder == folder &&
+            !browser.isSuspended && !browser.showingHome && !browser.acceptedSearchResults
     }
 
     func stop() { invalidateGitRequest(); pendingFolder = nil; browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }

@@ -173,6 +173,16 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             self.validateCommands()
         }
         scopedTagSearch.refresh = { [weak self] in self?.refresh(nil) }
+        browser.captureDetailsTagActivation = { [weak self] folder, listing in
+            guard let self, self.canActivateDetailsTag(folder: folder, listing: listing) else { return nil }
+            let identity = self.navigationIdentity
+            return { [weak self] tag in
+                guard let self, self.navigationIdentity == identity,
+                      self.canActivateDetailsTag(folder: folder, listing: listing),
+                      let scope = try? ScopedTagLocation(tag: tag.name, roots: [folder]) else { return }
+                self.navigate(.scopedTag(scope))
+            }
+        }
         let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
         paneSplit.addSplitViewItem(primary)
@@ -981,6 +991,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         UserDefaults.standard.set(values, forKey: "adaptiveFolderLayouts")
     }
 
+    private func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
+        !isClosed && pendingLocation == nil && generation == listing && acceptedListingGeneration == listing &&
+            history.location == .folder(folder) && browser.acceptedColumnFolder == folder &&
+            !browser.isSuspended && !browser.showingHome && !browser.acceptedSearchResults
+    }
+
     func detailsColumnContext(for pane: CompanionPane? = nil) -> DetailsWidthEditContext? {
         let primary = pane == nil
         let owner = pane?.browser ?? browser
@@ -1221,6 +1237,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             self.validateCommands()
         }
         pane.scopedTagSearch.isCurrentPane = { [weak self, weak pane] in self?.secondaryIsActive == true && self?.companion === pane && self?.isClosed == false }
+        pane.isDetailsTagOwnerCurrent = { [weak self, weak pane] in
+            guard let self, let pane else { return false }
+            return !self.isClosed && self.companion === pane
+        }
         pane.browser.sizeChanged = { [weak self] _ in self?.rememberFolderLayout(); self?.application.saveSession() }
         pane.selectionChanged = { [weak self, weak pane] entries in
             guard let self, self.companion === pane, !self.isClosed, self.secondaryIsActive else { return }
