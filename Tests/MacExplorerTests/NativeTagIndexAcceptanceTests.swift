@@ -50,7 +50,7 @@ private final class NativeTagIndexReadiness {
                     do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
                     catch { return }
                     guard let self else { return }
-                    finish(.failure(NativeTagIndexUnavailable(reason: "\(timeoutSeconds)s readiness deadline; observedURLs=\(observedCount), requiredControls=\(expected.count), snapshots=\(snapshots); not all controls indexed")))
+                    finish(.failure(NativeTagIndexUnavailable(reason: "\(timeoutSeconds)s readiness deadline; observedURLs=\(observedCount), requiredControls=\(expected.count), snapshots=\(snapshots), elapsed=\(began.duration(to: ContinuousClock.now)), aggregateSnapshotTime=\(snapshotDuration); not all controls indexed")))
                 }
                 starting = true
                 let accepted = source.start(in: [root]) { [weak self] _ in self?.observe() }
