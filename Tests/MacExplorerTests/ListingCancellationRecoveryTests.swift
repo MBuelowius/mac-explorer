@@ -82,6 +82,7 @@ private final class RetainedTagMemory: Sendable {
 @MainActor
 private final class ListingCancellationFixture {
     let root: URL
+    private let container: URL
     let defaults: UserDefaults
     let application: ExplorerApp
     let reader = ControlledWidthListing()
@@ -98,7 +99,9 @@ private final class ListingCancellationFixture {
     init(primary: Bool) throws {
         suite = "ListingCancellation-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: suite))
-        root = try AppKitWindowTests.temporaryRoot(suite)
+        container = try AppKitWindowTests.temporaryRoot(suite)
+        root = container.appendingPathComponent("watched", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let isolated: [String: Any] = [
             "tabs": Data(), "favorites": [String](), "recent": [String](), "recentFolders": [String](),
             "tagNames": [String](), "tagColors": [String: Int](),
@@ -116,7 +119,7 @@ private final class ListingCancellationFixture {
         }
         let tags = tags
         let engine = tags.engine
-        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json"), tagEngine: engine),
+        application = ExplorerApp(operations: FileOperations(journal: container.appendingPathComponent("operations.json"), tagEngine: engine),
             tagEngine: engine, prepareTagEdit: { urls, roots, exclusions in
                 tags.state.withLock { $0.preparations += 1 }
                 let scope = try await engine.captureScope(roots: roots, excludedRoots: exclusions)
@@ -327,7 +330,7 @@ private final class ListingCancellationFixture {
         NSApp.delegate = previousDelegate
         for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
         defaults.removePersistentDomain(forName: suite)
-        do { try FileManager.default.removeItem(at: root) }
+        do { try FileManager.default.removeItem(at: container) }
         catch { Issue.record(error) }
         withExtendedLifetime(application) {}
     }
