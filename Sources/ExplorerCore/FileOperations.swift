@@ -184,6 +184,7 @@ public actor FileOperations {
     private let tagEngine: TagMutationEngine
     private let tagJournal: (@Sendable (OperationRecord) throws -> Void)?
     private let postCommitMove: (@Sendable (URL) -> Void)?
+    private let postCommitUndoMove: (@Sendable (URL) -> Void)?
     private var busy = false
     public init(journal: URL? = nil, tagEngine: TagMutationEngine = .init(),
                 recycle: @escaping @Sendable (URL) throws -> URL = { url in
@@ -197,15 +198,18 @@ public actor FileOperations {
         self.tagEngine = tagEngine
         self.tagJournal = nil
         self.postCommitMove = nil
+        self.postCommitUndoMove = nil
     }
 
     init(journal: URL?, recycle: @escaping @Sendable (URL) throws -> URL,
-         postCommitMove: (@Sendable (URL) -> Void)?) {
+         postCommitMove: (@Sendable (URL) -> Void)?,
+         postCommitUndoMove: (@Sendable (URL) -> Void)? = nil) {
         self.journal = journal
         self.recycle = recycle
         self.tagEngine = .init()
         self.tagJournal = nil
         self.postCommitMove = postCommitMove
+        self.postCommitUndoMove = postCommitUndoMove
     }
 
     init(tagEngine: TagMutationEngine, tagJournal: @escaping @Sendable (OperationRecord) throws -> Void) {
@@ -214,6 +218,7 @@ public actor FileOperations {
         self.tagEngine = tagEngine
         self.tagJournal = tagJournal
         self.postCommitMove = nil
+        self.postCommitUndoMove = nil
     }
 
     public func previousRecords() throws -> [OperationRecord] {
@@ -514,6 +519,7 @@ public actor FileOperations {
                         if exists(staging) { try manager.removeItem(at: staging) }
                         throw error
                     }
+                    postCommitUndoMove?(action.location)
                     try manager.removeItem(at: action.location)
                 }
             case .tags: throw TagMutationFailure.mixedUndoGroup
