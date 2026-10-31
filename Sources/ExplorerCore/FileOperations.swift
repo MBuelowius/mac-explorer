@@ -184,6 +184,7 @@ public actor FileOperations {
     private let tagEngine: TagMutationEngine
     private let tagJournal: (@Sendable (OperationRecord) throws -> Void)?
     private let postCommitMove: (@Sendable (URL) -> Void)?
+    private let preCommitUndoMove: (@Sendable (URL) -> Void)?
     private let postCommitUndoMove: (@Sendable (URL) -> Void)?
     private var busy = false
     public init(journal: URL? = nil, tagEngine: TagMutationEngine = .init(),
@@ -198,17 +199,20 @@ public actor FileOperations {
         self.tagEngine = tagEngine
         self.tagJournal = nil
         self.postCommitMove = nil
+        self.preCommitUndoMove = nil
         self.postCommitUndoMove = nil
     }
 
     init(journal: URL?, recycle: @escaping @Sendable (URL) throws -> URL,
          postCommitMove: (@Sendable (URL) -> Void)?,
-         postCommitUndoMove: (@Sendable (URL) -> Void)? = nil) {
+         postCommitUndoMove: (@Sendable (URL) -> Void)? = nil,
+         preCommitUndoMove: (@Sendable (URL) -> Void)? = nil) {
         self.journal = journal
         self.recycle = recycle
         self.tagEngine = .init()
         self.tagJournal = nil
         self.postCommitMove = postCommitMove
+        self.preCommitUndoMove = preCommitUndoMove
         self.postCommitUndoMove = postCommitUndoMove
     }
 
@@ -218,6 +222,7 @@ public actor FileOperations {
         self.tagEngine = tagEngine
         self.tagJournal = tagJournal
         self.postCommitMove = nil
+        self.preCommitUndoMove = nil
         self.postCommitUndoMove = nil
     }
 
@@ -508,18 +513,29 @@ public actor FileOperations {
                 if sourceVolume != nil && sourceVolume == targetVolume {
                     try movePreservingCase(from: action.location, to: destination)
                 } else {
+                    let sourceVersion = try TransferSourceVersion.capture(action.location)
                     let staging = destination.deletingLastPathComponent().appendingPathComponent(".mac-explorer-undo-\(UUID().uuidString)")
                     do {
                         try manager.copyItem(at: action.location, to: staging)
                         guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else {
+                            try sourceVersion.validate(action.location)
                             throw try Self.transferVerificationError(at: staging)
                         }
+                        preCommitUndoMove?(action.location)
+                        guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                            throw ExplorerError.changedSinceOperation
+                        }
+                        try sourceVersion.validate(action.location)
                         try manager.moveItem(at: staging, to: destination)
                     } catch {
                         if exists(staging) { try manager.removeItem(at: staging) }
                         throw error
                     }
                     postCommitUndoMove?(action.location)
+                    guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                        throw ExplorerError.changedSinceOperation
+                    }
+                    try sourceVersion.validate(action.location)
                     try manager.removeItem(at: action.location)
                 }
             case .tags: throw TagMutationFailure.mixedUndoGroup
