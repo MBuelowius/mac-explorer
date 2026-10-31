@@ -286,6 +286,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var quickLookURLs: [URL] = []
     private var skipped = 0
     private var loading = false
+    private var cancelledPartialListing = false
     private var pendingLocation: URL?
     private let commitFactory: GitCommitDetails.Factory
     private let layoutDefaults: UserDefaults
@@ -778,13 +779,34 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let requested = requestedOptions
         let readDirectory = readDirectory
         listingTask = Task { [weak self] in
+            let finishCancellation = { [weak self] in
+                guard let self, self.generation == token, !self.isClosed else { return }
+                self.browser.resumeAcceptedCommitPresentation()
+                let acceptedRequest = self.acceptedListingGeneration == token
+                if acceptedRequest && self.loading { self.cancelledPartialListing = true }
+                self.loading = false
+                self.pendingLocation = nil
+                if let retained = self.history.current {
+                    if self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
+                        self.installWatcher(retained)
+                    }
+                    self.startGitUpdates()
+                    self.updateStatus()
+                    if !acceptedRequest { self.browser.status.stringValue += " · Navigation cancelled" }
+                } else {
+                    self.browser.status.stringValue = "Navigation cancelled"
+                }
+            }
             do {
                 try await readDirectory(url, requested) { snapshot in
                     await MainActor.run {
                         guard let self, self.generation == token, !Task.isCancelled else { return }
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
-                        if firstSnapshot { self.browser.acceptDetailsSearchContext(requested) }
+                        if firstSnapshot {
+                            self.cancelledPartialListing = false
+                            self.browser.acceptDetailsSearchContext(requested)
+                        }
                         if firstSnapshot, restoreColumns {
                             let settings = ExplorerSettingsValues(defaults: self.layoutDefaults)
                             self.browser.acceptDetailsColumns(folder: url, explicit: settings.detailsColumnOverride(for: url), defaults: settings.defaultDetailsColumns)
@@ -844,12 +866,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         self.application.saveSession()
                     }
                 }
-            } catch is CancellationError {
-                guard let self, self.generation == token, !self.isClosed else { return }
-                self.browser.resumeAcceptedCommitPresentation()
-                return
-            }
-            catch {
+                if Task.isCancelled { finishCancellation() }
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    finishCancellation()
+                    return
+                }
                 guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
                 self.browser.resumeAcceptedCommitPresentation()
                 self.loading = false
@@ -866,6 +888,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     func showHome(proposedHistory: NavigationHistory? = nil) {
         guard !isClosed else { return }
+        cancelledPartialListing = false
         browser.revokeAutomaticDetailsFitListing()
         secondaryIsActive = false
         navigationIdentity = UUID()
@@ -1104,7 +1127,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let selected = browser.selected
         let size = selected.filter { !$0.isDirectory }.reduce(Int64(0)) { $0 + $1.size }
         browser.status.stringValue = "\(browser.entries.count) \(options.query.isEmpty ? "items" : "matches")" +
-            (loading ? " · loading" : "") + (selected.isEmpty ? "" : " · \(selected.count) selected · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))") +
+            (loading ? " · loading" : "") + (cancelledPartialListing ? " · Listing cancelled · partial results" : "") +
+            (selected.isEmpty ? "" : " · \(selected.count) selected · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))") +
             (options.query.isEmpty ? "" : " · \(options.recursive ? "including subfolders" : "current folder only")") + (options.tag.map { " · Tag: \($0)" } ?? "") + (skipped == 0 ? "" : " · \(skipped) unavailable items")
         browser.table.setAccessibilityLabel("Files in \(history.current!.path)")
     }

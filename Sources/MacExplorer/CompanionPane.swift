@@ -250,6 +250,22 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         browser.status.stringValue = "Loading…"
         let readDirectory = readDirectory
         task = Task { [weak self] in
+            let finishCancellation = { [weak self] in
+                guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
+                self.browser.resumeAcceptedCommitPresentation()
+                self.gitNavigationPending = false
+                self.pendingFolder = nil
+                self.startGitUpdates()
+                if let retained = self.location {
+                    if self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
+                        self.watch(retained)
+                    }
+                    self.refreshGit()
+                }
+                self.browser.status.stringValue = self.acceptedListingGeneration == token
+                    ? "\(self.browser.entries.count) items · Listing cancelled · partial results"
+                    : "Navigation cancelled"
+            }
             do {
                 try await readDirectory(url, requested) { snapshot in
                     await MainActor.run {
@@ -302,16 +318,13 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         if snapshot.finished { self.watch(url); self.changed?() }
                     }
                 }
-            } catch is CancellationError {
-                guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
-                self.browser.resumeAcceptedCommitPresentation()
-                self.gitNavigationPending = false
-                self.pendingFolder = nil
-                self.startGitUpdates()
-                return
-            }
-            catch {
-                guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
+                if Task.isCancelled { finishCancellation() }
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    finishCancellation()
+                    return
+                }
+                guard let self, self.generation == token, !self.isClosed, !self.stopped, !Task.isCancelled else { return }
                 self.browser.resumeAcceptedCommitPresentation()
                 self.gitNavigationPending = false
                 self.pendingFolder = nil
