@@ -26,6 +26,24 @@ public struct FileEntry: Identifiable, Sendable, Equatable {
         hidingExtension && !isDirectory && !name.hasPrefix(".") ? url.deletingPathExtension().lastPathComponent : name
     }
 
+    init(url: URL, id: String, name: String, isDirectory: Bool, isPackage: Bool,
+         isSymbolicLink: Bool, isPlaceholder: Bool, size: Int64, modified: Date,
+         created: Date, kind: String, typeIdentifier: String, tags: [FileTag]) {
+        self.url = url
+        self.id = id
+        self.name = name
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.isSymbolicLink = isSymbolicLink
+        self.isPlaceholder = isPlaceholder
+        self.size = size
+        self.modified = modified
+        self.created = created
+        self.kind = kind
+        self.typeIdentifier = typeIdentifier
+        self.tags = tags
+    }
+
     public init(url: URL) throws {
         let values = try url.resourceValues(forKeys: Set(Self.keys))
         self.url = url
