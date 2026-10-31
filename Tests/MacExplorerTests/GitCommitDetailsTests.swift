@@ -274,17 +274,16 @@ extension AppKitWindowTests.GitCommitDetailsTests {
         let url = folder.appendingPathComponent("unicode")
         let commit = GitItemCommit(fullSHA: "1234567890abcdef1234567890abcdef12345678",
             authorName: "Zoë 作者", authorDate: Date(timeIntervalSince1970: 1_500_000_000), subject: "Fix café — 修正")
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        subject.refreshPresentation(dateFormatter: formatter)
+        let locale = Locale(identifier: "en_US_POSIX"), zone = TimeZone(secondsFromGMT: 0)!
+        let renderer = DateLabelRenderer(locale: locale, timeZone: zone)
+        let snapshot = renderer.snapshot(format: .universal, now: commit.authorDate)
+        subject.refreshPresentation(dateSnapshot: snapshot)
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [url, url], eligible: true)
         let call = try await gate.next(), pending = subject.task
         #expect(call.urls == [url])
         call.finish(commitHistory([url], commit: commit)); await pending?.value
-        #expect(subject.cell(for: url, column: .gitDateDetails).text == formatter.string(from: commit.authorDate))
+        #expect(subject.cell(for: url, column: .gitDateDetails).text == "2017-07-14 02:40:00")
         #expect(subject.cell(for: url, column: .gitMessageDetails).text == commit.subject)
         #expect(subject.cell(for: url, column: .gitMessageDetails).tooltip == commit.subject)
         #expect(!subject.cell(for: url, column: .gitMessageDetails).text.contains("\n"))
@@ -293,9 +292,13 @@ extension AppKitWindowTests.GitCommitDetailsTests {
         #expect(subject.cell(for: url, column: .gitSHADetails).tooltip == commit.fullSHA)
         #expect(subject.cells[GitCommitDetails.key(url)]?.count == 4)
         #expect(subject.strings[GitCommitDetails.key(url)]?.count == 4)
-        formatter.dateFormat = "dd/MM/yyyy"
-        subject.refreshPresentation(dateFormatter: formatter)
-        #expect(subject.cell(for: url, column: .gitDateDetails).text == "14/07/2017")
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = zone
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        subject.refreshPresentation(dateSnapshot: renderer.snapshot(format: .system, now: commit.authorDate))
+        #expect(subject.cell(for: url, column: .gitDateDetails).text == formatter.string(from: commit.authorDate))
         subject.update(visibleURLs: [url], eligible: false)
         subject.update(visibleURLs: [url], eligible: true)
         #expect(gate.calls.count == 1)

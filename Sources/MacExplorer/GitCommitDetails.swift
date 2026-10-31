@@ -40,18 +40,18 @@ final class GitCommitDetails {
     private var stopped = false
     private(set) var repositoryAvailable: Bool?
     private var outcomes: [Data: Outcome] = [:]
-    private var dateFormatter = DateFormatter()
+    private var dateSnapshot = DateLabelRenderer().snapshot(format: .application, now: Date())
     private(set) var cells: [Data: [DetailsColumn: Cell]] = [:]
     private(set) var task: Task<Void, Never>?
     private var drainTask: Task<Void, Never>?
     var changed: (() -> Void)?
     private(set) var strings: [Data: [DetailsColumn: String]] = [:]
 
-    func refreshPresentation(dateFormatter: DateFormatter) {
-        self.dateFormatter = dateFormatter.copy() as! DateFormatter
+    func refreshPresentation(dateSnapshot: DateLabelSnapshot, notify: Bool = true) {
+        self.dateSnapshot = dateSnapshot
         let previous = cells
         projectCells()
-        if cells != previous { changed?() }
+        if notify, cells != previous { changed?() }
     }
 
     private func projectCells() {
@@ -62,7 +62,7 @@ final class GitCommitDetails {
                 case .history(.commit(let commit)):
                     switch column {
                     case .gitDateDetails:
-                        let text = dateFormatter.string(from: commit.authorDate)
+                        let text = dateSnapshot.string(from: commit.authorDate)
                         cell = Cell(text: text, tooltip: text)
                     case .gitMessageDetails: cell = Cell(text: commit.subject, tooltip: commit.subject)
                     case .gitSHADetails: cell = Cell(text: commit.displaySHA, tooltip: commit.fullSHA)

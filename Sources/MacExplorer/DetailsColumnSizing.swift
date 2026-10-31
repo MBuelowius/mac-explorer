@@ -58,7 +58,7 @@ struct DetailsWidthEditContext {
 struct DetailsCellPresentation {
     let font: NSFont
     let hidesExtensions: Bool
-    let dateFormatter: DateFormatter
+    let dateFormatter: DateLabelSnapshot
     let gitStatuses: [String: String]
     var gitCommits: [Data: [DetailsColumn: String]] = [:]
     let iconSize: CGFloat

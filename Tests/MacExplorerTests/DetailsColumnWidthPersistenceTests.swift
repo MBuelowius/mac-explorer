@@ -107,6 +107,7 @@ final class DetailsWidthFixture {
     private var queries: [Task<TagMetadataQuery.Result, any Error>] = []
     private var listings: [ControlledWidthListing] = []
     private var windows: [ExplorerWindow] = []
+    private var standaloneBrowsers: [FileBrowser] = []
 
     init() throws {
         suite = "DetailsColumnWidths-\(UUID().uuidString)"
@@ -131,8 +132,8 @@ final class DetailsWidthFixture {
         previousAppearance = nativeApplication.appearance
         windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
         let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails", "gitDateDetails", "gitMessageDetails", "gitSHADetails"].map { "column.\($0)" }
-        preferences = (Array(isolated.keys) + columnKeys).map { ($0, UserDefaults.standard.object(forKey: $0)) }
-        for key in columnKeys { UserDefaults.standard.removeObject(forKey: key) }
+        preferences = (Array(isolated.keys) + columnKeys + [DateTimeFormat.preferenceKey]).map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        for key in columnKeys + [DateTimeFormat.preferenceKey] { UserDefaults.standard.removeObject(forKey: key) }
         for (key, value) in isolated {
             UserDefaults.standard.set(value, forKey: key)
             defaults.set(value, forKey: key)
@@ -152,15 +153,22 @@ final class DetailsWidthFixture {
         if let query = search.queryTask { queries.append(query) }
     }
 
+    func track(_ browser: FileBrowser) {
+        standaloneBrowsers.append(browser)
+    }
+
     func window(saved: SavedTab? = nil, listing: ControlledWidthListing? = nil,
-                commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() }) -> ExplorerWindow {
+                commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() },
+                readDirectory: DirectoryReadOperation? = nil) -> ExplorerWindow {
         let queryFactory: ScopedTagSearchController.QueryFactory = {
             TagMetadataQuery(source: UnavailableWidthTagSource(), policy: TagMetadataReadPolicy(
                 location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
                 physicalURL: { $0 }, tagNames: { _ in [] }))
         }
         let controller: ExplorerWindow
-        if let listing {
+        if let readDirectory {
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: readDirectory)
+        } else if let listing {
             controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
         } else {
             controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
@@ -193,6 +201,10 @@ final class DetailsWidthFixture {
     }
 
     func cleanup() async {
+        for browser in standaloneBrowsers {
+            tasks += [browser.detailsFitTask, browser.automaticDetailsFitTask].compactMap { $0 }
+            browser.suspendFolderSurface()
+        }
         for controller in windows {
             track(controller.scopedTagSearch)
             if let pane = controller.companion { track(pane.scopedTagSearch) }
@@ -218,6 +230,7 @@ final class DetailsWidthFixture {
             await controller.browser.gitCommitDetails.shutdown()
             await controller.companion?.browser.gitCommitDetails.shutdown()
         }
+        for browser in standaloneBrowsers { await browser.gitCommitDetails.shutdown() }
         for query in queries { _ = await query.result }
         application.controllers = []
         do { try FileManager.default.removeItem(at: root) }

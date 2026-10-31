@@ -46,7 +46,11 @@ private final class DetailsColumnAction: NSObject {
 @MainActor
 private final class BrowserSurface: NSView {
     var didLayout: (() -> Void)?
+    var visibilityChanged: (() -> Void)?
     override func layout() { super.layout(); didLayout?() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); visibilityChanged?() }
+    override func viewDidHide() { super.viewDidHide(); visibilityChanged?() }
+    override func viewDidUnhide() { super.viewDidUnhide(); visibilityChanged?() }
 }
 
 @MainActor
@@ -278,10 +282,16 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var commitViewportObserver: (any NSObjectProtocol)?
     private var commitFitStrings: [Data: [DetailsColumn: String]] = [:]
 
-    init(commitFactory: GitCommitDetails.Factory = { GitCommitDetails.make() }) {
+    init(commitFactory: GitCommitDetails.Factory = { GitCommitDetails.make() },
+         dateRenderer: DateLabelRenderer = DateLabelRenderer(), dateNow: @escaping () -> Date = Date.init) {
+        self.dateRenderer = dateRenderer
+        self.dateNow = dateNow
+        let format = DateTimeFormat(defaults: .standard)
+        dateTimeFormat = format
+        dateSnapshot = dateRenderer.snapshot(format: format, now: dateNow())
         gitCommitDetails = commitFactory()
         super.init(nibName: nil, bundle: nil)
-        gitCommitDetails.refreshPresentation(dateFormatter: dateFormatter)
+        gitCommitDetails.refreshPresentation(dateSnapshot: dateSnapshot)
         gitCommitDetails.changed = { [weak self] in self?.reloadCommitCells() }
     }
     required init?(coder: NSCoder) { fatalError("Programmatic file browser") }
@@ -405,6 +415,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             }
             guard isViewLoaded, viewMode != oldValue else { return }
             applyViewMode(previous: oldValue)
+            synchronizeDateClock()
             viewModeChanged?(viewMode)
             scheduleAutomaticDetailsFit()
         }
@@ -505,16 +516,94 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var selectedIDs: Set<String> = []
     private var updatingSelection = false
     private var preparingContext = false
-    private let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        return formatter
-    }()
+    private let dateRenderer: DateLabelRenderer
+    private let dateNow: () -> Date
+    private var dateSnapshot: DateLabelSnapshot
+    private(set) var dateTimeFormat: DateTimeFormat
+    private var dateTimer: Timer?
+    private var dateWindowObservers: [any NSObjectProtocol] = []
+    var dateClockIsRunning: Bool { dateTimer != nil }
+
+    var dateClockEligible: Bool {
+        guard isViewLoaded, dateTimeFormat == .application, viewMode == .details,
+              !showingHome, !isSuspended, !entries.isEmpty,
+              !view.isHiddenOrHasHiddenAncestor, let window = view.window,
+              window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
+        return window.tabGroup.map { $0.selectedWindow === window } ?? true
+    }
+
+    func setDateTimeFormat(_ format: DateTimeFormat) {
+        guard dateTimeFormat != format else { return }
+        dateTimeFormat = format
+        refreshDateLabels()
+        invalidateDetailsSizing()
+        scheduleAutomaticDetailsFit()
+        synchronizeDateClock()
+    }
+
+    func dateClockTick() {
+        guard dateClockEligible else { stopDateClock(); return }
+        refreshDateLabels()
+    }
+
+    private func refreshDateLabels() {
+        dateSnapshot = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow())
+        // Reproject the existing outcomes only; viewport updates can start a reader.
+        gitCommitDetails.refreshPresentation(dateSnapshot: dateSnapshot, notify: false)
+        guard isViewLoaded else { return }
+        let rows = table.rows(in: table.visibleRect)
+        let columns = table.tableColumns.indices.filter {
+            let column = table.tableColumns[$0]
+            return !column.isHidden && ["modified", "created", "gitDateDetails"].contains(column.identifier.rawValue)
+        }
+        guard rows.location != NSNotFound, !columns.isEmpty else { return }
+        let range = min(entries.count, max(0, rows.location))..<min(entries.count, NSMaxRange(rows))
+        for row in range {
+            for index in columns {
+                guard let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? NSTableCellView else { continue }
+                let field = table.tableColumns[index].identifier.rawValue
+                let text: String
+                switch field {
+                case "modified": text = dateSnapshot.string(from: entries[row].modified)
+                case "created": text = dateSnapshot.string(from: entries[row].created)
+                default: text = gitCommitDetails.cell(for: entries[row].url, column: .gitDateDetails).text
+                }
+                cell.textField?.stringValue = text
+                cell.toolTip = field == "gitDateDetails"
+                    ? gitCommitDetails.cell(for: entries[row].url, column: .gitDateDetails).tooltip : text
+            }
+        }
+    }
+
+    private func stopDateClock() {
+        dateTimer?.invalidate()
+        dateTimer = nil
+    }
+
+    private func synchronizeDateClock() {
+        guard dateClockEligible else { stopDateClock(); return }
+        guard dateTimer == nil else { return }
+        refreshDateLabels()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dateClockTick() }
+        }
+        dateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        synchronizeDateClock()
+    }
+
+    override func viewDidDisappear() {
+        stopDateClock()
+        super.viewDidDisappear()
+    }
     var selected: [FileEntry] { isSuspended ? [] : showingHome ? home.selected : (columnSelection ?? entries.filter { selectedIDs.contains($0.id) }) }
 
     func suspendFolderSurface() {
+        stopDateClock()
         gitCommitDetails.stop()
         revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
@@ -554,16 +643,31 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             projectDetailsColumns()
         }
         view.isHidden = false
+        synchronizeDateClock()
     }
 
     override func loadView() {
         let surface = BrowserSurface()
+        surface.visibilityChanged = { [weak self] in self?.synchronizeDateClock() }
         surface.didLayout = { [weak self] in
             self?.updateColumnsGeometry()
             self?.projectReducedNameWidth()
             self?.updateCommitViewport()
+            self?.synchronizeDateClock()
         }
         view = surface
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification,
+                     NSWindow.didMiniaturizeNotification] {
+            dateWindowObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.synchronizeDateClock() }
+            })
+        }
+        dateWindowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, (notification.object as? NSWindow) === self.view.window else { return }
+                self.stopDateClock()
+            }
+        })
         table.style = .fullWidth
         table.usesAlternatingRowBackgroundColors = false
         table.allowsMultipleSelection = true
@@ -815,6 +919,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     isolated deinit {
+        dateTimer?.invalidate()
+        for observer in dateWindowObservers { NotificationCenter.default.removeObserver(observer) }
         if let commitViewportObserver { NotificationCenter.default.removeObserver(commitViewportObserver) }
         gitCommitDetails.stop()
         if let cutObservation { cutClipboard?.removeSourceObserver(cutObservation) }
@@ -938,7 +1044,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     func detailsPresentation() -> DetailsCellPresentation {
         DetailsCellPresentation(font: .systemFont(ofSize: ExplorerSettingsValues(defaults: .standard).textSize),
                                 hidesExtensions: UserDefaults.standard.bool(forKey: "hideExtensions"),
-                                dateFormatter: dateFormatter.copy() as! DateFormatter, gitStatuses: detailsGitStatuses, gitCommits: gitCommitDetails.strings,
+                                dateFormatter: dateSnapshot, gitStatuses: detailsGitStatuses, gitCommits: gitCommitDetails.strings,
                                 iconSize: iconSize, rowHeight: table.rowHeight)
     }
 
@@ -1135,6 +1241,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         commitListingFolder = nextDirectory
         commitListingSearch = searchContext
         gitCommitDetails.accept(folder: nextDirectory, search: commitListingSearch, generation: token)
+        refreshDateLabels()
         rebuildIconSections()
         selectedIDs.formIntersection(Set(entries.map(\.id)))
         projectDetailsColumns(rescheduleAutomaticFit: false, commitUpdate: false)
@@ -1152,6 +1259,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
         if restoreFocus { view.window?.makeFirstResponder(preferredFirstResponder) }
         scheduleAutomaticDetailsFit()
+        synchronizeDateClock()
     }
     func updateGit(_ snapshot: GitSnapshot?) {
         let wasFitting = detailsAutoFit.isPending || automaticDetailsFitTask != nil
@@ -1185,7 +1293,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func refreshLabels(application: ExplorerApp) {
-        gitCommitDetails.refreshPresentation(dateFormatter: dateFormatter)
+        refreshDateLabels()
         invalidateDetailsSizing()
         guard isViewLoaded else { return }
         table.reloadData()
@@ -1196,6 +1304,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func displayHome(application: ExplorerApp) {
+        stopDateClock()
         gitCommitDetails.stop()
         revokeAutomaticDetailsFitListing()
         guard !isSuspended else { return }

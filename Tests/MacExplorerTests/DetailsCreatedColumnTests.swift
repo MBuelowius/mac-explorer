@@ -192,10 +192,7 @@ struct DetailsCreatedColumnTests {
             #expect(created.isHidden)
             #expect(!modified.isHidden)
             #expect(browser.table.allowsColumnReordering)
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .short
-            formatter.doesRelativeDateFormatting = true
+            let formatter = browser.detailsPresentation().dateFormatter
             for row in entries.indices {
                 let createdCell = try #require(browser.tableView(browser.table, viewFor: created, row: row) as? NSTableCellView)
                 let modifiedCell = try #require(browser.tableView(browser.table, viewFor: modified, row: row) as? NSTableCellView)

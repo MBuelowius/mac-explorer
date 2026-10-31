@@ -212,6 +212,9 @@ struct ExplorerSettingsValues {
             if key == nil || key == "showDetailsPane" { controller.inspectorItem.isCollapsed = !defaults.bool(forKey: "showDetailsPane") }
         }
         for browser in [controller.browser, controller.companion?.browser].compactMap({ $0 }) {
+            if key == nil || key == DateTimeFormat.preferenceKey {
+                browser.setDateTimeFormat(DateTimeFormat(defaults: defaults))
+            }
             if key == nil || key == "automaticallyFitsDetailsColumns" {
                 browser.setAutomaticallyFitsDetailsColumns(automaticallyFitsDetailsColumns)
             }
@@ -296,6 +299,8 @@ final class ExplorerSettings: NSWindowController {
     private var startupPicker: NSPopUpButton!
     private var terminalPicker: NSPopUpButton!
     private var dateUnitPicker: NSPopUpButton!
+    private let dateFormatSample = NSTextField(wrappingLabelWithString: "")
+    private let dateRenderer = DateLabelRenderer()
     private var appearanceFolder: URL?
     private let folderLabel = NSTextField(wrappingLabelWithString: "")
     private let backgroundStatus = NSTextField(wrappingLabelWithString: "")
@@ -347,6 +352,7 @@ final class ExplorerSettings: NSWindowController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func changed(_ key: String) {
+        if key == DateTimeFormat.preferenceKey { updateDateFormatSample() }
         if key == "defaultIconGrouping" {
             dateUnitPicker.isEnabled = values.grouping(for: nil).isDate
         }
@@ -426,6 +432,11 @@ final class ExplorerSettings: NSWindowController {
     }
 
     private func general() -> NSView {
+        let datePicker = choiceControl(key: DateTimeFormat.preferenceKey,
+            options: DateTimeFormat.allCases.map { ($0.title, $0.rawValue) }, fallback: DateTimeFormat.application.rawValue)
+        dateFormatSample.identifier = .init("dateFormatSample")
+        dateFormatSample.textColor = .secondaryLabelColor
+        updateDateFormatSample()
         startupPicker = NSPopUpButton()
         startupPicker.addItems(withTitles: ["Restore previous tabs", "Home", "Startup folder"])
         updateStartup()
@@ -444,12 +455,22 @@ final class ExplorerSettings: NSWindowController {
             self.defaults.set(path, forKey: "terminalApp")
             self.changed("terminalApp")
         }
-        return stack([heading("Startup"), row("On launch:", startupPicker), startupPath,
+        return stack([row("Date format", datePicker), dateFormatSample,
+                      heading("Startup"), row("On launch:", startupPicker), startupPath,
                       NSStackView(views: [button("Choose Folder…") { [weak self] in self?.chooseFolder() }, button("Use Current Folder") { [weak self] in
                           guard let self, let folder = self.currentFolder() else { NSSound.beep(); return }
                           self.setStartup(folder)
                       }]),
                       heading("Terminal"), row("Terminal application:", terminalPicker), button("Choose Terminal App…") { [weak self] in self?.chooseTerminal() }])
+    }
+    private func updateDateFormatSample() {
+        let now = Date()
+        let snapshot = dateRenderer.snapshot(format: DateTimeFormat(defaults: defaults), now: now)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let year = calendar.component(.year, from: now) - 5
+        let old = calendar.date(from: DateComponents(year: year, month: 12, day: 31, hour: 14, minute: 30))!
+        dateFormatSample.stringValue = "\(snapshot.string(from: now.addingTimeInterval(-5))) · \(snapshot.string(from: old))"
     }
     private func tabsSettings() -> NSView {
         stack([

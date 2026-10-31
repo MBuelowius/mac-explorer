@@ -1154,6 +1154,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             return self?.detailsColumnContext(for: pane)
         }
         pane.browser.setAutomaticallyFitsDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).automaticallyFitsDetailsColumns)
+        pane.browser.setDateTimeFormat(DateTimeFormat(defaults: layoutDefaults))
         if let savedOptions {
             pane.options = savedOptions
             pane.tagSelectionActive = savedOptions.tag != nil

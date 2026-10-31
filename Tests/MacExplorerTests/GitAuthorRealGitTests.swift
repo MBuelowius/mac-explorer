@@ -164,10 +164,7 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             await settle(controller.browser)
             let afterEnable = await probes[0].reads
             #expect(afterEnable.count == 1)
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .short
-            formatter.doesRelativeDateFormatting = true
+            let formatter = controller.browser.detailsPresentation().dateFormatter
             let expectedDate = formatter.string(from: try #require(ISO8601DateFormatter().date(from: alphaDate)))
             try assertCommitCell(expectedDate, name: "alpha.txt", columnID: .gitDateDetails, browser: controller.browser)
             try assertCommitCell(alphaSubject, name: "alpha.txt", columnID: .gitMessageDetails, tooltip: alphaSubject, browser: controller.browser)
