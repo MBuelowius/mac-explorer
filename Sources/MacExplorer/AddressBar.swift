@@ -581,7 +581,7 @@ final class AddressBar: NSView, NSComboBoxDelegate, NSMenuDelegate {
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === locations.menu { fillLocations(); return }
-        guard let url = menu.items.first?.representedObject as? URL else { return }
+        guard let url = menu.items.first?.representedObject as? URL, menus[url] === menu else { return }
         fill(menu, folder: url)
         loadFolders(url)
     }
