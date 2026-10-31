@@ -67,7 +67,8 @@ public actor FileOperations {
     private let tagEngine: TagMutationEngine
     private let tagJournal: (@Sendable (OperationRecord) throws -> Void)?
     private var busy = false
-    public init(journal: URL? = nil, recycle: @escaping @Sendable (URL) throws -> URL = { url in
+    public init(journal: URL? = nil, tagEngine: TagMutationEngine = .init(),
+                recycle: @escaping @Sendable (URL) throws -> URL = { url in
         var result: NSURL?
         try FileManager().trashItem(at: url, resultingItemURL: &result)
         guard let result else { throw CocoaError(.fileWriteUnknown) }
@@ -75,7 +76,7 @@ public actor FileOperations {
     }) {
         self.journal = journal
         self.recycle = recycle
-        self.tagEngine = TagMutationEngine()
+        self.tagEngine = tagEngine
         self.tagJournal = nil
     }
 

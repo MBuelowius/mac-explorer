@@ -164,9 +164,14 @@ struct TagMutationIO: Sendable {
 public struct TagMutationEngine: Sendable {
     private let policy: TagMetadataReadPolicy
     private let io: TagMutationIO
+    private let recognizedLocations: [URL]
 
-    public init() { policy = .native; io = .native }
-    init(policy: TagMetadataReadPolicy, io: TagMutationIO) { self.policy = policy; self.io = io }
+    public init() { policy = .native; io = .native; recognizedLocations = Self.recognizedRoots }
+    init(policy: TagMetadataReadPolicy, io: TagMutationIO, recognizedRoots: [URL]? = nil) {
+        self.policy = policy
+        self.io = io
+        recognizedLocations = recognizedRoots ?? Self.recognizedRoots
+    }
 
     private static var recognizedRoots: [URL] {
         ["Library/CloudStorage", "Library/Mobile Documents", "Dropbox"].map {
@@ -174,8 +179,25 @@ public struct TagMutationEngine: Sendable {
         }
     }
 
+    private func resolvedRecognizedRoots() async throws -> [URL] {
+        var roots = recognizedLocations.map(\.standardizedFileURL)
+        for logical in recognizedLocations {
+            try Task.checkCancellation()
+            do {
+                roots.append(try await policy.physicalURL(logical))
+            } catch let error as POSIXError where error.code == .ENOENT || error.code == .ENOTDIR {
+                continue
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw TagMutationFailure.unavailableMetadata
+            }
+        }
+        return Array(Set(roots)).sorted { $0.absoluteString < $1.absoluteString }
+    }
+
     public func captureScope(roots: [URL], excludedRoots: [URL]) async throws -> TagMutationScope {
-        let recognized = Self.recognizedRoots
+        let recognized = try await resolvedRecognizedRoots()
         var exclusions: [TagMutationScope.Anchor] = []
         for url in excludedRoots {
             guard url.isFileURL else { throw TagMutationFailure.outsideScope }
@@ -205,7 +227,7 @@ public struct TagMutationEngine: Sendable {
     // absence or guarantee no hydration. Separate path checks and xattr calls are not a CAS.
     private func admit(_ url: URL, in scope: TagMutationScope) async throws {
         guard url.isFileURL, url == url.standardizedFileURL else { throw TagMutationFailure.outsideScope }
-        let recognized = Self.recognizedRoots + scope.recognizedRoots
+        let recognized = try await resolvedRecognizedRoots() + scope.recognizedRoots
         if recognized.contains(where: { TagMetadataReadPolicy.contains(url, in: $0) }) ||
             scope.exclusions.contains(where: { TagMetadataReadPolicy.contains(url, in: $0.logical) }) {
             throw TagMutationFailure.excluded

@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import ExplorerCore
 
-// AUTHORED UNRUN. In-memory descriptors use nonexistent paths: successful tag snapshot/Undo
+// In-memory descriptors use nonexistent paths: successful tag snapshot/Undo
 // cannot depend on filesystem contents, directory traversal, or the legacy fingerprint.
 private let mutationRoot = URL(fileURLWithPath: "/tag-mutation-injected")
 
@@ -54,7 +54,11 @@ private final class MutationMemory: Sendable {
     }
 
     var engine: TagMutationEngine {
-        TagMutationEngine(policy: policy, io: TagMutationIO(open: { url in
+        TagMutationEngine(policy: policy, io: engineIO)
+    }
+
+    var engineIO: TagMutationIO {
+        TagMutationIO(open: { url in
             try self.state.withLock { state in
                 state.opens += 1
                 state.events.append("open:\(url.path)")
@@ -88,7 +92,7 @@ private final class MutationMemory: Sendable {
                 if state.replaceAfterWrite { state.statuses[url] = mutationStatus(99) }
                 if state.cancelAfterWrite { state.cancelled = true }
             }
-        }))
+        })
     }
 
     func scope(excluding: [URL] = []) async throws -> TagMutationScope {
@@ -150,6 +154,58 @@ private final class MutationMemory: Sendable {
     let opened = try #require(events.firstIndex(of: "open:\(logical.path)"))
     #expect(admission < opened)
     #expect(memory.state.withLock { $0.tagNameReads == 0 && $0.descriptors.isEmpty })
+}
+
+@Test func tagRecognizedProviderPhysicalAliasRejectsDirectTargetsWithoutOpening() async throws {
+    let memory = MutationMemory()
+    let dropbox = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dropbox", isDirectory: true)
+    let physical = mutationRoot.appendingPathComponent("LocalSync", isDirectory: true)
+    memory.state.withLock { $0.physical[dropbox] = physical }
+    let scope = try await memory.scope()
+    await #expect(throws: TagMutationFailure.self) {
+        _ = try await memory.engine.snapshot(physical.appendingPathComponent("item"), in: scope)
+    }
+    #expect(memory.state.withLock { $0.opens == 0 && $0.writes == 0 && $0.tagNameReads == 0 })
+}
+
+@Test func tagRecognizedProviderRetargetIsRejectedBeforeApplyAndUndoOpen() async throws {
+    let memory = MutationMemory()
+    let dropbox = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dropbox", isDirectory: true)
+    let physical = mutationRoot.appendingPathComponent("LocalSync", isDirectory: true)
+    let scope = try await memory.scope()
+    let snapshot = try await memory.engine.snapshot(physical.appendingPathComponent("item"), in: scope)
+    let opens = memory.state.withLock { $0.opens }
+    memory.state.withLock { $0.physical[dropbox] = physical }
+    let rejected = await memory.engine.apply(TagChange(snapshot: snapshot, replacement: [FileTag("new")]), in: scope)
+    #expect(rejected.outcome == .rejectedConflict)
+    #expect(memory.state.withLock { $0.opens == opens && $0.writes == 0 })
+    memory.state.withLock { $0.physical[dropbox] = dropbox }
+    let changed = await memory.engine.apply(TagChange(snapshot: snapshot, replacement: [FileTag("new")]), in: scope)
+    let receipt = try #require(changed.receipt)
+    let after = memory.state.withLock { $0.opens }
+    memory.state.withLock { $0.physical[dropbox] = physical }
+    let undone = await memory.engine.restore(receipt)
+    #expect(undone.outcome == .rejectedConflict)
+    #expect(memory.state.withLock { $0.opens == after && $0.writes == 1 && $0.tagNameReads == 0 })
+}
+
+@Test func tagRecognizedRootResolutionFailsClosedExceptForMissingLocations() async throws {
+    let memory = MutationMemory()
+    let known = mutationRoot.appendingPathComponent("KnownProvider", isDirectory: true)
+    for code in [POSIXErrorCode.ENOENT, .ENOTDIR, .EACCES] {
+        let base = memory.policy
+        let policy = TagMetadataReadPolicy(location: base.location, physicalURL: { url in
+            if url == known { throw POSIXError(code) }
+            return try await base.physicalURL(url)
+        }, tagNames: base.tagNames)
+        let engine = TagMutationEngine(policy: policy, io: memory.engineIO, recognizedRoots: [known])
+        if code == .EACCES {
+            await #expect(throws: TagMutationFailure.self) { _ = try await engine.captureScope(roots: [mutationRoot], excludedRoots: []) }
+        } else {
+            _ = try await engine.captureScope(roots: [mutationRoot], excludedRoots: [])
+        }
+    }
+    #expect(memory.state.withLock { $0.opens == 0 && $0.writes == 0 })
 }
 
 @Test func tagRecognizedCloudRootsAreExcludedEvenWithinAnAllowedHomeAnchor() async throws {
@@ -486,4 +542,82 @@ private final class MutationMemory: Sendable {
     #expect(try Data(contentsOf: original) == contents)
     try await operations.undo([remove])
     #expect(!manager.fileExists(atPath: original.path))
+}
+
+@Test func tagNativeDescriptorRoundTripRestoresFileAbsenceAndDirectoryBytes() async throws {
+    let manager = FileManager()
+    let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("TagMutationNative-\(UUID().uuidString)", isDirectory: true)
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    defer {
+        do { try manager.removeItem(at: root) }
+        catch { Issue.record(error) }
+    }
+    let file = root.appendingPathComponent("File.txt")
+    try Data([65]).write(to: file)
+    let folder = root.appendingPathComponent("Folder", isDirectory: true)
+    try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+    let original = try PropertyListSerialization.data(fromPropertyList: ["Review\n4", "Work\n6"],
+        format: .xml, options: 0)
+    let written = original.withUnsafeBytes {
+        setxattr(folder.path, FileTags.attribute, $0.baseAddress, original.count, 0, XATTR_NOFOLLOW)
+    }
+    guard written == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+    let engine = TagMutationEngine(policy: .native, io: .native, recognizedRoots: [])
+    let scope = try await engine.captureScope(roots: [root], excludedRoots: [])
+    let fileBefore = try await engine.snapshot(file, in: scope)
+    let folderBefore = try await engine.snapshot(folder, in: scope)
+    #expect(fileBefore.raw == .absent)
+    #expect(folderBefore.raw == .present(original))
+    #expect(folderBefore.tags == [FileTag("Review", color: 4), FileTag("Work", color: 6)])
+    let replacement = [FileTag(#"Local, "quoted" 東京"#, color: 2)]
+    let operations = FileOperations(journal: root.appendingPathComponent("journal.json"), tagEngine: engine)
+    let result = try await operations.mutateTags([
+        TagChange(snapshot: fileBefore, replacement: replacement),
+        TagChange(snapshot: folderBefore, replacement: replacement)
+    ], in: scope)
+    #expect(result.tagResults?.map(\.outcome) == [.changed, .changed])
+    #expect(result.undo.count == 2)
+    #expect(result.undo.allSatisfy { $0.tagReceipt?.verified == true })
+    #expect(result.persistenceError == nil)
+    #expect(try await engine.snapshot(file, in: scope).tags == replacement)
+    #expect(try await engine.snapshot(folder, in: scope).tags == replacement)
+    let record = try #require(try await operations.previousRecords().first)
+    #expect(record.completed == 2)
+    #expect(record.items.allSatisfy { $0.tagMutation?.state == .verified })
+
+    let undone = try await operations.undoTags(result.undo)
+    #expect(undone.consumed.count == 2)
+    #expect(undone.remaining.isEmpty)
+    #expect(undone.quarantined.isEmpty)
+    #expect(try await engine.snapshot(file, in: scope).raw == .absent)
+    #expect(try await engine.snapshot(folder, in: scope).raw == .present(original))
+}
+
+@Test func tagNativeDescriptorRejectsReplacedFileAndLeafSymlink() async throws {
+    let manager = FileManager()
+    let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("TagMutationNativeIdentity-\(UUID().uuidString)", isDirectory: true)
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    defer {
+        do { try manager.removeItem(at: root) }
+        catch { Issue.record(error) }
+    }
+    let file = root.appendingPathComponent("File.txt")
+    try Data([65]).write(to: file)
+    let engine = TagMutationEngine(policy: .native, io: .native, recognizedRoots: [])
+    let scope = try await engine.captureScope(roots: [root], excludedRoots: [])
+    let before = try await engine.snapshot(file, in: scope)
+    try Data([66]).write(to: file, options: .atomic)
+    let replacement = try await engine.snapshot(file, in: scope)
+    #expect(replacement.identity != before.identity)
+    let result = await engine.apply(TagChange(snapshot: before, replacement: [FileTag("Wrong item")]), in: scope)
+    #expect(result.outcome == .rejectedConflict)
+    #expect(result.receipt == nil)
+    #expect(try await engine.snapshot(file, in: scope).raw == .absent)
+    let link = root.appendingPathComponent("Link.txt")
+    try manager.createSymbolicLink(at: link, withDestinationURL: file)
+    await #expect(throws: TagMutationFailure.self) { _ = try await engine.snapshot(link, in: scope) }
+    #expect(try await engine.snapshot(file, in: scope).raw == .absent)
 }
