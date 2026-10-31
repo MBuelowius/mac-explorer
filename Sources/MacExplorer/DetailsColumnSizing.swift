@@ -84,6 +84,9 @@ struct DetailsCellPresentation {
     static let gitGlyphSize: CGFloat = 16
 
     func width(_ entry: FileEntry, column: DetailsSizingColumn) -> CGFloat {
+        if column == .tags {
+            return DetailsTagLayout(tags: entry.tags, font: font, rowHeight: rowHeight).width
+        }
         if column == .git, let status = gitStatuses[entry.url.path] {
             switch status.kind {
             case .clean: return 16

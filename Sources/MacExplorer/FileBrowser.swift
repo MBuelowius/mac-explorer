@@ -81,8 +81,8 @@ private final class BrowserStatus: NSTextField {
 }
 
 @MainActor
-private final class GitStatusImageView: NSImageView {
-    // Status cells reserve a fixed icon box instead of the symbol's baseline metrics.
+final class DetailsGlyphImageView: NSImageView {
+    // Metadata glyphs reserve a fixed icon box instead of the symbol's baseline metrics.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 }
 
@@ -106,7 +106,7 @@ final class FileCell: NSTableCellView {
         case .staged: symbol = "checkmark.circle"
         }
         if imageView == nil {
-            let image = GitStatusImageView()
+            let image = DetailsGlyphImageView()
             image.translatesAutoresizingMaskIntoConstraints = false
             image.imageScaling = .scaleProportionallyUpOrDown
             addSubview(image)
@@ -1515,6 +1515,11 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let entry = entries[row]
         let field = column!.identifier.rawValue
         let presentation = detailsPresentation()
+        if field == "tags" {
+            let cell = DetailsTagCell()
+            cell.configure(tags: entry.tags, font: presentation.font, rowHeight: presentation.rowHeight)
+            return cell
+        }
         let text = presentation.text(entry, column: DetailsSizingColumn(rawValue: field)!)
         let cell = FileCell()
         cell.metadata = field != "name"

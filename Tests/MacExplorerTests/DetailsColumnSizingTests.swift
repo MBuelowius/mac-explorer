@@ -43,12 +43,20 @@ struct DetailsColumnSizingTests {
             #expect(presentation.text(entry, column: .tags) == entry.tags.map(\.name).joined(separator: ", "))
             #expect(presentation.text(entry, column: .tags) == "Work, Review")
             #expect(presentation.text(entry, column: .size) == ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
-            for id in [DetailsSizingColumn.modified, .created, .kind, .size, .tags] {
+            for id in [DetailsSizingColumn.modified, .created, .kind, .size] {
                 let column = try #require(browser.table.tableColumn(withIdentifier: .init(id.rawValue)))
                 let cell = try #require(browser.tableView(browser.table, viewFor: column, row: 0) as? NSTableCellView)
                 #expect(cell.textField?.stringValue == presentation.text(entry, column: id))
                 #expect(cell.textField?.font == presentation.font)
             }
+            let tagsColumn = try #require(browser.table.tableColumn(withIdentifier: .init("tags")))
+            let tagsCell = try #require(browser.tableView(browser.table, viewFor: tagsColumn, row: 0) as? DetailsTagCell)
+            #expect(tagsCell.accessibilityLabel() == "Tags")
+            #expect(tagsCell.accessibilityValue() as? String == "Work, Review")
+            #expect(tagsCell.subviews.count == 2)
+            let tagsGeometry = DetailsTagLayout(tags: entry.tags, font: presentation.font, rowHeight: presentation.rowHeight)
+            #expect(presentation.width(entry, column: .tags) == tagsGeometry.width)
+            #expect(presentation.width(entry, column: .tags) > presentation.width(of: "Work, Review", column: .tags))
             let hidden = DetailsCellPresentation(font: presentation.font, hidesExtensions: true,
                 dateFormatter: presentation.dateFormatter, gitStatuses: [:], iconSize: 100, rowHeight: 34)
             #expect(hidden.text(entry, column: .name) == "File0")

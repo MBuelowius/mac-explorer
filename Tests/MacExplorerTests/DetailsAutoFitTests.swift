@@ -81,6 +81,48 @@ private func automaticFitViews(_ view: NSView) -> [NSView] {
 extension AppKitWindowTests {
 @Suite @MainActor
 struct DetailsAutoFitTests {
+    @Test func tagsAutomaticFitUsesChipGeometryAndRetainsHiddenWidthIntent() async throws {
+        try await withAutomaticFitFixture { fixture, automatic in
+            let folder = try fixture.folder("AutomaticTags")
+            let url = folder.appendingPathComponent("Tagged.txt")
+            try Data([65]).write(to: url)
+            try FileTags.write([FileTag("Review", color: 4), FileTag("Work", color: 6)], to: url)
+            let entry = try FileEntry(url: url)
+            let source = fixture.listing()
+            let controller = fixture.window(listing: source,
+                commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }, debounce: {}) })
+            let browser = controller.browser
+            let clock = automatic.attach(browser)
+            controller.navigate(folder)
+            let request = await source.next()
+            await request.deliver([entry], finished: true)
+            request.finish()
+            await controller.listingTask?.value
+            await controller.gitTask?.value
+            browser.editDetailsColumn(.tags, visible: true)
+            let defaultsBefore = ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumnWidths
+            let presentation = browser.detailsPresentation()
+            let width = presentation.width(entry, column: .tags)
+            #expect(width > presentation.width(of: "Review, Work", column: .tags))
+            browser.setAutomaticallyFitsDetailsColumns(true)
+            clock.advance(.milliseconds(250))
+            await browser.automaticDetailsFitTask?.value
+            #expect(browser.desiredDetailsWidths["tags"] == width)
+            let column = try #require(browser.table.tableColumns.firstIndex { $0.identifier.rawValue == "tags" })
+            let cell = try #require(browser.table.view(atColumn: column, row: 0, makeIfNecessary: true) as? DetailsTagCell)
+            #expect(cell.accessibilityValue() as? String == "Review, Work")
+            browser.editDetailsColumn(.tags, visible: false)
+            browser.acceptDetailsWidths(["tags": 241])
+            browser.setAutomaticallyFitsDetailsColumns(false)
+            browser.setAutomaticallyFitsDetailsColumns(true)
+            clock.advance(.milliseconds(250))
+            await browser.automaticDetailsFitTask?.value
+            #expect(browser.desiredDetailsWidths["tags"] == 241)
+            #expect(ExplorerSettingsValues(defaults: fixture.defaults).defaultDetailsColumnWidths == defaultsBefore)
+            #expect(!browser.detailsAutoFit.isPending)
+        }
+    }
+
     @Test func trailingDeadlineUsesLatestActionAndIndependentClocks() {
         let firstClock = DetailsFitClock()
         let secondClock = DetailsFitClock()
