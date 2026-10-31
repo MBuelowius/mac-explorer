@@ -651,6 +651,25 @@
         "Sources/MacExplorer/NavigationViews.swift"
       ],
       "adaptation": "The pinned Details status cell is a 16-point ThemedIcon with a status-name tooltip. ShellViewModel assigns icon styles for Added, Deleted, Modified and Untracked and assigns the model status name; the pinned Untracked style uses Removed. GitHelpers derives these values from the first matching direct or descendant tree change and localizes four change kinds. Native cells use public SF Symbols with full existing native status descriptions as tooltip and accessibility label, value and help. Native untracked, conflict, rename and staged symbols preserve richer porcelain descriptions rather than copying the upstream blank or Removed projections; this is an explicit native presentation adaptation, not a claim of LibGit2 status-priority equivalence. Folder change counts remain text and clean cells remain empty. Selected glyphs use the native selected-control text color and unselected glyphs use label color. A dedicated status image view uses a fixed 16-point frame and alignment rectangle, excluding SF Symbol baseline insets from the column icon box; ordinary file icons retain their existing alignment behavior. One UI-neutral typed status cache is populated at accepted entry or Git-snapshot boundaries; cell redraw, collection tooltips and fitting consume captured values without Git or physical-path lookup. Fitting measures the 16-point file glyph plus native padding and folder summary text, retaining existing width limits and overrides. The inspector selection suffix migrates to the typed snapshot result while retaining its existing selection-time lookup. The old string snapshot API is removed after caller migration. Core XY/title priority, repository reads, cancellation, pane ownership, visibility defaults and unsortable headers are unchanged. Actual pinned XAML and C# were read before implementation. The pinned GitHelpers blob 71984e7d50fad499cfa0923015d2f61026b0dcc2 was identical to the observed live default-branch file on 2026-10-31; no current upstream HEAD or Windows runtime proof is inferred. No upstream source or assets are newly vendored."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/DetailsTagCell.swift",
+        "Sources/MacExplorer/DetailsColumnSizing.swift",
+        "Sources/MacExplorer/ExplorerSettings.swift",
+        "Sources/MacExplorer/FileBrowser.swift"
+      ],
+      "adaptation": "The pinned Details TagsRepeater binds FileTagsUI in horizontal name-and-icon pills with a 24-point height, 4-point inter-pill gap, 8-point internal padding and icon gap, 16-point custom-colored tag icon, 200-point name cap, ellipsis and full-name tooltip. The actual C# TagItem_Tapped submits a formatted tag search; RemoveTagIcon_Tapped removes the matching stored tag ID and refreshes tag groups. Native Details instead presents passive cached Finder tag chips in both panes, preserving FileEntry.tags order and names. Finder color indices use native system colors, with a neutral fallback for uncolored or unknown values. Row-constrained height, glyph and font sizes adapt the source geometry to compact native rows; fitting uses the same cached chip geometry and the existing column limits. Full aggregate and per-tag tooltips and a Tags accessibility value retain names clipped by narrow columns. Empty rebinding clears chips, tooltips and accessibility values. Native selected-control text roles preserve selected-cell readability. A shared metadata glyph image view retains the fixed icon box without SF Symbol alignment insets, including the existing Git status frame contract. Rendering and fitting introduce no tag metadata or content reads, writes, Git reads, provider queries, navigation or preference changes. Existing guarded tag edit and filter commands remain their current owners. Upstream pill tap, hover-remove and write interactions are not ported in this presentation slice. Actual pinned XAML and C# were read before implementation, and corresponding live raw-source markup and handlers were deliberately checked on 2026-10-31 after connector transport failures. No fresh upstream HEAD or blob identity is inferred from that web comparison; the pin is unchanged. The inspected source headers declare MIT. No upstream implementation, symbols or other assets are newly vendored. Source and hosted attribute checks do not certify physical contrast, tooltip hover, VoiceOver or interaction acceptance."
     }
   ]
 }

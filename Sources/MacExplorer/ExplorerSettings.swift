@@ -248,6 +248,10 @@ struct ExplorerSettingsValues {
     }
 
     @MainActor func applyTextSize(in view: NSView) {
+        if let cell = view as? DetailsTagCell, let geometry = cell.geometry {
+            cell.configure(tags: geometry.tags, font: .systemFont(ofSize: textSize), rowHeight: geometry.rowHeight)
+            return
+        }
         if let text = view as? NSTextField { text.font = .systemFont(ofSize: textSize) }
         for child in view.subviews { applyTextSize(in: child) }
     }

@@ -122,7 +122,10 @@ struct DetailsTagCellTests {
                 let sort = browser.table.sortDescriptors
                 for format in [DateTimeFormat.system, .universal, .application] {
                     browser.setDateTimeFormat(format)
-                    browser.table.reloadData()
+                    #expect(browser.table.selectedRowIndexes == selection, "Date-format reproject preserves selection")
+                    let tagColumn = try #require(browser.table.tableColumns.firstIndex { $0.identifier.rawValue == "tags" })
+                    browser.table.reloadData(forRowIndexes: IndexSet(entries.indices), columnIndexes: IndexSet(integer: tagColumn))
+                    #expect(browser.table.selectedRowIndexes == selection, "Tag-cell redraw preserves selection")
                     for entry in entries {
                         let rendered = try cell(browser, entry: entry)
                         try expectTags(rendered, entry.tags)
@@ -133,6 +136,7 @@ struct DetailsTagCellTests {
                     #expect(browser.desiredDetailsWidths["tags"] == 800)
                     let column = try #require(browser.table.tableColumns.firstIndex { $0.identifier.rawValue == "tags" })
                     browser.table.moveColumn(column, toColumn: column == 0 ? 1 : 0)
+                    #expect(browser.table.selectedRowIndexes == selection, "Column move preserves selection")
                 }
                 #expect(browser.table.selectedRowIndexes == selection)
                 #expect(browser.table.sortDescriptors == sort)
@@ -151,6 +155,40 @@ struct DetailsTagCellTests {
             #expect(pane.history == paneHistory)
             #expect(controller.secondaryIsActive == activePane)
             #expect(NSDictionary(dictionary: fixture.defaults.dictionaryRepresentation()).isEqual(to: preferences))
+            for browser in browsers {
+                browser.acceptDetailsWidths(["tags": 800])
+                browser.select(urls: [entries[2].url])
+            }
+            let fontSelections = browsers.map { $0.table.selectedRowIndexes }
+            let visibleCells = try browsers.map { try cell($0, entry: entries[2]) }
+            for size in [13, 18, 24, 13] {
+                UserDefaults.standard.set(size, forKey: "explorerTextSize")
+                fixture.defaults.set(size, forKey: "explorerTextSize")
+                fixture.application.applySettings(ExplorerSettingsValues(defaults: fixture.defaults), changedKey: "explorerTextSize")
+                for (index, browser) in browsers.enumerated() {
+                    let rendered = visibleCells[index]
+                    #expect(rendered.isDescendant(of: browser.table))
+                    let presentation = browser.detailsPresentation()
+                    let expected = DetailsTagLayout(tags: entries[2].tags, font: presentation.font, rowHeight: presentation.rowHeight)
+                    let actual = try #require(rendered.geometry)
+                    #expect(actual.font == expected.font)
+                    #expect(actual.chipWidths == expected.chipWidths)
+                    #expect(presentation.width(entries[2], column: .tags) == actual.width)
+                    rendered.layoutSubtreeIfNeeded()
+                    #expect(rendered.bounds.width >= expected.chipWidths[0] + DetailsTagLayout.inset * 2)
+                    #expect(rendered.subviews.first?.frame.width == expected.chipWidths.first)
+                    for chip in rendered.subviews {
+                        let label = try #require(chip.subviews.compactMap { $0 as? NSTextField }.first)
+                        #expect(label.font == expected.font)
+                    }
+                    #expect(browser.table.selectedRowIndexes == fontSelections[index])
+                    try expectTags(rendered, entries[2].tags)
+                }
+            }
+            #expect(controller.navigationIdentity == identity)
+            #expect(pane.navigationIdentity == paneIdentity)
+            #expect(controller.history == history)
+            #expect(pane.history == paneHistory)
             #expect(await calls.listings == baselineListings)
             #expect(await calls.git == baselineGit)
             #expect(try FileTags.read(oldEntry.url) == [FileTag("Changed on disk with a wider name", color: 3)])

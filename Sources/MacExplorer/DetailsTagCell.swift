@@ -14,12 +14,14 @@ struct DetailsTagLayout {
 
     let tags: [FileTag]
     let font: NSFont
+    let rowHeight: CGFloat
     let height: CGFloat
     let glyphSize: CGFloat
     let chipWidths: [CGFloat]
 
     init(tags: [FileTag], font: NSFont, rowHeight: CGFloat) {
         self.tags = tags
+        self.rowHeight = rowHeight
         let height = min(24, max(0, rowHeight - 2))
         self.height = height
         let glyphSize = min(16, max(0, height - 4))
@@ -57,14 +59,14 @@ struct DetailsTagLayout {
 private final class DetailsTagChip: NSView {
     let glyph = DetailsGlyphImageView()
     let label: NSTextField
-    let tag: FileTag
+    let fileTag: FileTag
     let geometry: DetailsTagLayout
     var emphasized = false {
         didSet { updateColors() }
     }
 
     init(tag: FileTag, geometry: DetailsTagLayout) {
-        self.tag = tag
+        self.fileTag = tag
         self.geometry = geometry
         label = NSTextField(labelWithString: tag.name)
         super.init(frame: .zero)
@@ -91,7 +93,7 @@ private final class DetailsTagChip: NSView {
 
     private func updateColors() {
         label.textColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
-        glyph.contentTintColor = emphasized ? .alternateSelectedControlTextColor : DetailsTagLayout.color(tag.color)
+        glyph.contentTintColor = emphasized ? .alternateSelectedControlTextColor : DetailsTagLayout.color(fileTag.color)
         needsDisplay = true
     }
 
@@ -114,7 +116,7 @@ private final class DetailsTagChip: NSView {
 
 @MainActor
 final class DetailsTagCell: NSTableCellView {
-    private var geometry: DetailsTagLayout?
+    private(set) var geometry: DetailsTagLayout?
 
     override var wantsDefaultClipping: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
