@@ -537,6 +537,25 @@
         "Sources/MacExplorer/ExplorerWindow.swift"
       ],
       "adaptation": "The pinned GeneralPage.xaml chooser is already included in the existing XAML bundle. Shared date-format behavior is based on the pinned General settings chooser, GeneralViewModel/GeneralSettingsService, and Application/System/Universal formatters. Application is the default, with elapsed-duration relative labels below seven days and localized full dates for older/future values. System uses local short date and time; Universal uses local numeric yyyy-MM-dd HH:mm:ss. Native formatting uses public Foundation locale formatters, so wording and system patterns follow macOS rather than Windows application culture. Universal deliberately uses Gregorian POSIX ASCII digits. There is no custom-format option in this pin. Invalid dates use an empty native cell instead of upstream whitespace. One snapshot supplies file Modified/Created dates and cached Git author-date projections. Explicit format changes reproject both panes without listing or history reads; current visible Details surfaces refresh relative labels with presentation-only clock work. Fitting snapshots freeze format/time, and periodic ticks do not persist widths or trigger automatic-fit churn. No Git API/sort/cache ownership changes, no document-content reads and no account/provider queries. All C# inspected formatter/settings implementations have MIT headers. The nonvendored DateTimeFormats.cs enum explicitly declares MPL-2.0; only its choice names and numeric values are recorded as functional facts in the native implementation, with no upstream source file vendored. The existing source pin is unchanged. Live Application blob b122431d67f99a605d96431271041fd82a2375c0 matches the pin and observed live GeneralSettingsService f0acf6c491174bae08f8550d927b43f6f2487f34 retains the same default. No independent latest-main HEAD assertion or physical UI acceptance follows from these source observations."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Properties/GeneralPage.xaml.cs",
+        "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs",
+        "src/Files.App/ViewModels/Properties/Items/FileProperties.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Properties/GeneralPage.xaml.cs": "MIT",
+        "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs": "MIT",
+        "src/Files.App/ViewModels/Properties/Items/FileProperties.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FileProperties.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
+      ],
+      "adaptation": "The retained Properties GeneralPage XAML binds Created, Modified and Accessed timestamp strings. The pinned SelectedItemsPropertiesViewModel setters use the same ToShortLabel formatter as file-list dates, while GeneralPage refreshes cached raw timestamps once per second and stops its timer on disposal. Native Properties retains its captured Date values and label references from initial metadata loading, then applies the existing shared DateLabelSnapshot. Application, System and local Universal formatting match the previously documented native locale and Gregorian adaptations. Accessed remains on the native Details page; missing access dates stay omitted and sentinel dates stay blank. Explicit setting changes reach visible Properties controllers retained by every Explorer window, including companion-origin windows, without rebuilding pages or rereading entry, resource, tag, permission or file-content data. A weak visible-window Application clock updates cached label presentation only, with generation guards against stopped or superseded callbacks. Close, cancellation, hidden or minimized windows, disappearance and destruction stop the clock; intentional reappearance can resume it. Date changes preserve the existing permission, size, checksum and comparison owners and editable state. Inspector date formatting is a separate consumer outside this slice. Observed live GeneralPage blob fb5ae5cc80c85b62ddc6c85a644c3cbaf142837b retains timer, cached reassignment and disposal behavior; live SelectedItemsPropertiesViewModel blob fae0cf8b768da0d0242a80b84a4db9546887c6f8 matches the pinned timestamp setters. The source pin is unchanged; physical native acceptance does not follow from source inspection."
     }
   ]
 }

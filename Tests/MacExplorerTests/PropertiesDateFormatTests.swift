@@ -1,5 +1,5 @@
 import AppKit
-import ExplorerCore
+@testable import ExplorerCore
 import Testing
 @testable import MacExplorer
 
@@ -309,4 +309,96 @@ struct PropertiesDateFormatTests {
         }
     }
 }
+}
+
+extension AppKitWindowTests.PropertiesDateFormatTests {
+    @Test func actualDatesKeepTheirCapturedValuesAfterTheBackingPathIsReplaced() async throws {
+        try await withDetailsWidthFixture { fixture in
+            let url = try fixture.folder("ActualDateCapture").appendingPathComponent("source.txt")
+            try #require(FileManager.default.createFile(atPath: url.path, contents: Data("Original".utf8)))
+            let modified = try #require(ISO8601DateFormatter().date(from: "2001-02-03T04:05:06+05:30"))
+            let created = try #require(ISO8601DateFormatter().date(from: "2000-01-02T08:00:00Z"))
+            try FileManager.default.setAttributes([.creationDate: created, .modificationDate: modified], ofItemAtPath: url.path)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            #expect(attributes[.creationDate] as? Date == created)
+            #expect(attributes[.modificationDate] as? Date == modified)
+            let entry = try FileEntry(url: url)
+            let captured = entry
+            #expect(captured.created != captured.modified)
+            let locale = Locale(identifier: "en_US_POSIX")
+            let zone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+            let renderer = DateLabelRenderer(locale: locale, timeZone: zone)
+            let now = Date(timeIntervalSince1970: 2_000_000_000)
+            var reads = 0
+            var accessed: Date?
+            let properties = FileProperties(url: entry.url, dateTimeFormat: .universal, dateRenderer: renderer, dateNow: { now }, readDetails: { url in
+                reads += 1
+                let values = try url.resourceValues(forKeys: [.contentAccessDateKey])
+                accessed = values.contentAccessDate
+                return values
+            })
+            defer { properties.cancelOperations() }
+            let fields = try propertiesDateFields(properties)
+            #expect(fields["Modified"]?.stringValue == "2001-02-03 04:05:06")
+            #expect(reads == 1)
+            let aside = entry.url.deletingLastPathComponent().appendingPathComponent("CapturedOriginal.txt")
+            try FileManager.default.moveItem(at: entry.url, to: aside)
+            try #require(FileManager.default.createFile(atPath: entry.url.path, contents: Data("Replacement".utf8)))
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_500_000_000)], ofItemAtPath: entry.url.path)
+            let replacement = try FileManager.default.attributesOfItem(atPath: entry.url.path)
+            #expect(replacement[.modificationDate] as? Date != captured.modified)
+            for format in [DateTimeFormat.system, .application, .universal] {
+                properties.setDateTimeFormat(format)
+                let expected = DateFormatter()
+                expected.locale = locale
+                expected.timeZone = zone
+                switch format {
+                case .application: expected.dateStyle = .full; expected.timeStyle = .none
+                case .system: expected.dateStyle = .short; expected.timeStyle = .short
+                case .universal:
+                    expected.calendar = Calendar(identifier: .gregorian)
+                    expected.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                }
+                for (name, date) in [("Created", captured.created), ("Modified", captured.modified)] {
+                    #expect(fields[name]?.stringValue == expected.string(from: date))
+                    #expect(fields[name]?.toolTip == expected.string(from: date))
+                }
+                if let accessed { #expect(fields["Accessed"]?.stringValue == expected.string(from: accessed)) }
+                else { #expect(fields["Accessed"] == nil) }
+                #expect(reads == 1)
+            }
+        }
+    }
+}
+
+extension AppKitWindowTests.PropertiesDateFormatTests {
+    @Test func activeDateSelectionTracksFormatAndClockChanges() async throws {
+        try await withDetailsWidthFixture { fixture in
+            let entry = try #require(fixture.entries(in: fixture.root.appendingPathComponent("SelectedDate")).first)
+            var now = entry.modified.addingTimeInterval(5)
+            let renderer = DateLabelRenderer(locale: Locale(identifier: "en_US"), timeZone: TimeZone(secondsFromGMT: 0)!)
+            let properties = FileProperties(url: entry.url, dateTimeFormat: .system, dateRenderer: renderer, dateNow: { now })
+            let window = PropertiesDateWindow(contentViewController: properties)
+            window.isReleasedWhenClosed = false
+            defer { properties.cancelOperations(); window.contentViewController = nil; window.close() }
+            window.setContentSize(NSSize(width: 560, height: 700))
+            properties.view.layoutSubtreeIfNeeded()
+            properties.viewDidAppear()
+            let field = try #require(propertiesDateFields(properties)["Modified"])
+            try #require(window.makeFirstResponder(field))
+            field.selectText(nil)
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            let selected = NSRange(location: 1, length: 3)
+            editor.setSelectedRange(selected)
+            properties.setDateTimeFormat(.universal)
+            #expect(editor.string == renderer.snapshot(format: .universal, now: now).string(from: entry.modified))
+            #expect(editor.string == field.stringValue && editor.selectedRange() == selected)
+            properties.setDateTimeFormat(.application)
+            let generation = try #require(properties.dateClockGeneration)
+            now = now.addingTimeInterval(1)
+            properties.dateClockTick(generation: generation)
+            #expect(editor.string == "6 seconds ago")
+            #expect(editor.string == field.stringValue && editor.selectedRange() == selected)
+        }
+    }
 }
