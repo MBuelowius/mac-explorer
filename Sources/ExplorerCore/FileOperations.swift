@@ -13,6 +13,14 @@ public struct OperationItem: Codable, Sendable {
     public var displaced: URL?
     public var outcome: ItemOutcome
     public var message: String?
+    public var tagMutation: TagMutationPayload? = nil
+}
+
+public struct TagMutationPayload: Codable, Sendable {
+    public enum State: String, Codable, Sendable { case prepared, verified, issuedUnverified, finishedWithoutWrite, interrupted }
+    public var state: State
+    public var outcome: TagMutationOutcome?
+    public var receipt: TagMutationReceipt?
 }
 
 public struct OperationRecord: Codable, Identifiable, Sendable {
@@ -27,22 +35,37 @@ public struct OperationRecord: Codable, Identifiable, Sendable {
 }
 
 public struct UndoAction: Sendable {
-    enum Inverse: Sendable { case remove, move(URL) }
+    enum Inverse: Sendable { case remove, move(URL), tags(TagMutationReceipt) }
     let location: URL
     let inverse: Inverse
-    let fingerprint: String
+    let fingerprint: String?
     public let title: String
+    public var tagReceipt: TagMutationReceipt? {
+        if case .tags(let receipt) = inverse { return receipt }
+        return nil
+    }
 }
 
 public struct OperationResult: Sendable {
     public let record: OperationRecord
     public let undo: [UndoAction]
+    public var tagResults: [TagMutationResult]? = nil
+    public var persistenceError: String? = nil
+}
+
+public struct TagUndoResult: Sendable {
+    public let consumed: [UndoAction]
+    public let remaining: [UndoAction]
+    public let quarantined: [UndoAction]
+    public let results: [TagMutationResult]
 }
 
 public actor FileOperations {
     private let manager = FileManager()
     private let journal: URL?
     private let recycle: @Sendable (URL) throws -> URL
+    private let tagEngine: TagMutationEngine
+    private let tagJournal: (@Sendable (OperationRecord) throws -> Void)?
     private var busy = false
     public init(journal: URL? = nil, recycle: @escaping @Sendable (URL) throws -> URL = { url in
         var result: NSURL?
@@ -52,6 +75,15 @@ public actor FileOperations {
     }) {
         self.journal = journal
         self.recycle = recycle
+        self.tagEngine = TagMutationEngine()
+        self.tagJournal = nil
+    }
+
+    init(tagEngine: TagMutationEngine, tagJournal: @escaping @Sendable (OperationRecord) throws -> Void) {
+        self.journal = nil
+        self.recycle = { _ in throw CocoaError(.featureUnsupported) }
+        self.tagEngine = tagEngine
+        self.tagJournal = tagJournal
     }
 
     public func previousRecords() throws -> [OperationRecord] {
@@ -62,6 +94,10 @@ public actor FileOperations {
                 for index in record.items.indices where record.items[index].outcome == .running {
                     record.items[index].outcome = .failed
                     record.items[index].message = "Interrupted. Inspect source, destination, and any staging location before retrying."
+                    if record.items[index].tagMutation != nil {
+                        record.items[index].tagMutation?.state = .interrupted
+                        record.items[index].message = "Interrupted tag operation; write state is uncertain. Inspect before retrying."
+                    }
                 }
             }
             return record
@@ -302,6 +338,10 @@ public actor FileOperations {
 
     public func undo(_ actions: [UndoAction]) throws {
         guard !busy else { throw ExplorerError.busy }
+        // Tag groups require the receipt-preserving async path, before any content fingerprint.
+        guard !actions.contains(where: { if case .tags = $0.inverse { return true }; return false }) else {
+            throw TagMutationFailure.mixedUndoGroup
+        }
         // Validate the entire group before applying any inverse.
         for action in actions {
             guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else { throw ExplorerError.changedSinceOperation }
@@ -328,8 +368,120 @@ public actor FileOperations {
                     }
                     try manager.removeItem(at: action.location)
                 }
+            case .tags: throw TagMutationFailure.mixedUndoGroup
             }
         }
+    }
+
+    private func saveTags(_ record: OperationRecord) throws {
+        if let tagJournal { try tagJournal(record) }
+        else { try save(record) }
+    }
+
+    public func mutateTags(_ changes: [TagChange], in scope: TagMutationScope,
+                           isCancelled: @Sendable () -> Bool = { false }) async throws -> OperationResult {
+        guard !busy else { throw ExplorerError.busy }
+        busy = true
+        defer { busy = false }
+        var record = OperationRecord(id: UUID(), title: "Change Tags", started: Date(), items: changes.map {
+            OperationItem(source: $0.snapshot.logicalURL, outcome: .running,
+                tagMutation: TagMutationPayload(state: .prepared))
+        })
+        // A failed initial journal must prevent every write.
+        try saveTags(record)
+        var undo: [UndoAction] = []
+        var results: [TagMutationResult] = []
+        var persistenceError: String?
+        var stopped = false
+        for index in changes.indices {
+            let result: TagMutationResult
+            if stopped || Task.isCancelled || isCancelled() {
+                result = TagMutationResult(outcome: .cancelledBeforeWrite, receipt: nil, message: "Not attempted.")
+            } else {
+                result = await tagEngine.apply(changes[index], in: scope, isCancelled: isCancelled)
+            }
+            results.append(result)
+            let state: TagMutationPayload.State
+            switch result.outcome {
+            case .changed:
+                record.items[index].outcome = .completed
+                state = .verified
+            case .unchanged:
+                record.items[index].outcome = .skipped
+                state = .finishedWithoutWrite
+            case .cancelledBeforeWrite:
+                record.items[index].outcome = .cancelled
+                state = .finishedWithoutWrite
+                stopped = true
+            case .writeSucceededUnverified:
+                record.items[index].outcome = .failed
+                state = .issuedUnverified
+            case .rejectedConflict, .failedBeforeWrite:
+                record.items[index].outcome = .failed
+                state = .finishedWithoutWrite
+            }
+            record.items[index].message = result.message
+            record.items[index].tagMutation = TagMutationPayload(state: state, outcome: result.outcome, receipt: result.receipt)
+            if let receipt = result.receipt {
+                undo.append(UndoAction(location: receipt.snapshot.logicalURL, inverse: .tags(receipt), fingerprint: nil, title: "Change Tags"))
+            }
+            if persistenceError == nil {
+                do { try saveTags(record) }
+                catch { persistenceError = String(describing: error); stopped = true }
+            }
+        }
+        record.finished = Date()
+        if persistenceError == nil {
+            do { try saveTags(record) }
+            catch { persistenceError = String(describing: error) }
+        }
+        return OperationResult(record: record, undo: undo, tagResults: results, persistenceError: persistenceError)
+    }
+
+    public func undoTags(_ actions: [UndoAction],
+                         isCancelled: @Sendable () -> Bool = { false }) async throws -> TagUndoResult {
+        guard !busy else { throw ExplorerError.busy }
+        guard actions.allSatisfy({ if case .tags = $0.inverse { return true }; return false }) else {
+            throw TagMutationFailure.mixedUndoGroup
+        }
+        busy = true
+        defer { busy = false }
+        var consumed: [UndoAction] = []
+        var remaining: [UndoAction] = []
+        var quarantined: [UndoAction] = []
+        var results: [TagMutationResult] = []
+        var stopped = false
+        for action in actions.reversed() {
+            guard case .tags(let receipt) = action.inverse else { continue }
+            if !receipt.verified {
+                quarantined.append(action)
+                results.append(TagMutationResult(outcome: .rejectedConflict, receipt: receipt,
+                    message: "Unverified receipt requires inspection."))
+                continue
+            }
+            let result: TagMutationResult
+            if stopped {
+                result = TagMutationResult(outcome: .cancelledBeforeWrite, receipt: nil, message: "Not attempted.")
+            } else {
+                result = await tagEngine.restore(receipt, isCancelled: isCancelled)
+            }
+            results.append(result)
+            switch result.outcome {
+            case .changed, .unchanged: consumed.append(action)
+            case .writeSucceededUnverified:
+                // The original inverse must never be automatically replayed after an issued restore.
+                let uncertain = TagMutationReceipt(snapshot: receipt.snapshot, scope: receipt.scope,
+                    expectedPoststate: receipt.expectedPoststate, verified: false)
+                quarantined.append(UndoAction(location: action.location, inverse: .tags(uncertain),
+                    fingerprint: nil, title: action.title))
+            case .cancelledBeforeWrite:
+                remaining.append(action)
+                stopped = true
+            default: remaining.append(action)
+            }
+        }
+        return TagUndoResult(consumed: consumed, remaining: Array(remaining.reversed()),
+            quarantined: Array(quarantined.reversed()), results: results)
     }
 
     private func transferFingerprint(_ url: URL, identity: Bool = false, record: OperationRecord,
