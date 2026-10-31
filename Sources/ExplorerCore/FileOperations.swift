@@ -152,6 +152,7 @@ public struct OperationRecord: Codable, Identifiable, Sendable {
 }
 
 public struct UndoAction: Sendable {
+    public let receiptID = UUID()
     enum Inverse: Sendable { case remove, move(URL), tags(TagMutationReceipt) }
     let location: URL
     let inverse: Inverse

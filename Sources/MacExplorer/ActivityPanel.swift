@@ -54,15 +54,47 @@ enum ActivityOutcome: Equatable {
     }
 }
 
+struct FileUndoSessionReport: Identifiable, Sendable {
+    let id = UUID()
+    let started = Date()
+    let report: FileUndoReport
+
+    var title: String { report.rejectionPhase == .preflight ? "Undo did not start" : "Undo stopped" }
+    var summary: String {
+        "\(title) · \(report.completedOriginalIndices.count) completed · \(report.failedOrUncertainOriginalIndex == nil ? 0 : 1) possibly changed · \(report.unstartedOriginalIndices.count) not attempted"
+    }
+    var message: String {
+        let error = report.originalError?.localizedDescription ?? ""
+        if report.rejectionPhase == .preflight { return "Undo did not start. \(error)" }
+        return "Undo stopped after \(report.completedOriginalIndices.count) actions completed. The failed action may have changed files. Remaining actions were not attempted. Automatic Undo of this group is unavailable; details are retained for this session.\n\(error)"
+    }
+    func status(at index: Int) -> String {
+        if report.completedOriginalIndices.contains(index) { return "Completed" }
+        if report.failedOrUncertainOriginalIndex == index { return "Possibly changed" }
+        return "Not attempted"
+    }
+    func details(at index: Int) -> String {
+        let action = report.originalActions[index]
+        var lines = ["\(action.title): \(status(at: index))", "Recorded location: \(action.recordedLocation.path)"]
+        if let destination = action.recordedMoveDestination { lines.append("Recorded destination: \(destination.path)") }
+        return lines.joined(separator: "\n")
+    }
+    var disclosure: String {
+        ([message] + report.originalActions.indices.map { details(at: $0) }).joined(separator: "\n\n")
+    }
+}
+
 @MainActor
 final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private enum HistoryRow {
         case day(Date)
         case operation(OperationRecord)
+        case undo(FileUndoSessionReport)
     }
 
     private let stop: () -> Void
     private var records: [OperationRecord] = []
+    private(set) var undoReports: [FileUndoSessionReport] = []
     private var rows: [HistoryRow] = []
     private var activeID: UUID?
     private var isOperating = false
@@ -176,16 +208,17 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(records: [OperationRecord], activeID: UUID?, isOperating: Bool, isStopping: Bool) {
+    func update(records: [OperationRecord], undoReports: [FileUndoSessionReport] = [], activeID: UUID?, isOperating: Bool, isStopping: Bool) {
         let newOperation = activeID != nil && activeID != self.activeID
         self.records = records
+        self.undoReports = undoReports
         self.activeID = activeID
         self.isOperating = isOperating
         self.isStopping = isStopping
         if newOperation { filter.selectedSegment = 0 }
-        reloadHistory(preferredID: newOperation ? activeID : selectedRecord?.id)
-        let attention = records.filter { ActivityOutcome(record: $0, isActive: $0.id == activeID).needsAttention }.count
-        let count = "\(records.count) \(records.count == 1 ? "operation" : "operations")"
+        reloadHistory(preferredID: newOperation ? activeID : selectedHistoryID)
+        let attention = records.filter { ActivityOutcome(record: $0, isActive: $0.id == activeID).needsAttention }.count + undoReports.count
+        let count = "\(records.count + undoReports.count) \(records.count + undoReports.count == 1 ? "operation" : "operations")"
         window?.subtitle = attention > 0 ? "\(count) · \(attention) need attention" : count
         updateActiveOperation()
         if isOperating && elapsedTimer == nil {
@@ -203,21 +236,30 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
         return record
     }
 
+    private var selectedUndoReport: FileUndoSessionReport? {
+        guard rows.indices.contains(history.selectedRow), case let .undo(report) = rows[history.selectedRow] else { return nil }
+        return report
+    }
+
+    private var selectedHistoryID: UUID? { selectedUndoReport?.id ?? selectedRecord?.id }
+
     private func reloadHistory(preferredID: UUID?) {
         let visible = records.filter { filter.selectedSegment == 0 || ActivityOutcome(record: $0, isActive: $0.id == activeID).needsAttention }
         let groups = Dictionary(grouping: visible, by: { Calendar.current.startOfDay(for: $0.started) })
         rows = groups.keys.sorted(by: >).flatMap { day in
             [.day(day)] + groups[day]!.sorted { $0.started > $1.started }.map { .operation($0) }
         }
+        rows.insert(contentsOf: undoReports.map { .undo($0) }, at: 0)
         refreshing = true
         history.reloadData()
         let selected = rows.firstIndex { row in
+            if case let .undo(report) = row { return report.id == preferredID }
             if case let .operation(record) = row { return record.id == preferredID }
             return false
-        } ?? rows.firstIndex { if case .operation = $0 { return true }; return false }
+        } ?? rows.firstIndex { if case .day = $0 { return false }; return true }
         history.selectRowIndexes(selected.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
         refreshing = false
-        emptyLabel.isHidden = !visible.isEmpty
+        emptyLabel.isHidden = !visible.isEmpty || !undoReports.isEmpty
         emptyLabel.stringValue = filter.selectedSegment == 1 ? "Nothing needs attention. There are no errors or notes to review." : "No file activity yet. Copies, moves, and items sent to Trash appear here."
         showOperation()
     }
@@ -225,7 +267,12 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
     private func showOperation() {
         let selectedItem = items.selectedRow
         items.reloadData()
-        if let record = selectedRecord {
+        if let retained = selectedUndoReport {
+            summary.stringValue = retained.summary
+            summary.toolTip = retained.summary
+            let index = retained.report.originalActions.indices.contains(selectedItem) ? selectedItem : 0
+            items.selectRowIndexes(retained.report.originalActions.isEmpty ? IndexSet() : IndexSet(integer: index), byExtendingSelection: false)
+        } else if let record = selectedRecord {
             let outcome = ActivityOutcome(record: record, isActive: record.id == activeID)
             let finished = record.items.filter { $0.outcome != .running }.count
             let elapsed = duration(from: record.started, to: record.finished ?? Date())
@@ -241,6 +288,14 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
 
     private func showItem() {
         for view in detail.arrangedSubviews { detail.removeArrangedSubview(view); view.removeFromSuperview() }
+        if let retained = selectedUndoReport {
+            let text = retained.report.originalActions.indices.contains(items.selectedRow)
+                ? retained.message + "\n\n" + retained.details(at: items.selectedRow) : retained.message
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.isSelectable = true
+            add(label, to: detail)
+            return
+        }
         guard let record = selectedRecord, record.items.indices.contains(items.selectedRow) else {
             add(NSTextField(labelWithString: "Select an item to see its recorded locations and messages."), to: detail)
             return
@@ -335,7 +390,7 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
         for label in [activeLabel, activeFile, activeMetrics] { label.toolTip = label.stringValue }
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { tableView === history ? rows.count : selectedRecord?.items.count ?? 0 }
+    func numberOfRows(in tableView: NSTableView) -> Int { tableView === history ? rows.count : (selectedUndoReport?.report.originalActions.count ?? selectedRecord?.items.count ?? 0) }
 
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
         if tableView === history, case .day = rows[row] { return true }
@@ -356,6 +411,12 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
             case let .day(day):
                 text = Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInYesterday(day) ? "Yesterday" : day.formatted(date: .long, time: .omitted)
                 color = .secondaryLabelColor
+            case let .undo(retained):
+                switch column {
+                case "status": text = retained.title; color = .systemRed
+                case "time": text = retained.started.formatted(date: .omitted, time: .shortened)
+                default: text = retained.summary
+                }
             case let .operation(record):
                 let outcome = ActivityOutcome(record: record, isActive: record.id == activeID)
                 switch column {
@@ -363,6 +424,14 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
                 case "time": text = record.started.formatted(date: .omitted, time: .shortened)
                 default: text = record.items.count == 1 ? "\(record.title) · \(record.items[0].source.lastPathComponent)" : "\(record.title) · \(record.items.count) items"
                 }
+            }
+        } else if let retained = selectedUndoReport, retained.report.originalActions.indices.contains(row) {
+            switch column {
+            case "status": text = retained.status(at: row)
+            case "message": text = retained.message
+            default:
+                let action = retained.report.originalActions[row]
+                text = "\(action.title) · \(action.recordedLocation.lastPathComponent)"
             }
         } else if let record = selectedRecord, record.items.indices.contains(row) {
             let item = record.items[row]
@@ -406,7 +475,7 @@ final class ActivityPanel: NSWindowController, NSToolbarDelegate, NSTableViewDat
         } else { showItem() }
     }
 
-    @objc private func filterChanged() { reloadHistory(preferredID: selectedRecord?.id) }
+    @objc private func filterChanged() { reloadHistory(preferredID: selectedHistoryID) }
     @objc private func stopOperation() { if isOperating && !isStopping { stop() } }
 
     private func configure(_ table: NSTableView, columns: [(String, String, CGFloat)]) {

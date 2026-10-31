@@ -10,6 +10,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var activeTabID: UUID?
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
+    typealias FileUndoReporting = @Sendable ([UndoAction]) async -> FileUndoReport
+    let reportFileUndo: FileUndoReporting
+    private(set) var fileUndoReports: [FileUndoSessionReport] = []
     typealias TagPreparation = @Sendable ([URL], [URL], [URL]) async throws -> TagEditSession
     let prepareTagEdit: TagPreparation
     private(set) var quarantinedTagUndo: [UndoAction] = []
@@ -21,7 +24,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var operationTask: Task<Void, Never>?
     var isOperating: Bool { operationTask != nil }
     private(set) var records: [OperationRecord] = []
-    private var activityPanel: ActivityPanel?
+    private(set) var activityPanel: ActivityPanel?
     private lazy var liveTransfer = TransferLiveActivity(showActivity: { [weak self] in self?.showActivity(nil) }, stop: { [weak self] in self?.cancelOperation(nil) })
     private var currentOperationID: UUID?
     private var isStoppingOperation = false
@@ -74,7 +77,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     init(operations: FileOperations, pasteboard: NSPasteboard = .general, cutClipboard: CutClipboard? = nil,
-         tagEngine: TagMutationEngine = .init(), prepareTagEdit: TagPreparation? = nil) {
+         tagEngine: TagMutationEngine = .init(), prepareTagEdit: TagPreparation? = nil,
+         reportFileUndo: FileUndoReporting? = nil) {
+        self.reportFileUndo = reportFileUndo ?? { actions in await operations.undoReporting(actions) }
         self.prepareTagEdit = prepareTagEdit ?? { urls, roots, exclusions in
             let scope = try await tagEngine.captureScope(roots: roots, excludedRoots: exclusions)
             var snapshots: [FileTags.Snapshot] = []
@@ -632,6 +637,18 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         controllers.forEach { $0.validateCommands() }
         updateActivity()
     }
+    func reconcileFileUndo(_ report: FileUndoReport, captured actions: [UndoAction]) -> FileUndoSessionReport? {
+        if report.rejectionPhase != .preflight,
+           let index = undoStack.firstIndex(where: { $0.map(\.receiptID) == actions.map(\.receiptID) }) {
+            undoStack.remove(at: index)
+        }
+        guard report.rejectionPhase != nil else { return nil }
+        let retained = FileUndoSessionReport(report: report)
+        fileUndoReports.insert(retained, at: 0)
+        updateActivity()
+        return retained
+    }
+
     func retainTagOutcome(_ result: OperationResult, changes: [TagChange]) -> String? {
         tagOutcomes.append(result)
         let safe = result.undo.filter { $0.tagReceipt?.verified == true }
@@ -697,9 +714,9 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
     private func updateActivity() {
         let current = records.first { $0.id == currentOperationID }
-        activityPanel?.update(records: records, activeID: currentOperationID, isOperating: isOperating, isStopping: isStoppingOperation)
+        activityPanel?.update(records: records, undoReports: fileUndoReports, activeID: currentOperationID, isOperating: isOperating, isStopping: isStoppingOperation)
         liveTransfer.update(record: current, isOperating: isOperating, isStopping: isStoppingOperation)
-        let attention = records.contains { ActivityOutcome(record: $0, isActive: false).needsAttention }
+        let attention = !fileUndoReports.isEmpty || records.contains { ActivityOutcome(record: $0, isActive: false).needsAttention }
         var title = isOperating ? "Working…" : attention ? "Activity · needs attention" : "Activity"
         if isStoppingOperation { title = "Stopping…" }
         else if let current, isOperating {

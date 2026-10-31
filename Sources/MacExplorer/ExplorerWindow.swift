@@ -1867,6 +1867,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             }
         }
     }
+    var presentFileUndoReport: ((FileUndoSessionReport) -> Void)?
+
     @objc func undoOperation(_ sender: Any?) {
         guard fileCommandsAllowed else { return }
         guard let actions = application.undoStack.last, !application.isOperating else { return }
@@ -1911,9 +1913,25 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 }
             }
         } else {
-            application.runOperation { [operations = application.operations] in
-                try await operations.undo(actions)
-                application.undoStack.removeLast()
+            let originatingWindow = window
+            let originatingBrowser = commandBrowser
+            application.runOperation { [weak self, weak originatingWindow, weak originatingBrowser] in
+                let report = await application.reportFileUndo(actions)
+                let retained = application.reconcileFileUndo(report, captured: actions)
+                guard let retained else { return }
+                guard let self, !self.isClosed, let originatingWindow,
+                      self.window === originatingWindow else {
+                    application.showActivity(nil)
+                    return
+                }
+                originatingBrowser?.status.stringValue = retained.summary
+                if let present = self.presentFileUndoReport { present(retained) }
+                else {
+                    let alert = NSAlert()
+                    alert.messageText = retained.title
+                    alert.informativeText = retained.disclosure
+                    alert.beginSheetModal(for: originatingWindow)
+                }
             }
         }
     }
