@@ -198,7 +198,7 @@ public enum ExplorerError: LocalizedError, Sendable {
         case .invalidName: "Use a name other than . or .., without a slash or null character."
         case .sameLocation: "The source and destination are the same item."
         case .insideSource: "A folder cannot be transferred into itself."
-        case .changedSinceOperation: "The item changed after the operation. Undo stopped to preserve those changes."
+        case .changedSinceOperation: "The item could not be verified and was left in place."
         case .busy: "Another file operation is in progress."
         }
     }
