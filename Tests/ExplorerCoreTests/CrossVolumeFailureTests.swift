@@ -1,0 +1,82 @@
+import Foundation
+import Darwin
+import Synchronization
+import Testing
+@testable import ExplorerCore
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_FULL_VOLUME"] != nil))
+func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
+    let volumePath = try #require(ProcessInfo.processInfo.environment["MACEXPLORER_TEST_FULL_VOLUME"])
+    try #require(volumePath.hasPrefix("/"))
+    let manager = FileManager.default
+    let volume = URL(fileURLWithPath: volumePath)
+    let block = Data(repeating: 0x61, count: 8 * 1_048_576)
+
+    // Share the bounded volume sequentially so one case cannot fill another's destination.
+    for mode in [TransferMode.copy, .move] {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let destination = volume.appendingPathComponent("Fixture-\(UUID().uuidString)")
+        try manager.createDirectory(at: destination, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: destination) }
+        let source = try fixture.folder("source")
+        let sourceVolume = try #require(try source.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+        let values = try destination.resourceValues(forKeys: [.volumeIdentifierKey, .volumeAvailableCapacityKey])
+        let targetVolume = try #require(values.volumeIdentifier as? NSObject)
+        try #require(sourceVolume != targetVolume)
+        let available = try #require(values.volumeAvailableCapacity)
+        try #require(available >= 64 * 1_048_576 && available <= 192 * 1_048_576)
+        let blockCount = available / block.count + 2
+        let payload = source.appendingPathComponent("data.bin")
+        try Data().write(to: payload, options: .withoutOverwriting)
+        let writer = try FileHandle(forWritingTo: payload)
+        do {
+            defer { try? writer.close() }
+            for _ in 0..<blockCount { try writer.write(contentsOf: block) }
+            try writer.synchronize()
+        }
+        let link = source.appendingPathComponent("link")
+        try manager.createSymbolicLink(atPath: link.path, withDestinationPath: "data.bin")
+        let retrySource = try fixture.file("retry.txt", contents: "recovery payload")
+        let retryBytes = try Data(contentsOf: retrySource)
+        let operations = try fixture.operations()
+
+        // Establish that this filesystem accepts a normal native copy before testing exhaustion.
+        let control = try await operations.transfer([retrySource], to: destination, mode: .copy,
+            collision: { _, _ in .skip }, progress: { _ in })
+        try #require(control.record.completed == 1 && control.undo.count == 1)
+        try await operations.undo(control.undo)
+        try #require(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+
+        let copiedBytes = Mutex<Int64>(0)
+        let result = try await operations.transfer([source], to: destination, mode: mode,
+            collision: { _, _ in .skip }, progress: { record in
+                copiedBytes.withLock { $0 = max($0, record.transferProgress?.completedBytes ?? 0) }
+            })
+        try #require(result.record.items.count == 1)
+        let item = try #require(result.record.items.first)
+        #expect(item.outcome == .failed)
+        #expect(result.record.completed == 0 && result.record.failed == 1)
+        #expect(item.message == POSIXError(.ENOSPC).localizedDescription)
+        #expect(result.undo.isEmpty)
+        #expect(copiedBytes.withLock { $0 } > 0)
+        #expect(item.staging == nil)
+        #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
+        let reader = try FileHandle(forReadingFrom: payload)
+        do {
+            defer { try? reader.close() }
+            for _ in 0..<blockCount { #expect(try reader.read(upToCount: block.count) == block) }
+            #expect(try reader.read(upToCount: 1) == nil)
+        }
+
+        let retry = try await operations.transfer([retrySource], to: destination, mode: .copy,
+            collision: { _, _ in .skip }, progress: { _ in })
+        #expect(retry.record.completed == 1 && retry.record.failed == 0)
+        #expect(try Data(contentsOf: destination.appendingPathComponent("retry.txt")) == retryBytes)
+        #expect(try Data(contentsOf: retrySource) == retryBytes)
+        try #require(retry.undo.count == 1)
+        try await operations.undo(retry.undo)
+        #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+    }
+}
