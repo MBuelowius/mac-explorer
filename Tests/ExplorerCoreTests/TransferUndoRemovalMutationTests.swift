@@ -10,7 +10,7 @@ private struct UndoRemovalVolumeFixture: Sendable {
     let external: URL
     let isDirectory: Bool
     var originalA: URL { root.appendingPathComponent("source.txt") }
-    var currentA: URL { current.appendingPathComponent("source.txt") }
+    var currentA: URL { current.appendingPathComponent("source.txt", isDirectory: false) }
     var originalPayload: URL { isDirectory ? originalA.appendingPathComponent("nested/child.txt") : originalA }
     var currentPayload: URL { isDirectory ? currentA.appendingPathComponent("nested/child.txt") : currentA }
     var replacement: URL { current.appendingPathComponent("replacement.txt") }
