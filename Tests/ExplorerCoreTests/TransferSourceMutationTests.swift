@@ -75,7 +75,7 @@ func movePreservesSourceChangedDuringStagingVerification() async throws {
                 defer { try? writer.close() }
                 try writer.write(contentsOf: changedBytes)
                 try writer.synchronize()
-                let mode = try #require(try manager.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int)
+                let mode = try #require(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int)
                 mutation.withLock {
                     $0.written = true
                     $0.modeAfterWrite = mode
