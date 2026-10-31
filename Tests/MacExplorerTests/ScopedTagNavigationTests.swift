@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import QuickLookUI
 import Synchronization
 import Testing
@@ -144,7 +145,23 @@ private final class ScopedNavigationFixture {
         let previousDelegate = NSApplication.shared.delegate
         let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
-        let application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")))
+        let tagEngine = TagMutationEngine(policy: TagMetadataReadPolicy(
+            location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
+            physicalURL: { $0 }, tagNames: { _ in throw TagMutationFailure.unavailableMetadata }),
+            io: TagMutationIO(open: { _ in throw TagMutationFailure.unavailableMetadata }, close: { _ in },
+                status: { _ in throw TagMutationFailure.unavailableMetadata },
+                pathStatus: { _ in throw TagMutationFailure.unavailableMetadata },
+                read: { _ in throw TagMutationFailure.unavailableMetadata },
+                write: { _, _, _ in throw TagMutationFailure.unavailableMetadata }), recognizedRoots: [])
+        let application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json"), tagEngine: tagEngine),
+            tagEngine: tagEngine, prepareTagEdit: { urls, roots, _ in
+                let scope = TagMutationScope(roots: roots.map { .init(logical: $0, physical: $0) }, exclusions: [], recognizedRoots: [])
+                let identity = FileTags.Identity(device: 1, inode: 1, type: UInt16(S_IFREG),
+                    birthSeconds: 1, birthNanoseconds: 0, generation: 1)
+                return TagEditSession(scope: scope, snapshots: urls.map {
+                    FileTags.Snapshot(logicalURL: $0, identity: identity, raw: .absent, tags: [])
+                })
+            })
         self.suite = suite
         self.defaults = defaults
         self.root = root
@@ -245,6 +262,7 @@ private final class ScopedNavigationFixture {
             controller.window?.delegate = nil
             controller.close()
         }
+        for controller in windows { await controller.drainTagPreparation() }
         for owner in owners { owner.cancel() }
         for task in retainedTasks { task.cancel(); await task.value }
         for task in retainedQueries { task.cancel(); _ = await task.result }
@@ -604,7 +622,9 @@ struct ScopedTagNavigationTests {
             switch command {
             case "rename": window.renameItem(nil)
             case "batch": window.batchRenameItems(nil)
-            case "tags": window.editTags(nil)
+            case "tags":
+                window.editTags(nil)
+                await window.drainTagPreparation()
             case "newFile": window.newFile(nil)
             case "newFolder": window.newFolder(nil)
             case "trash": window.trashItems(nil)

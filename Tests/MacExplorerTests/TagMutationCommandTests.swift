@@ -561,6 +561,44 @@ struct TagMutationCommandTests {
         }
     }
 
+    @Test func immediateHomePropertiesSupersedesPendingFolderPreparation() async throws {
+        let memory = CommandTagMemory()
+        let barrier = CommandPreparationBarrier()
+        let engine = memory.engine
+        try await withTagCommandFixture(memory, preparation: { urls, roots, exclusions in
+            let scope = try await engine.captureScope(roots: roots, excludedRoots: exclusions)
+            var snapshots: [FileTags.Snapshot] = []
+            for url in urls { snapshots.append(try await engine.snapshot(url, in: scope)) }
+            await barrier.pause()
+            return TagEditSession(scope: scope, snapshots: snapshots)
+        }) { fixture in
+            let (owner, first, _) = try await commandPanes(fixture)
+            UserDefaults.standard.set([first[1].url.path], forKey: "recent")
+            UserDefaults.standard.set([String](), forKey: "home.widgets.hidden")
+            fixture.defaults.set([String](), forKey: "home.widgets.hidden")
+            owner.showProperties(nil)
+            await barrier.wait()
+            do {
+                owner.showHome()
+                let recent = try #require(commandTagViews(owner.browser.home.view).compactMap { $0 as? NSTableView }.first { $0.accessibilityLabel() == "Recently opened files" })
+                recent.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                try #require(owner.commandSelection.map(\.url) == [first[1].url])
+                owner.showProperties(nil)
+                #expect(NSApp.windows.contains { ($0.windowController as? FilePropertiesWindowController)?.properties.url == first[1].url })
+            } catch {
+                await barrier.release()
+                await owner.drainTagPreparation()
+                throw error
+            }
+            await barrier.release()
+            await owner.drainTagPreparation()
+            let urls = NSApp.windows.compactMap { ($0.windowController as? FilePropertiesWindowController)?.properties.url }
+            #expect(urls.contains(first[1].url))
+            #expect(!urls.contains(first[0].url))
+            #expect(memory.state.withLock { $0.writes.isEmpty })
+        }
+    }
+
     @Test func standalonePropertiesAndStaleApplyNeverWrite() async throws {
         let memory = CommandTagMemory()
         try await withTagCommandFixture(memory) { fixture in

@@ -1199,6 +1199,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     private func prepareProperties(_ urls: [URL]) {
         guard let origin = captureTagEditOrigin() else {
+            cancelTagPreparation()
             for url in urls { presentProperties(url) }
             return
         }
