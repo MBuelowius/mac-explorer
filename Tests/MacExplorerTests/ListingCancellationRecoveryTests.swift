@@ -96,7 +96,7 @@ private final class ListingCancellationFixture {
     var tasks: [Task<Void, Never>] = []
     var errors = 0
 
-    init(primary: Bool) throws {
+    init(primary: Bool, restoring: Bool = false) throws {
         suite = "ListingCancellation-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: suite))
         container = try AppKitWindowTests.temporaryRoot(suite)
@@ -134,12 +134,12 @@ private final class ListingCancellationFixture {
                 location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
                 physicalURL: { $0 }, tagNames: { _ in [] }))
         }
-        let controller = ExplorerWindow(layoutDefaults: defaults, gitReader: { _ in nil },
+        let saved = restoring ? SavedTab(path: root.appendingPathComponent("pending").path, options: BrowseOptions(), icons: false) : nil
+        let controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: { _ in nil },
             commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }, debounce: {}) },
-            standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+            standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: operation)
         self.controller = controller
         controller.window?.isReleasedWhenClosed = false
-        controller.readDirectory = operation
         controller.address.readFolders = { _, _ in [] }
         controller.fileCommandSheet = { [weak self] _, _, completion in
             self?.errors += 1
@@ -174,6 +174,12 @@ private final class ListingCancellationFixture {
 
     func navigate(_ url: URL) throws -> Task<Void, Never> {
         if let pane { pane.navigate(url) } else { controller!.navigate(url) }
+        return try capture()
+    }
+
+    func navigateFromAddress(_ url: URL) throws -> Task<Void, Never> {
+        let navigate = try #require(address.navigate)
+        navigate(url)
         return try capture()
     }
 
@@ -371,9 +377,9 @@ private struct CancellationRetainedState: Equatable {
 }
 
 @MainActor
-private func withListingCancellationFixture(primary: Bool,
+private func withListingCancellationFixture(primary: Bool, restoring: Bool = false,
     _ body: @MainActor (ListingCancellationFixture) async throws -> Void) async throws {
-    var fixture: ListingCancellationFixture? = try autoreleasepool { try ListingCancellationFixture(primary: primary) }
+    var fixture: ListingCancellationFixture? = try autoreleasepool { try ListingCancellationFixture(primary: primary, restoring: restoring) }
     weak var weakFixture = fixture
     do { try await body(fixture!) }
     catch {
@@ -390,6 +396,297 @@ private func withListingCancellationFixture(primary: Bool,
 extension AppKitWindowTests {
     @Suite(.timeLimit(.minutes(1))) @MainActor
     struct ListingCancellationRecoveryTests {
+        @Test(arguments: [true, false], Array(0..<9))
+        func addressNavigationSettlesAtVolumeRelease(primary: Bool, scenario: Int) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let controls = try fixture.buttons(fixture.cell())
+                let origin = try #require(owner.captureTagEditOrigin())
+                let watcher = try #require(fixture.watcher)
+                let retained = CancellationRetainedState(fixture)
+                var selections = 0
+                let selectionChanged = fixture.browser.selectionChanged
+                fixture.browser.selectionChanged = { entries in selections += 1; selectionChanged?(entries) }
+                let destination = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let task = try fixture.navigateFromAddress(destination)
+                let request = await fixture.reader.next()
+                #expect(fixture.browser.status.stringValue.hasPrefix("Loading"))
+                owner.releaseVolume(destination)
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                if primary { #expect(!owner.loading) }
+                else {
+                    #expect(fixture.pane?.hasPendingListingRequest == false)
+                    #expect(fixture.pane?.canEditDetailsColumns == false)
+                    #expect(fixture.pane?.gitTask == nil)
+                }
+                #expect(CancellationRetainedState(fixture) == retained)
+                if primary { #expect(owner.saved.path == fixture.root.path) }
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                let restoredWatcher = try #require(fixture.watcher)
+                #expect(restoredWatcher.location == fixture.root)
+                #expect(restoredWatcher.generation != watcher.generation)
+                await watcher.callback().value
+                #expect(fixture.reads == 2)
+                switch scenario / 3 {
+                case 1: owner.volumeRemoved(destination)
+                case 2: owner.resumeVolume(destination)
+                default: break
+                }
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                #expect(CancellationRetainedState(fixture) == retained)
+                await request.deliver([fixture.entry(destination, "late.txt")], finished: true)
+                await fixture.terminate(task, request, outcome: [0, 4, 5][scenario % 3])
+                try fixture.deliver(controls.activate)
+                try fixture.deliver(controls.remove)
+                owner.editTags(nil)
+                #expect(owner.captureTagEditOrigin() == nil)
+                #expect(!origin.isCurrent())
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                #expect(fixture.reads == 2 && fixture.errors == 0 && selections == 0)
+                #expect(fixture.tags.state.withLock { $0.preparations == 0 && $0.writes.isEmpty })
+            }
+        }
+
+        @Test(arguments: [true, false], Array(0..<4))
+        func unrelatedVolumeOutcomePreservesNewAddressRequest(primary: Bool, scenario: Int) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let origin = try #require(owner.captureTagEditOrigin())
+                let volume = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let oldTask = try fixture.navigateFromAddress(volume)
+                let oldRequest = await fixture.reader.next()
+                owner.releaseVolume(volume)
+                let destination = fixture.root.appendingPathComponent("replacement", isDirectory: true)
+                let task = try fixture.navigateFromAddress(destination)
+                let request = await fixture.reader.next()
+                if scenario >= 2 {
+                    await request.deliver([fixture.entry(destination, "new.txt")], finished: true)
+                    request.finish()
+                    await task.value
+                }
+                let retained = CancellationRetainedState(fixture)
+                let status = fixture.browser.status.stringValue
+                let epoch = fixture.browser.detailsTagActionEpoch
+                if scenario % 2 == 0 { owner.volumeRemoved(volume) }
+                else { owner.resumeVolume(volume) }
+                await oldRequest.deliver([fixture.entry(volume, "late.txt")], finished: true)
+                await fixture.terminate(oldTask, oldRequest, outcome: 5)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == status)
+                #expect(fixture.browser.detailsTagActionEpoch == epoch)
+                #expect(!origin.isCurrent())
+                #expect(fixture.reads == 3 && fixture.errors == 0)
+                if scenario < 2 {
+                    await request.deliver([fixture.entry(destination, "new.txt")], finished: true)
+                    request.finish()
+                    await task.value
+                }
+                #expect(fixture.history.location == .folder(destination))
+                #expect(fixture.browser.detailsTagActionEpoch != nil)
+            }
+        }
+
+        @Test(arguments: [true, false], [true, false])
+        func acceptedVolumeKeepsExistingOutcomePolicy(primary: Bool, removed: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                owner.releaseVolume(fixture.root)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                if removed { owner.volumeRemoved(fixture.root) }
+                else { owner.resumeVolume(fixture.root) }
+                if removed && primary {
+                    #expect(fixture.history.location == .home)
+                    #expect(!owner.loading)
+                    #expect(fixture.reads == 1)
+                } else {
+                    let request = await fixture.reader.next()
+                    let task = try fixture.capture()
+                    let expected = removed ? FileManager.default.homeDirectoryForCurrentUser : fixture.root
+                    #expect(request.url == expected)
+                    if removed {
+                        // Observe the Home-folder request without accepting data or opening a watcher there.
+                        await fixture.terminate(task, request, outcome: 0)
+                    } else {
+                        await request.deliver([fixture.entry(expected, "accepted.txt")], finished: true)
+                        request.finish()
+                        await task.value
+                        #expect(fixture.history.location == .folder(expected))
+                        #expect(fixture.browser.detailsTagActionEpoch != nil)
+                    }
+                    #expect(fixture.reads == 2)
+                }
+            }
+        }
+
+        @Test(arguments: [true, false], [true, false])
+        func sameVolumeNewAcceptanceStillUsesURLBasedOutcomePolicy(primary: Bool, removed: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let volume = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let oldTask = try fixture.navigateFromAddress(volume)
+                let oldRequest = await fixture.reader.next()
+                owner.releaseVolume(volume)
+                let destination = volume.appendingPathComponent("newer", isDirectory: true)
+                let task = try fixture.navigateFromAddress(destination)
+                let request = await fixture.reader.next()
+                await request.deliver([fixture.entry(destination, "new.txt")], finished: true)
+                request.finish()
+                await task.value
+                // URL-only outcomes intentionally still affect a newer accepted route on the same volume.
+                if removed { owner.volumeRemoved(volume) }
+                else { owner.resumeVolume(volume) }
+                if removed && primary {
+                    #expect(fixture.history.location == .home)
+                    #expect(fixture.reads == 3)
+                } else {
+                    let outcomeRequest = await fixture.reader.next()
+                    let outcomeTask = try fixture.capture()
+                    let expected = removed ? FileManager.default.homeDirectoryForCurrentUser : destination
+                    #expect(outcomeRequest.url == expected)
+                    if removed { await fixture.terminate(outcomeTask, outcomeRequest, outcome: 0) }
+                    else {
+                        await outcomeRequest.deliver([fixture.entry(expected, "outcome.txt")], finished: true)
+                        outcomeRequest.finish()
+                        await outcomeTask.value
+                        #expect(fixture.history.location == .folder(expected))
+                    }
+                    #expect(fixture.reads == 4)
+                }
+                let retained = CancellationRetainedState(fixture)
+                let status = fixture.browser.status.stringValue
+                await oldRequest.deliver([fixture.entry(volume, "late.txt")], finished: true)
+                await fixture.terminate(oldTask, oldRequest, outcome: 4)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == status)
+            }
+        }
+
+        @Test
+        func releasedStartupRestoreDropsOnlyUnacceptedSavedPath() async throws {
+            try await withListingCancellationFixture(primary: true, restoring: true) { fixture in
+                let owner = try #require(fixture.controller)
+                let task = try fixture.capture()
+                let request = await fixture.reader.next()
+                let destination = request.url
+                #expect(owner.saved.path == destination.path)
+                let retained = CancellationRetainedState(fixture)
+                owner.releaseVolume(destination)
+                #expect(!owner.loading)
+                #expect(owner.saved.path == nil)
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                owner.volumeRemoved(destination)
+                owner.resumeVolume(destination)
+                await request.deliver([fixture.entry(destination, "late.txt")], finished: true)
+                await fixture.terminate(task, request, outcome: 5)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                #expect(fixture.reads == 1 && fixture.errors == 0)
+            }
+        }
+
+        @Test(arguments: [true, false])
+        func retainedWatcherEventRecoversOnlyThroughNewAcceptance(primary: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let volume = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let task = try fixture.navigateFromAddress(volume)
+                let request = await fixture.reader.next()
+                owner.releaseVolume(volume)
+                await fixture.terminate(task, request, outcome: 5)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(fixture.reads == 2)
+                let watcher = try #require(fixture.watcher)
+                await watcher.callback().value
+                let refresh = await fixture.reader.next()
+                let refreshTask = try fixture.capture()
+                #expect(refresh.url == fixture.root)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                await refresh.deliver(fixture.browser.entries, finished: true)
+                refresh.finish()
+                await refreshTask.value
+                #expect(fixture.browser.detailsTagActionEpoch != nil)
+                #expect(fixture.reads == 3)
+                if !primary { #expect(fixture.pane?.canEditDetailsColumns == true) }
+            }
+        }
+
+        @Test(arguments: [true, false], [true, false])
+        func volumeReleaseDoesNotReviveEditorOrPreparation(primary: Bool, sheet: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                var completion: (@MainActor (NSApplication.ModalResponse) -> Void)?
+                owner.fileCommandSheet = { alert, _, callback in
+                    if alert.accessoryView is NSTokenField { completion = callback }
+                    else { callback(.alertFirstButtonReturn) }
+                }
+                if !sheet { fixture.tags.state.withLock { $0.pausePreparation = true } }
+                owner.editTags(nil)
+                if sheet { await owner.drainTagPreparation(); try #require(completion != nil) }
+                else { await fixture.tags.preparation.wait() }
+                let destination = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let task = try fixture.navigateFromAddress(destination)
+                let request = await fixture.reader.next()
+                owner.releaseVolume(destination)
+                await fixture.terminate(task, request, outcome: 4)
+                if sheet { completion?(.alertFirstButtonReturn) }
+                else { await fixture.tags.preparation.release(); await owner.drainTagPreparation() }
+                #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(fixture.tags.state.withLock { $0.writes.isEmpty })
+                #expect(fixture.application.operationTask == nil)
+                #expect(fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false], Array(0..<8))
+        func volumeOutcomeKeepsHomeScopedAndRetiredOwnersDistinct(primary: Bool, scenario: Int) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let destination = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let task = try fixture.navigateFromAddress(destination)
+                let request = await fixture.reader.next()
+                owner.releaseVolume(destination)
+                switch scenario / 2 {
+                case 0:
+                    if let pane = fixture.pane { pane.navigate(.home) } else { owner.showHome() }
+                case 1:
+                    let scope = try ScopedTagLocation(tag: "Retained", roots: [fixture.root])
+                    if let pane = fixture.pane { pane.navigate(.scopedTag(scope)) }
+                    else { owner.navigate(.scopedTag(scope)) }
+                case 2: owner.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+                default:
+                    if primary { owner.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+                    else {
+                        owner.openCompanion(.home)
+                        owner.companion?.address.readFolders = { _, _ in [] }
+                    }
+                }
+                let retained = CancellationRetainedState(fixture)
+                if scenario % 2 == 0 { owner.volumeRemoved(destination) }
+                else { owner.resumeVolume(destination) }
+                let status = fixture.browser.status.stringValue
+                await request.deliver([fixture.entry(destination, "late.txt")], finished: true)
+                await fixture.terminate(task, request, outcome: 5)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == status)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(fixture.reads == 2 && fixture.errors == 0)
+                if scenario / 2 == 3, !primary {
+                    #expect(owner.companion !== fixture.pane)
+                    #expect(owner.companion?.route == .home)
+                }
+            }
+        }
+
         @Test(arguments: [true, false], Array(0..<20))
         func recoveredNativeActionsUseNewEpochWithoutReplacingRows(primary: Bool, scenario: Int) async throws {
             try await withListingCancellationFixture(primary: primary) { fixture in
@@ -483,7 +780,7 @@ extension AppKitWindowTests {
                 let controls = try fixture.buttons(fixture.cell())
                 let origin = try #require(owner.captureTagEditOrigin())
                 let destination = fixture.root.appendingPathComponent("pending", isDirectory: true)
-                let task = try fixture.navigate(destination)
+                let task = try fixture.navigateFromAddress(destination)
                 let request = await fixture.reader.next()
                 switch invalidation {
                 case "home":
@@ -499,7 +796,10 @@ extension AppKitWindowTests {
                         owner.companion?.address.readFolders = { _, _ in [] }
                     }
                 case "acceptedVolume": owner.releaseVolume(fixture.root)
-                case "pendingVolume": owner.releaseVolume(destination)
+                case "pendingVolume":
+                    owner.releaseVolume(destination)
+                    #expect(fixture.browser.status.stringValue == "Navigation stopped for volume operation.")
+                    if primary { #expect(!owner.loading) }
                 default: Issue.record("Unknown owner invalidation")
                 }
                 let retained = CancellationRetainedState(fixture)

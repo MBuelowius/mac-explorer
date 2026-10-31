@@ -290,7 +290,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private(set) var gitSnapshot: GitSnapshot?
     private var quickLookURLs: [URL] = []
     private var skipped = 0
-    private var loading = false
+    private(set) var loading = false
     private var cancelledPartialListing = false
     private var pendingLocation: URL?
     private let commitFactory: GitCommitDetails.Factory
@@ -1071,6 +1071,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
 
     func releaseVolume(_ url: URL) {
         companion?.releaseVolume(url)
+        let acceptedVolumeAffected = history.current?.isWithin(url) == true
+        let interruptedRequest = pendingListingRequest.flatMap { $0.destination.isWithin(url) ? $0 : nil }
         if let scope = history.location.scopedTag {
             navigationIdentity = UUID()
             address.cancelPendingWork()
@@ -1080,12 +1082,16 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 : "A volume changed. Refresh to revalidate the selected search folders."
             scopedTagSearch.unavailable(scope, reason: reason)
         }
-        if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true {
+        if acceptedVolumeAffected || pendingLocation?.isWithin(url) == true || interruptedRequest != nil {
             browser.gitCommitDetails.stop()
             browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
             browser.revokeDetailsTagActions()
+            if let interruptedRequest, pendingLocation?.standardizedFileURL == interruptedRequest.destination {
+                // An unaccepted startup restore must not become a later removal target or saved-path fallback.
+                pendingLocation = nil
+            }
             pendingListingRequest = nil
             generation = UUID()
             watcher?.cancel()
@@ -1094,6 +1100,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             watcherLocation = nil
             gitTask?.cancel()
             gitTimer?.invalidate()
+            if interruptedRequest != nil, !acceptedVolumeAffected {
+                loading = false
+                browser.status.stringValue = "Navigation stopped for volume operation."
+                if let retained = history.current {
+                    installWatcher(retained)
+                    startGitUpdates()
+                    browser.resumeAcceptedCommitPresentation()
+                }
+            }
         }
         if quickLookURLs.contains(where: { $0.isWithin(url) }) {
             QLPreviewPanel.shared()?.orderOut(nil)

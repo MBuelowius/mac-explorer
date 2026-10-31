@@ -484,6 +484,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     func closePane() { isClosed = true; stop() }
     func releaseVolume(_ url: URL) {
         guard !isClosed else { return }
+        let acceptedVolumeAffected = location?.isWithin(url) == true
+        let pendingVolumeAffected = pendingListingRequest?.destination.isWithin(url) == true
         if let scope = route.scopedTag {
             stop()
             stopped = false
@@ -491,7 +493,17 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 ? "A selected search folder’s volume is unavailable. Reconnect it before refreshing."
                 : "A volume changed. Refresh to revalidate the selected search folders."
             scopedTagSearch.unavailable(scope, reason: reason)
-        } else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true { stop() }
+        } else if acceptedVolumeAffected || pendingFolder?.isWithin(url) == true || pendingVolumeAffected {
+            stop()
+            if pendingVolumeAffected, !acceptedVolumeAffected {
+                browser.status.stringValue = "Navigation stopped for volume operation."
+                if let retained = location {
+                    watch(retained)
+                    browser.resumeAcceptedCommitPresentation()
+                }
+                // Keep stopped: Git and action recovery wait for normal navigation or refresh.
+            }
+        }
     }
     func volumeRemoved(_ url: URL) {
         if route.scopedTag != nil { releaseVolume(url) }
