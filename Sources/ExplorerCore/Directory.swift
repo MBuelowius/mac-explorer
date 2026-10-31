@@ -209,6 +209,7 @@ public actor DirectoryReader {
 
 public enum ExplorerError: LocalizedError, Sendable {
     case notDirectory(String), invalidAddress, invalidName, sameLocation, insideSource, changedSinceOperation, busy
+    case verificationFailedOnVolumeWithoutPOSIXPermissions
     public var errorDescription: String? {
         switch self {
         case .notDirectory(let path): "The location is not a folder: \(path)"
@@ -217,6 +218,7 @@ public enum ExplorerError: LocalizedError, Sendable {
         case .sameLocation: "The source and destination are the same item."
         case .insideSource: "A folder cannot be transferred into itself."
         case .changedSinceOperation: "The item could not be verified and was left in place."
+        case .verificationFailedOnVolumeWithoutPOSIXPermissions: "The copied item could not be verified. The destination volume reports no support for setting or saving POSIX permissions."
         case .busy: "Another file operation is in progress."
         }
     }

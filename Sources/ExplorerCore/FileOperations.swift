@@ -201,7 +201,9 @@ public actor FileOperations {
                     await progress(record)
                     try Task.checkCancellation()
                     if mode == .move {
-                        guard try await transferFingerprint(source, record: record, progress: progress) == transferFingerprint(temporary, record: record, progress: progress) else { throw ExplorerError.changedSinceOperation }
+                        guard try await transferFingerprint(source, record: record, progress: progress) == transferFingerprint(temporary, record: record, progress: progress) else {
+                            throw try Self.transferVerificationError(at: temporary)
+                        }
                     }
                 }
                 try save(record)
@@ -361,7 +363,9 @@ public actor FileOperations {
                     let staging = destination.deletingLastPathComponent().appendingPathComponent(".mac-explorer-undo-\(UUID().uuidString)")
                     do {
                         try manager.copyItem(at: action.location, to: staging)
-                        guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else { throw ExplorerError.changedSinceOperation }
+                        guard try Self.fingerprint(action.location) == Self.fingerprint(staging) else {
+                            throw try Self.transferVerificationError(at: staging)
+                        }
                         try manager.moveItem(at: staging, to: destination)
                     } catch {
                         if exists(staging) { try manager.removeItem(at: staging) }
@@ -483,6 +487,27 @@ public actor FileOperations {
         }
         return TagUndoResult(consumed: consumed, remaining: Array(remaining.reversed()),
             quarantined: Array(quarantined.reversed()), results: results)
+    }
+
+    nonisolated static func transferVerificationError(targetSupportsAccessPermissions: Bool?) -> ExplorerError {
+        targetSupportsAccessPermissions == false
+            ? .verificationFailedOnVolumeWithoutPOSIXPermissions
+            : .changedSinceOperation
+    }
+
+    private nonisolated static func transferVerificationError(at staging: URL) throws -> ExplorerError {
+        try Task.checkCancellation()
+        let supportsAccessPermissions: Bool?
+        do {
+            supportsAccessPermissions = try staging.resourceValues(forKeys: [.volumeSupportsAccessPermissionsKey]).volumeSupportsAccessPermissions
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            // Diagnostic lookup failure must not replace the strict verification failure.
+            supportsAccessPermissions = nil
+        }
+        try Task.checkCancellation()
+        return transferVerificationError(targetSupportsAccessPermissions: supportsAccessPermissions)
     }
 
     private func transferFingerprint(_ url: URL, identity: Bool = false, record: OperationRecord,
