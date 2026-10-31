@@ -506,7 +506,13 @@ public actor FileOperations {
         }
         for action in actions.reversed() {
             switch action.inverse {
-            case .remove: try manager.removeItem(at: action.location)
+            case .remove:
+                let sourceVersion = try TransferSourceVersion.capture(action.location)
+                guard try Self.fingerprint(action.location, identity: true) == action.fingerprint else {
+                    throw ExplorerError.changedSinceOperation
+                }
+                try sourceVersion.validate(action.location)
+                try manager.removeItem(at: action.location)
             case .move(let destination):
                 let sourceVolume = try action.location.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
                 let targetVolume = try destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject

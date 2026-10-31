@@ -8,12 +8,17 @@ private struct UndoRemovalVolumeFixture: Sendable {
     let root: URL
     let current: URL
     let external: URL
+    let isDirectory: Bool
     var originalA: URL { root.appendingPathComponent("source.txt") }
     var currentA: URL { current.appendingPathComponent("source.txt") }
+    var originalPayload: URL { isDirectory ? originalA.appendingPathComponent("nested/child.txt") : originalA }
+    var currentPayload: URL { isDirectory ? currentA.appendingPathComponent("nested/child.txt") : currentA }
+    var replacement: URL { current.appendingPathComponent("replacement.txt") }
     var originalB: URL { external.appendingPathComponent("second.txt") }
     var currentB: URL { current.appendingPathComponent("second.txt") }
 
-    init() throws {
+    init(isDirectory: Bool) throws {
+        self.isDirectory = isDirectory
         let manager = FileManager.default
         let path = try #require(ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"])
         try #require(path.hasPrefix("/"), "Supply an explicit absolute ExFAT mount root.")
@@ -66,7 +71,13 @@ private struct UndoRemovalVolumeFixture: Sendable {
 
     func cleanup() {
         // Unlink only fixture filenames; unexpected entries keep their directories alive.
-        for file in [originalA, currentA, originalB, currentB] { _ = unlink(file.path) }
+        for file in [originalPayload, currentPayload, replacement, originalB, currentB] { _ = unlink(file.path) }
+        if isDirectory {
+            for directory in [originalA, currentA] {
+                _ = rmdir(directory.appendingPathComponent("nested").path)
+                _ = rmdir(directory.path)
+            }
+        }
         _ = rmdir(current.path)
         _ = rmdir(external.path)
         _ = rmdir(root.path)
@@ -76,6 +87,13 @@ private struct UndoRemovalVolumeFixture: Sendable {
 private enum UndoRemovalMutationCase: CaseIterable, Sendable {
     case changedContent
     case unchanged
+    case sameBytesNewInode
+    case changedNestedContent
+    case unchangedDirectory
+
+    var isDirectory: Bool { self == .changedNestedContent || self == .unchangedDirectory }
+    var changesContent: Bool { self == .changedContent || self == .changedNestedContent }
+    var rejectsRemoval: Bool { changesContent || self == .sameBytesNewInode }
 }
 
 private struct UndoRemovalHookObservation: Sendable {
@@ -89,14 +107,17 @@ private struct UndoRemovalHookObservation: Sendable {
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_UNDO_SOURCE_MUTATION_VOLUME"] != nil),
       arguments: UndoRemovalMutationCase.allCases)
 private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenario: UndoRemovalMutationCase) async throws {
-    let fixture = try UndoRemovalVolumeFixture()
+    let fixture = try UndoRemovalVolumeFixture(isDirectory: scenario.isDirectory)
     defer { fixture.cleanup() }
     let manager = FileManager.default
     let originalA = Data("original source bytes".utf8)
     let changedA = Data("modified source bytes".utf8)
     let originalB = Data("original second bytes".utf8)
     try #require(changedA != originalA && changedA.count == originalA.count)
-    try originalA.write(to: fixture.originalA)
+    if scenario.isDirectory {
+        try manager.createDirectory(at: fixture.originalPayload.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+    try originalA.write(to: fixture.originalPayload)
     let forward = FileOperations()
     let copiedA = try await forward.transfer([fixture.originalA], to: fixture.current, mode: .copy,
         collision: { _, _ in .skip }, progress: { _ in })
@@ -122,8 +143,8 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     }
     try #require(first.location == fixture.currentB && firstRestored == fixture.originalB)
     try #require(!manager.fileExists(atPath: firstRestored.path))
-    try #require(try Data(contentsOf: fixture.originalA) == originalA)
-    try #require(try Data(contentsOf: later.location) == originalA)
+    try #require(try Data(contentsOf: fixture.originalPayload) == originalA)
+    try #require(try Data(contentsOf: fixture.currentPayload) == originalA)
     try #require(try Data(contentsOf: first.location) == originalB)
     let rootID = try #require(try fixture.root.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
     let currentID = try #require(try fixture.current.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
@@ -142,6 +163,25 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     try #require(firstStat.st_mode == originalBStat.st_mode && laterStat.st_mode == sourceAStat.st_mode,
                  "COPY and MOVE must preserve compatible modes without weakening verification.")
     let expectedDevice = laterStat.st_dev, expectedInode = laterStat.st_ino, expectedMode = laterStat.st_mode
+    var payloadStat = stat(), sourcePayloadStat = stat()
+    try #require(lstat(fixture.currentPayload.path, &payloadStat) == 0)
+    try #require(lstat(fixture.originalPayload.path, &sourcePayloadStat) == 0)
+    try #require(payloadStat.st_dev == expectedDevice && sourcePayloadStat.st_dev == expectedDevice)
+    try #require(payloadStat.st_ino != sourcePayloadStat.st_ino && payloadStat.st_mode == sourcePayloadStat.st_mode)
+    let payloadInode = payloadStat.st_ino, payloadMode = payloadStat.st_mode
+    let sourcePayloadInode = sourcePayloadStat.st_ino
+    var preparedReplacementInode = expectedInode
+    if scenario == .sameBytesNewInode {
+        try originalA.write(to: fixture.replacement)
+        try #require(chmod(fixture.replacement.path, expectedMode & 0o7777) == 0)
+        var replacementStat = stat(), liveA = stat()
+        try #require(lstat(fixture.replacement.path, &replacementStat) == 0 && lstat(later.location.path, &liveA) == 0)
+        try #require(liveA.st_ino == expectedInode && replacementStat.st_ino != liveA.st_ino)
+        try #require(replacementStat.st_dev == expectedDevice && replacementStat.st_mode == expectedMode)
+        try #require(try Data(contentsOf: fixture.replacement) == Data(contentsOf: fixture.currentPayload))
+        preparedReplacementInode = replacementStat.st_ino
+    }
+    let retainedInode = preparedReplacementInode
     let originalAInode = sourceAStat.st_ino, originalAMode = sourceAStat.st_mode
     let firstDevice = firstStat.st_dev, firstInode = firstStat.st_ino, firstMode = firstStat.st_mode
     let externalDevice = originalBStat.st_dev
@@ -155,8 +195,8 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
             try #require(currentSource == first.location && currentSource == fixture.currentB)
             try #require(try Data(contentsOf: firstRestored) == originalB)
             try #require(try Data(contentsOf: currentSource) == originalB)
-            try #require(try Data(contentsOf: fixture.originalA) == originalA)
-            try #require(try Data(contentsOf: later.location) == originalA)
+            try #require(try Data(contentsOf: fixture.originalPayload) == originalA)
+            try #require(try Data(contentsOf: fixture.currentPayload) == originalA)
             let restoredID = try #require(try firstRestored.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
             let externalID = try #require(try fixture.external.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
             let currentSourceID = try #require(try currentSource.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
@@ -172,8 +212,11 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
             try #require(source.st_dev == expectedDevice && source.st_ino == originalAInode && source.st_mode == originalAMode)
             try #require(before.st_dev == expectedDevice && before.st_ino == expectedInode && before.st_mode == expectedMode)
             hook.withLock { $0.bindingsObserved = true }
-            if scenario == .changedContent {
-                let writer = try FileHandle(forWritingTo: later.location)
+            var payloadBefore = stat()
+            try #require(lstat(fixture.currentPayload.path, &payloadBefore) == 0)
+            try #require(payloadBefore.st_dev == expectedDevice && payloadBefore.st_ino == payloadInode && payloadBefore.st_mode == payloadMode)
+            if scenario.changesContent {
+                let writer = try FileHandle(forWritingTo: fixture.currentPayload)
                 do {
                     try writer.write(contentsOf: changedA)
                     try #require(fsync(writer.fileDescriptor) == 0)
@@ -182,13 +225,25 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
                     throw error
                 }
                 try writer.close()
-                try #require(try Data(contentsOf: later.location) == changedA)
+                try #require(try Data(contentsOf: fixture.currentPayload) == changedA)
+                hook.withLock { $0.mutationWritten = true }
+            } else if scenario == .sameBytesNewInode {
+                var replacementStat = stat()
+                try #require(lstat(fixture.replacement.path, &replacementStat) == 0)
+                try #require(replacementStat.st_dev == expectedDevice && replacementStat.st_ino == retainedInode)
+                try #require(replacementStat.st_mode == expectedMode && replacementStat.st_ino != before.st_ino)
+                try #require(try Data(contentsOf: fixture.replacement) == originalA)
+                try #require(rename(fixture.replacement.path, later.location.path) == 0)
                 hook.withLock { $0.mutationWritten = true }
             }
             try #require(lstat(later.location.path, &after) == 0)
-            try #require(after.st_dev == before.st_dev && after.st_ino == before.st_ino && after.st_mode == before.st_mode)
-            try #require(try Data(contentsOf: later.location) == (scenario == .changedContent ? changedA : originalA))
-            try #require(try Data(contentsOf: fixture.originalA) == originalA)
+            try #require(after.st_dev == before.st_dev && after.st_ino == retainedInode && after.st_mode == before.st_mode)
+            var payloadAfter = stat()
+            try #require(lstat(fixture.currentPayload.path, &payloadAfter) == 0)
+            try #require(payloadAfter.st_dev == expectedDevice && payloadAfter.st_mode == payloadMode)
+            try #require(payloadAfter.st_ino == (scenario == .sameBytesNewInode ? retainedInode : payloadInode))
+            try #require(try Data(contentsOf: fixture.currentPayload) == (scenario.changesContent ? changedA : originalA))
+            try #require(try Data(contentsOf: fixture.originalPayload) == originalA)
             try #require(try Data(contentsOf: currentSource) == originalB)
             hook.withLock { $0.identityAndModeRetained = true }
         } catch {
@@ -207,9 +262,9 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     } catch {
         unexpectedFailure = error.localizedDescription
     }
-    let changed = scenario == .changedContent
+    let changed = scenario.rejectsRemoval
     #expect(unexpectedFailure == nil)
-    #expect(rejected == changed, "Changed content must reject the later remove inverse.")
+    #expect(rejected == changed, "Changed content or identity must reject the later remove inverse against the original COPY receipt.")
     #expect(succeeded == !changed, "The unchanged control must complete successfully.")
     let retainedA = manager.fileExists(atPath: later.location.path)
     #expect(retainedA == changed, "Record a missing changed A without throwing before outcome classification.")
@@ -219,16 +274,23 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
     #expect(observed.bindingsObserved && observed.identityAndModeRetained)
     #expect(observed.mutationWritten == changed)
     if retainedA {
-        #expect(try Data(contentsOf: later.location) == (changed ? changedA : originalA))
+        #expect(try Data(contentsOf: fixture.currentPayload) == (scenario.changesContent ? changedA : originalA))
         var retained = stat()
         let hasIdentity = lstat(later.location.path, &retained) == 0
         #expect(hasIdentity)
         if hasIdentity {
-            #expect(retained.st_dev == expectedDevice && retained.st_ino == expectedInode && retained.st_mode == expectedMode)
+            #expect(retained.st_dev == expectedDevice && retained.st_ino == retainedInode && retained.st_mode == expectedMode)
+        }
+        var retainedPayload = stat()
+        let hasPayload = lstat(fixture.currentPayload.path, &retainedPayload) == 0
+        #expect(hasPayload)
+        if hasPayload {
+            #expect(retainedPayload.st_dev == expectedDevice && retainedPayload.st_mode == payloadMode)
+            #expect(retainedPayload.st_ino == (scenario == .sameBytesNewInode ? retainedInode : payloadInode))
         }
     }
     #expect(!manager.fileExists(atPath: first.location.path), "The first inverse must remove its unchanged current source normally.")
-    for (file, bytes) in [(fixture.originalA, originalA), (firstRestored, originalB)] {
+    for (file, bytes) in [(fixture.originalPayload, originalA), (firstRestored, originalB)] {
         let present = manager.fileExists(atPath: file.path)
         #expect(present)
         if present { #expect(try Data(contentsOf: file) == bytes) }
@@ -241,6 +303,18 @@ private func mixedVolumeUndoRevalidatesLaterRemovalAfterGroupPreflight(_ scenari
         #expect(finalA.st_dev == expectedDevice && finalA.st_ino == originalAInode && finalA.st_mode == originalAMode)
     }
     if hasRestoredB { #expect(finalB.st_dev == externalDevice && finalB.st_mode == firstMode) }
+    var finalPayload = stat()
+    let hasOriginalPayload = lstat(fixture.originalPayload.path, &finalPayload) == 0
+    #expect(hasOriginalPayload)
+    if hasOriginalPayload {
+        #expect(finalPayload.st_dev == expectedDevice && finalPayload.st_ino == sourcePayloadInode && finalPayload.st_mode == payloadMode)
+    }
+    if scenario.isDirectory {
+        for directory in [fixture.originalA] + (retainedA ? [fixture.currentA] : []) {
+            #expect(try manager.contentsOfDirectory(atPath: directory.path) == ["nested"])
+            #expect(try manager.contentsOfDirectory(atPath: directory.appendingPathComponent("nested").path) == ["child.txt"])
+        }
+    }
     #expect(try manager.contentsOfDirectory(atPath: fixture.root.path).sorted() == ["current", "source.txt"])
     #expect(try manager.contentsOfDirectory(atPath: fixture.external.path) == ["second.txt"])
     #expect(try manager.contentsOfDirectory(atPath: fixture.current.path) == (changed ? ["source.txt"] : []))
