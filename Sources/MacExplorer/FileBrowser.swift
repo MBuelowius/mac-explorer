@@ -571,7 +571,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var captureDetailsTagRemoval: ((URL, UUID) -> ((DetailsTagRemovalRequest) -> Void)?)?
     private var detailsTagEntriesIdentity = UUID()
     private var detailsTagRemovalRefresh: (listing: UUID, selection: [FileEntry])?
-    private(set) var isDeliveringDetailsTagRefresh = false
+    private var presentedListingContext: (folder: URL, options: BrowseOptions, token: UUID)?
+    private(set) var isDeliveringListingRefresh = false
 
     func preserveDetailsTagSelectionPresentation(for listing: UUID) {
         detailsTagRemovalRefresh = (listing, selected)
@@ -684,6 +685,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         revokeAutomaticDetailsFitListing()
         loadViewIfNeeded()
         isSuspended = true
+        presentedListingContext = nil
         projectDetailsColumns()
         springTask?.cancel()
         springTask = nil
@@ -1286,11 +1288,21 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         else { galleryPreview.clearPreview() }
     }
 
-    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil, finished: Bool = true) {
+    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil, finished: Bool = true, requestedOptions: BrowseOptions? = nil, refresh: Bool = false) {
         if let listingToken, detailsTagRemovalRefresh?.listing == listingToken, !finished { return }
         guard !isSuspended else { return }
         let restoreFocus = showingHome && (view.window?.firstResponder as? NSView)?.isDescendant(of: home.view) == true
         let nextDirectory = directory ?? pendingDirectory ?? entries.first?.url.deletingLastPathComponent()
+        // A context first presented by this token must keep streaming for the entire request.
+        let sameContextRefresh = refresh && listingToken != nil && !showingHome
+            && nextDirectory != nil && requestedOptions != nil
+            && presentedListingContext?.token != listingToken
+            && presentedListingContext?.folder == nextDirectory?.standardizedFileURL
+            && acceptedColumnFolder == nextDirectory?.standardizedFileURL
+            && presentedListingContext?.options == requestedOptions
+        // Partial refresh batches are incomplete replacements of the accepted rows.
+        if sameContextRefresh, !finished { return }
+        let previousSelection = selected
         if viewMode == .columns, let nextDirectory, let current = directoryURL, current != nextDirectory {
             if nextDirectory.deletingLastPathComponent() == current {
                 appendHistoryColumn(current)
@@ -1318,6 +1330,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         galleryPreview.isHidden = viewMode != .gallery
         updatingSelection = true
         self.entries = entries
+        if let nextDirectory, let requestedOptions, let listingToken {
+            presentedListingContext = (nextDirectory.standardizedFileURL, requestedOptions, listingToken)
+        } else { presentedListingContext = nil }
         let folderChanged = commitListingFolder.map(GitCommitDetails.key) != nextDirectory.map(GitCommitDetails.key)
         let searchContext = commitSearch ?? acceptedSearchResults
         let token = listingToken ?? (folderChanged || commitListingSearch != searchContext ? UUID() : commitListingToken ?? UUID())
@@ -1338,10 +1353,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         message.isHidden = text.isEmpty
         // Unchanged selections retain their presentation; changed or missing entries still notify.
         let tagRefresh = detailsTagRemovalRefresh?.listing == token
-        if !tagRefresh || selected != detailsTagRemovalRefresh?.selection {
-            let previousDelivery = isDeliveringDetailsTagRefresh
-            isDeliveringDetailsTagRefresh = tagRefresh
-            defer { isDeliveringDetailsTagRefresh = previousDelivery }
+        let listingRefresh = tagRefresh || sameContextRefresh
+        let retainedSelection = tagRefresh ? detailsTagRemovalRefresh?.selection : previousSelection
+        if !listingRefresh || selected != retainedSelection {
+            let previousDelivery = isDeliveringListingRefresh
+            isDeliveringListingRefresh = listingRefresh
+            defer { isDeliveringListingRefresh = previousDelivery }
             selectionChanged?(selected)
         }
         if viewMode == .columns {
@@ -1403,6 +1420,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let responder = view.window?.firstResponder as? NSView
         let restoreFocus = responder === table || responder === collection || responder?.isDescendant(of: columnsStack) == true
         showingHome = true
+        presentedListingContext = nil
         git = nil
         gitStatusFolder = nil
         detailsGitStatuses = [:]

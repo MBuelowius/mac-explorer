@@ -501,7 +501,7 @@ struct DetailsTagRemovalTests {
             #expect(owner.secondaryIsActive == active)
             #expect(text(owner.inspector.view) == inspector)
             #expect(text(owner.filePreview.view) == preview)
-            #expect(!browser.isDeliveringDetailsTagRefresh)
+            #expect(!browser.isDeliveringListingRefresh)
         }
     }
 

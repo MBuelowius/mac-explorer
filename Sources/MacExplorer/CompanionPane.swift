@@ -154,7 +154,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         browser.home.navigate = { [weak self] in self?.navigate($0) }
         browser.selectionChanged = { [weak self] entries in
             guard let self, self.route.scopedTag == nil, !self.stopped else { return }
-            if !self.browser.isDeliveringDetailsTagRefresh,
+            if !self.browser.isDeliveringListingRefresh,
                let responder = self.view.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.activate?() }
             self.selectionChanged?(entries)
         }
@@ -290,13 +290,14 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         else { self.address.finish() }
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive, finished: snapshot.finished)
+                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive, finished: snapshot.finished, requestedOptions: requested, refresh: refresh)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if firstSnapshot {
                             self.startGitUpdates()
                             self.refreshGit()
                         }
-                        self.browser.status.stringValue = "\(snapshot.entries.count) \(snapshot.entries.count == 1 ? "item" : "items")" + (snapshot.skipped > 0 ? " · \(snapshot.skipped) unavailable" : "")
+                        let count = self.browser.entries.count
+                        self.browser.status.stringValue = "\(count) \(count == 1 ? "item" : "items")" + (snapshot.finished ? "" : " · loading") + (snapshot.skipped > 0 ? " · \(snapshot.skipped) unavailable" : "")
                         self.address.updateNavigation(self.history)
                         if snapshot.finished { self.watch(url); self.changed?() }
                     }
