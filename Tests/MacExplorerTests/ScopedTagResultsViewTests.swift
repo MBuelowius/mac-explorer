@@ -181,13 +181,78 @@ struct ScopedTagResultsViewTests {
         )
         fixture.view.display(try Self.finished(result))
         let coverage = try #require(fixture.view.coverageField.toolTip)
-        #expect(coverage.contains("Matches: 2. Inspected candidates: 32. Snapshot results: 50. Duplicate URLs: 3. Known uninspected snapshot candidates: 9."))
+        #expect(coverage.contains("Matches: 2. Inspected candidates: 32. Available raw index slots: 50. Retained raw slots: 50. Duplicate URLs within retained snapshot: 3. Known uninspected unique candidates within retained snapshot: 9. Unique candidates in unretained snapshot tail: 0."))
         for text in ["missing result URL: 1", "invalid result URL: 2", "outside selected roots: 3",
                      "ubiquitous item: 4", "nonlocal volume: 5", "symbolic link: 6",
                      "unavailable metadata: 7", "metadata read failed: 8"] {
             #expect(coverage.contains(text))
         }
         #expect(fixture.view.state.result == result)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func truncatedSnapshotsStayPartialForBothCompletionsAndEmptyMatches(_ candidateLimit: Bool, _ empty: Bool) throws {
+        let fixture = Fixture(); defer { fixture.close() }
+        let matches = empty ? [] : [Self.urls[0]]
+        let reads = candidateLimit ? 5_000 : matches.count
+        let unread = candidateLimit ? 5_000 : 0
+        let duplicates = candidateLimit || empty ? 0 : 9_999
+        let result = TagMetadataQuery.Result(
+            urls: matches, completion: candidateLimit ? .candidateLimitReached : .finishedGathering,
+            snapshotResultCount: 10_000, duplicateURLCount: duplicates,
+            candidateMetadataReadCount: reads, unreadSnapshotCandidateCount: unread,
+            exclusions: !candidateLimit && empty ? [.missingResultURL: 10_000] : [:],
+            snapshotExtent: .init(availableRawCount: 10_003, retainedCount: 10_000)
+        )
+        fixture.view.display(try Self.finished(result))
+        #expect(result.coverage == .partialIndexedCandidates)
+        #expect(fixture.view.statusField.stringValue.hasPrefix("Search snapshot limit reached. Some indexed items were not checked."))
+        #expect(!fixture.view.statusField.stringValue.contains("Search finished"))
+        #expect(fixture.view.statusField.stringValue.contains("No matches among the indexed items checked.") == empty)
+        #expect(fixture.view.coverageField.stringValue.contains("Partial results. \(matches.count == 1 ? "1 match" : "0 matches")."))
+        #expect(fixture.view.coverageField.stringValue.contains("Additional unique candidates beyond the retained snapshot: unknown."))
+        #expect(fixture.view.coverageField.stringValue.contains("5000 unique candidates within the retained snapshot were not checked.") == candidateLimit)
+        #expect(!fixture.view.coverageField.stringValue.contains("0 index entries were not checked"))
+        let details = try #require(fixture.view.coverageField.toolTip)
+        #expect(details.contains("Available raw index slots: 10003. Retained raw slots: 10000."))
+        #expect(details.contains("Duplicate URLs within retained snapshot: \(duplicates)."))
+        #expect(details.contains("Known uninspected unique candidates within retained snapshot: \(unread)."))
+        #expect(details.contains("Unique candidates in unretained snapshot tail: unknown."))
+        #expect(!details.contains("3 unique candidates"))
+        #expect(fixture.view.table.numberOfRows == matches.count)
+        for width in [CGFloat(280), 760] {
+            fixture.window.setContentSize(NSSize(width: width, height: 380))
+            fixture.layout()
+            for field in [fixture.view.statusField, fixture.view.coverageField] {
+                let needed = try #require(field.cell).cellSize(forBounds:
+                    NSRect(x: 0, y: 0, width: field.bounds.width, height: 100_000))
+                #expect(field.frame.height >= ceil(needed.height))
+                #expect(field.frame.maxX <= fixture.view.scroll.contentSize.width + 1)
+                #expect(field.isSelectable && field.maximumNumberOfLines == 0)
+            }
+            #expect(fixture.view.coverageField.frame.minY >= fixture.view.statusField.frame.maxY)
+            #expect(fixture.view.table.frame.minY >= fixture.view.coverageField.frame.maxY)
+        }
+        #expect(fixture.view.statusField.accessibilityLabel() == "Search status")
+        #expect(fixture.view.coverageField.accessibilityLabel() == "Search coverage")
+    }
+
+    @Test(arguments: [0, 1])
+    func untruncatedEmptyAndSmallResultsKeepOrdinaryText(_ count: Int) throws {
+        let fixture = Fixture(); defer { fixture.close() }
+        let result = TagMetadataQuery.Result(
+            urls: Array(Self.urls.prefix(count)), completion: .finishedGathering,
+            snapshotResultCount: count, duplicateURLCount: 0, candidateMetadataReadCount: count,
+            unreadSnapshotCandidateCount: 0, exclusions: [:]
+        )
+        fixture.view.display(try Self.finished(result))
+        fixture.layout()
+        #expect(fixture.view.statusField.stringValue == (count == 0
+            ? "Search finished.\nNo matches among the indexed items checked." : "Search finished."))
+        #expect(!fixture.view.coverageField.stringValue.contains("Partial results."))
+        #expect(!fixture.view.coverageField.stringValue.contains("unknown"))
+        #expect(fixture.view.coverageField.stringValue.hasPrefix(count == 0
+            ? "0 matches. 0 index entries checked." : "1 match. 1 index entry checked."))
     }
 
     @Test func nativeKeyboardSelectionHasFocusAndNoOpenOrEditingAction() throws {

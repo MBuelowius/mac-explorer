@@ -36,6 +36,7 @@ private final class ScopedNavigationSource: TagMetadataCandidateSource {
     private(set) var stops = 0
     private(set) var observers = 0
     private(set) var roots: [URL] = []
+    private(set) var snapshotLimits: [Int?] = []
     private var receiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
     private var lateReceiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
     private var startWaiter: CheckedContinuation<Void, Never>?
@@ -55,6 +56,7 @@ private final class ScopedNavigationSource: TagMetadataCandidateSource {
     }
 
     func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot {
+        snapshotLimits.append(maximumEntries)
         let entries = isCancelled() ? [] : Array(values.prefix(maximumEntries ?? values.count))
         return TagMetadataSnapshot(entries: entries, availableRawCount: values.count)
     }
@@ -995,8 +997,90 @@ struct ScopedTagNavigationTests {
             #expect(result.completion == .candidateLimitReached && result.coverage == .partialIndexedCandidates)
             #expect(result.candidateMetadataReadCount == 5_000 && result.unreadSnapshotCandidateCount == 1)
             #expect(result.snapshotResultCount == 5_001 && result.urls.count == 5_000)
+            #expect(!result.snapshotExtent.isTruncated)
+            #expect(result.snapshotExtent.unretainedUniqueCandidateCount == 0)
             #expect(search.resultsView.state.result == result)
             #expect(search.resultsView.statusField.stringValue.contains("Some indexed items were not checked"))
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func rawSnapshotCapKeepsOnlyPrefixBeforeCandidateInspection(_ secondary: Bool, _ noMatches: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            let retained = (0..<10_000).map { fixture.folder.appendingPathComponent("candidate-\($0)") }
+            // A tail URL sorts before the prefix, but must never enter candidate policy reads.
+            let tail = fixture.folder.appendingPathComponent("aaa-outside-prefix")
+            if noMatches { fixture.metadata.state.withLock { $0.names = ["Other"] } }
+            try await fixture.finish(search, values: Array(retained.reversed()) + [tail, tail])
+            let result = try #require(search.state.result)
+            #expect(fixture.sources.last?.snapshotLimits == [10_000])
+            #expect(result.snapshotExtent.availableRawCount == 10_002)
+            #expect(result.snapshotExtent.retainedCount == 10_000 && result.snapshotExtent.isTruncated)
+            #expect(result.snapshotExtent.unretainedUniqueCandidateCount == nil)
+            #expect(result.snapshotResultCount == 10_000 && result.duplicateURLCount == 0)
+            #expect(result.candidateMetadataReadCount == 5_000 && result.unreadSnapshotCandidateCount == 5_000)
+            #expect(result.completion == .candidateLimitReached && result.coverage == .partialIndexedCandidates)
+            let checked = Array(retained.sorted { $0.absoluteString < $1.absoluteString }.prefix(5_000))
+            #expect(result.urls == (noMatches ? [] : checked))
+            fixture.metadata.state.withLock {
+                #expect($0.tagReads == checked)
+                #expect($0.reads == [fixture.folder] + checked)
+                #expect($0.physicalReads == [fixture.folder] + checked)
+                #expect(!$0.reads.contains(tail) && !$0.tagReads.contains(tail))
+            }
+            #expect(search.resultsView.coverageField.stringValue.contains("Partial results."))
+            #expect(search.resultsView.coverageField.stringValue.contains("beyond the retained snapshot: unknown"))
+            #expect(!search.resultsView.statusField.stringValue.contains("Search finished."))
+            if noMatches {
+                #expect(search.resultsView.statusField.stringValue.contains("No matches among the indexed items checked."))
+            }
+        }
+    }
+
+    @Test(arguments: [false, true], ["nil", "duplicates", "noMatches"])
+    func sparseTruncatedProgressWaitsForFinishAndKeepsUnknownTail(_ secondary: Bool, _ prefix: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            fixture.openScope(window, companion: secondary, scope: try fixture.scope())
+            let search = try fixture.pane(window, companion: secondary)
+            let source = try #require(fixture.sources.last)
+            let match = fixture.folder.appendingPathComponent("retained")
+            let tail = fixture.folder.appendingPathComponent("aaa-tail")
+            let hasCandidate = prefix != "nil"
+            if prefix == "noMatches" { fixture.metadata.state.withLock { $0.names = ["Other"] } }
+            source.values = Array(repeating: hasCandidate ? match : nil, count: 9_999) + [nil, tail]
+            await source.waitUntilStarted()
+            source.emit(.gatheringProgress)
+            #expect(search.state.phase == .loading && source.stops == 0)
+            fixture.metadata.state.withLock {
+                #expect($0.reads == [fixture.folder] && $0.physicalReads == [fixture.folder])
+                #expect($0.tagReads.isEmpty)
+            }
+            source.emit(.finishedGathering)
+            await search.deliveryTask?.value
+            let result = try #require(search.state.result)
+            #expect(source.snapshotLimits == [10_000, 10_000])
+            #expect(result.completion == .finishedGathering && result.coverage == .partialIndexedCandidates)
+            #expect(result.snapshotExtent.availableRawCount == 10_001 && result.snapshotExtent.retainedCount == 10_000)
+            #expect(result.snapshotExtent.unretainedUniqueCandidateCount == nil)
+            #expect(result.snapshotResultCount == 10_000 && result.unreadSnapshotCandidateCount == 0)
+            #expect(result.candidateMetadataReadCount == (hasCandidate ? 1 : 0))
+            #expect(result.duplicateURLCount == (hasCandidate ? 9_998 : 0))
+            #expect(result.exclusions[.missingResultURL] == (hasCandidate ? 1 : 10_000))
+            #expect(result.urls == (prefix == "duplicates" ? [match] : []))
+            fixture.metadata.state.withLock {
+                #expect($0.tagReads == (hasCandidate ? [match] : []))
+                #expect(!$0.reads.contains(tail) && !$0.physicalReads.contains(tail))
+            }
+            #expect(search.resultsView.statusField.stringValue.hasPrefix("Search snapshot limit reached."))
+            #expect(search.resultsView.coverageField.stringValue.contains("Partial results."))
+            #expect(search.resultsView.coverageField.stringValue.contains("beyond the retained snapshot: unknown"))
+            if result.urls.isEmpty {
+                #expect(search.resultsView.statusField.stringValue.contains("No matches among the indexed items checked."))
+            }
         }
     }
 

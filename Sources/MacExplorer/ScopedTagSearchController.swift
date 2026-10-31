@@ -78,9 +78,9 @@ final class ScopedTagSearchController: NSViewController {
         refreshButton.action = #selector(refreshSearch)
         cancelButton.action = #selector(cancelSearch)
         revealButton.action = #selector(revealSelection)
-        let limits = ScopedTagActivationTextField(wrappingLabelWithString: "Checks at most 5,000 indexed candidates per search.")
+        let limits = ScopedTagActivationTextField(wrappingLabelWithString: "Checks at most 5,000 indexed candidates; retains at most 10,000 raw index entries per search.")
         limits.activate = { [weak self] in self?.activateCurrentRoute() }
-        limits.toolTip = "This inspection limit does not bound Spotlight gathering or snapshot memory."
+        limits.toolTip = "Retained raw entries can include duplicates or missing URLs. Candidates are sorted and deduplicated within that retained prefix before inspection."
         limits.font = .systemFont(ofSize: 11)
         limits.textColor = .secondaryLabelColor
         let actions = NSStackView(views: [refreshButton, cancelButton, revealButton])
@@ -120,7 +120,8 @@ final class ScopedTagSearchController: NSViewController {
             let request = try state.begin(tag: location.tag, roots: location.roots)
             let owner = queryFactory()
             queryOwner = owner
-            let task = try owner.start(namedTag: location.tag, in: location.roots, maximumCandidateReads: 5_000)
+            let task = try owner.start(namedTag: location.tag, in: location.roots,
+                                       maximumCandidateReads: 5_000, maximumSnapshotEntries: 10_000)
             queryTask = task
             deliveryTask = Task { [weak self] in
                 do {

@@ -213,12 +213,16 @@ final class ScopedTagResultsView: ScopedTagActivationView, NSTableViewDataSource
             statusField.stringValue = "Search failed: " + message
             statusField.textColor = .systemRed
         case .finished(let result):
-            switch result.completion {
-            case .candidateLimitReached:
-                statusField.stringValue = "Search limit reached. Some indexed items were not checked."
-            case .finishedGathering:
-                statusField.stringValue = result.exclusions.isEmpty
-                    ? "Search finished." : "Search finished with excluded items."
+            if result.snapshotExtent.isTruncated {
+                statusField.stringValue = "Search snapshot limit reached. Some indexed items were not checked."
+            } else {
+                switch result.completion {
+                case .candidateLimitReached:
+                    statusField.stringValue = "Search limit reached. Some indexed items were not checked."
+                case .finishedGathering:
+                    statusField.stringValue = result.exclusions.isEmpty
+                        ? "Search finished." : "Search finished with excluded items."
+                }
             }
             if result.urls.isEmpty {
                 statusField.stringValue += "\nNo matches among the indexed items checked."
@@ -228,10 +232,22 @@ final class ScopedTagResultsView: ScopedTagActivationView, NSTableViewDataSource
             let checked = result.candidateMetadataReadCount == 1 ? "1 index entry" : "\(result.candidateMetadataReadCount) index entries"
             coverage.insert("\(partial)\(matches). \(checked) checked.", at: 0)
             if result.unreadSnapshotCandidateCount > 0 {
-                let unchecked = result.unreadSnapshotCandidateCount == 1 ? "1 index entry was" : "\(result.unreadSnapshotCandidateCount) index entries were"
+                let unchecked: String
+                if result.snapshotExtent.isTruncated {
+                    unchecked = result.unreadSnapshotCandidateCount == 1
+                        ? "1 unique candidate within the retained snapshot was"
+                        : "\(result.unreadSnapshotCandidateCount) unique candidates within the retained snapshot were"
+                } else {
+                    unchecked = result.unreadSnapshotCandidateCount == 1 ? "1 index entry was" : "\(result.unreadSnapshotCandidateCount) index entries were"
+                }
                 coverage.insert("\(unchecked) not checked.", at: 1)
             }
-            var details = ["Matches: \(result.urls.count). Inspected candidates: \(result.candidateMetadataReadCount). Snapshot results: \(result.snapshotResultCount). Duplicate URLs: \(result.duplicateURLCount). Known uninspected snapshot candidates: \(result.unreadSnapshotCandidateCount)."]
+            if result.snapshotExtent.isTruncated {
+                coverage.insert("Additional unique candidates beyond the retained snapshot: unknown.", at: 1)
+            }
+            let extent = result.snapshotExtent
+            let tail = extent.unretainedUniqueCandidateCount.map { String($0) } ?? "unknown"
+            var details = ["Matches: \(result.urls.count). Inspected candidates: \(result.candidateMetadataReadCount). Available raw index slots: \(extent.availableRawCount). Retained raw slots: \(extent.retainedCount). Duplicate URLs within retained snapshot: \(result.duplicateURLCount). Known uninspected unique candidates within retained snapshot: \(result.unreadSnapshotCandidateCount). Unique candidates in unretained snapshot tail: \(tail)."]
             let reasons: [(TagMetadataQuery.Exclusion, String)] = [
                 (.missingResultURL, "missing result URL"), (.invalidResultURL, "invalid result URL"),
                 (.outsideRoots, "outside selected roots"), (.ubiquitousItem, "ubiquitous item"),
@@ -241,7 +257,7 @@ final class ScopedTagResultsView: ScopedTagActivationView, NSTableViewDataSource
             let exclusions = reasons.compactMap { reason, name in
                 result.exclusions[reason].map { "\(name): \($0)" }
             }
-            if !exclusions.isEmpty { details.append("Excluded candidates — " + exclusions.joined(separator: "; ") + ".") }
+            if !exclusions.isEmpty { details.append("Exclusions within retained snapshot — " + exclusions.joined(separator: "; ") + ".") }
             coverageField.toolTip = details.joined(separator: "\n")
         }
         coverageField.stringValue = coverage.joined(separator: "\n")
