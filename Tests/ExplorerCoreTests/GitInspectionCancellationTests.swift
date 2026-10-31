@@ -141,7 +141,7 @@ func gitInspectionUncancelledLifecycleErrorsRemainErrors(failLaunch: Bool) async
     #expect(snapshot.author == nil)
     #expect(snapshot.message == nil)
     #expect(snapshot.committed == nil)
-    #expect(snapshot.status(for: fixture.root.appendingPathComponent("Prüfung 日本語.txt")) == "Renamed, staged")
+    #expect(snapshot.itemStatus(for: fixture.root.appendingPathComponent("Prüfung 日本語.txt")).title == "Renamed, staged")
     #expect(snapshot.changes.count == 1)
     let prefix = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", fixture.root.path]
     #expect(script.arguments == [

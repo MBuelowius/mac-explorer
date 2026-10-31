@@ -65,8 +65,11 @@ struct DetailsColumnSizingTests {
                 branch: "main", author: nil, message: nil, committed: nil, changes: [entry.url.path: change])
             browser.updateGit(git)
             let cached = browser.detailsPresentation()
-            #expect(cached.text(entry, column: .git) == change.title)
-            #expect(cached.text(entry, column: .git) == git.status(for: entry.url))
+            #expect(cached.text(entry, column: .git).isEmpty)
+            #expect(cached.gitStatuses[entry.url.path]?.title == change.title)
+            #expect(cached.gitStatuses[entry.url.path] == git.itemStatus(for: entry.url))
+            #expect(cached.width(entry, column: .git) == 32)
+            #expect(cached.width(entry, column: .git) < cached.width(of: change.title, column: .git))
         }
     }
 
@@ -88,19 +91,32 @@ struct DetailsColumnSizingTests {
                           second.path: GitChange(index: " ", worktree: "M")])
             browser.entries = [try FileEntry(url: link)]
             browser.updateGit(git)
-            let firstStatus = browser.detailsPresentation().text(browser.entries[0], column: .git)
-            #expect(firstStatus == git.status(for: link))
+            let frozen = browser.detailsPresentation()
+            let capturedEntry = browser.entries[0]
+            let capturedWidth = { frozen.width(capturedEntry, column: .git) }
+            let firstStatus = frozen.gitStatuses[link.path]
+            #expect(firstStatus == git.itemStatus(for: link))
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: second)
+            #expect(git.itemStatus(for: link) != firstStatus)
+            #expect(frozen.gitStatuses[link.path] == firstStatus)
+            #expect(capturedWidth() == 32)
+            let column = try #require(browser.table.tableColumn(withIdentifier: .init("git")))
+            let oldCell = try #require(browser.tableView(browser.table, viewFor: column, row: 0) as? FileCell)
+            #expect(oldCell.toolTip == firstStatus?.title)
             browser.entries = [try FileEntry(url: link)]
             browser.updateGit(git)
             let refreshed = browser.detailsPresentation()
-            let currentStatus = git.status(for: link)
+            let currentStatus = git.itemStatus(for: link)
             #expect(currentStatus != firstStatus)
-            #expect(refreshed.text(browser.entries[0], column: .git) == currentStatus)
-            let column = try #require(browser.table.tableColumn(withIdentifier: .init("git")))
-            let cell = try #require(browser.tableView(browser.table, viewFor: column, row: 0) as? NSTableCellView)
-            #expect(cell.textField?.stringValue == currentStatus)
+            #expect(refreshed.gitStatuses[link.path] == currentStatus)
+            let cell = try #require(browser.tableView(browser.table, viewFor: column, row: 0) as? FileCell)
+            #expect(cell.textField?.stringValue == "")
+            #expect(cell.imageView?.image != nil)
+            #expect(cell.toolTip == currentStatus.title)
+            #expect(cell.accessibilityValue() as? String == currentStatus.title)
+            #expect(frozen.gitStatuses[link.path] == firstStatus)
+            #expect(capturedWidth() == 32)
         }
     }
 

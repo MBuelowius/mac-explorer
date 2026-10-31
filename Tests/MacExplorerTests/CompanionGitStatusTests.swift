@@ -90,7 +90,12 @@ private func expectCompanionStatusCell(_ browser: FileBrowser, _ text: String) t
     #expect(!browser.table.tableColumns[column].isHidden)
     #expect(browser.table.tableColumns[column].sortDescriptorPrototype == nil)
     let cell = try #require(browser.table.view(atColumn: column, row: 0, makeIfNecessary: true) as? FileCell)
-    #expect(cell.textField?.stringValue == text)
+    #expect(cell.textField?.stringValue == "")
+    #expect(cell.imageView?.image != nil)
+    #expect(cell.toolTip == text)
+    #expect(cell.accessibilityLabel() == text)
+    #expect(cell.accessibilityValue() as? String == text)
+    #expect(cell.accessibilityRole() == .image)
 }
 
 extension AppKitWindowTests {

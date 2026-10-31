@@ -121,8 +121,16 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
         let column = try #require(browser.table.tableColumns.firstIndex { $0.identifier.rawValue == columnID.rawValue })
         #expect(!browser.table.tableColumns[column].isHidden)
         let cell = try #require(browser.table.view(atColumn: column, row: row, makeIfNecessary: true) as? FileCell)
-        #expect(cell.textField?.stringValue == expected)
-        #expect(browser.detailsPresentation().text(browser.entries[row], column: columnID) == expected)
+        if columnID == .git {
+            #expect(cell.textField?.stringValue == "")
+            #expect((cell.imageView?.image != nil) == !expected.isEmpty)
+            #expect(cell.toolTip == (expected.isEmpty ? nil : expected))
+            #expect(cell.accessibilityLabel() == (expected.isEmpty ? nil : expected))
+            #expect(cell.accessibilityValue() as? String == (expected.isEmpty ? nil : expected))
+        } else {
+            #expect(cell.textField?.stringValue == expected)
+            #expect(browser.detailsPresentation().text(browser.entries[row], column: columnID) == expected)
+        }
         if let tooltip { #expect(cell.toolTip == tooltip) }
     }
 

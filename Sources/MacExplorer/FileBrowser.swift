@@ -83,6 +83,57 @@ private final class BrowserStatus: NSTextField {
 @MainActor
 final class FileCell: NSTableCellView {
     var metadata = false
+    private var showsGitStatus = false
+
+    func configureGitStatus(_ status: GitItemStatus) {
+        showsGitStatus = true
+        isCutSource = false
+        let symbol: String?
+        switch status.kind {
+        case .clean, .summary: symbol = nil
+        case .added: symbol = "plus.circle"
+        case .deleted: symbol = "minus.circle"
+        case .modified: symbol = "pencil.circle"
+        case .untracked: symbol = "questionmark.circle"
+        case .conflict: symbol = "exclamationmark.triangle"
+        case .renamed: symbol = "arrow.right.circle"
+        case .staged: symbol = "checkmark.circle"
+        }
+        if imageView == nil {
+            let image = NSImageView()
+            image.translatesAutoresizingMaskIntoConstraints = false
+            image.imageScaling = .scaleProportionallyUpOrDown
+            addSubview(image)
+            imageView = image
+            NSLayoutConstraint.activate([
+                image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                image.centerYAnchor.constraint(equalTo: centerYAnchor),
+                image.widthAnchor.constraint(equalToConstant: DetailsCellPresentation.gitGlyphSize),
+                image.heightAnchor.constraint(equalToConstant: DetailsCellPresentation.gitGlyphSize)
+            ])
+        }
+        imageView?.image = symbol.flatMap {
+            NSImage(systemSymbolName: $0, accessibilityDescription: status.title)?
+                .withSymbolConfiguration(.init(pointSize: DetailsCellPresentation.gitGlyphSize, weight: .regular))
+        }
+        imageView?.isHidden = symbol == nil
+        let title = status.title.isEmpty ? nil : status.title
+        toolTip = title
+        imageView?.toolTip = title
+        textField?.toolTip = title
+        textField?.stringValue = symbol == nil ? status.title : ""
+        textField?.isHidden = symbol != nil
+        setAccessibilityElement(title != nil)
+        setAccessibilityRole(symbol == nil ? .staticText : .image)
+        setAccessibilityLabel(title)
+        setAccessibilityValue(title)
+        setAccessibilityHelp(title)
+        imageView?.setAccessibilityElement(false)
+        textField?.setAccessibilityElement(false)
+        textField?.setAccessibilityLabel(nil)
+        textField?.setAccessibilityValue(nil)
+        updateTextColor()
+    }
     var isCutSource = false { didSet { updateTextColor() } }
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet { updateTextColor() }
@@ -92,6 +143,9 @@ final class FileCell: NSTableCellView {
             (metadata ? .secondaryLabelColor : .labelColor)
         textField?.textColor = color.withAlphaComponent(isCutSource ? CutPresentation.opacity : 1)
         imageView?.alphaValue = isCutSource ? CutPresentation.opacity : 1
+        if showsGitStatus {
+            imageView?.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+        }
     }
 }
 
@@ -514,7 +568,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var springFolder: URL?
     private var git: GitSnapshot?
     private var gitStatusFolder: URL?
-    private var detailsGitStatuses: [String: String] = [:]
+    private var detailsGitStatuses: [String: GitItemStatus] = [:]
     var icons: Bool {
         get { viewMode == .icons }
         set { viewMode = newValue ? .icons : .details }
@@ -1116,7 +1170,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
         guard let fitted = await DetailsColumnFit.measure(rowCount: snapshot.entries.count, columns: snapshot.columns, headers: snapshot.headers,
             isCurrent: isCurrent, width: { row, id in
-                presentation.width(of: presentation.text(snapshot.entries[row], column: id), column: id)
+                presentation.width(snapshot.entries[row], column: id)
             }, yield: yield), isCurrent(), !Task.isCancelled else { return }
         commitDetailsWidths(fitted, context: context)
     }
@@ -1296,12 +1350,12 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     private func cacheDetailsGitStatuses() {
-        // Preserve Git's path-resolution semantics on delivery; fitting only reads these strings.
+        // Resolve physical paths only at cache boundaries; rendering and fitting share these values.
         guard let git else { detailsGitStatuses = [:]; return }
-        var statuses: [String: String] = [:]
+        var statuses: [String: GitItemStatus] = [:]
         for entry in entries {
             let path = entry.url.path
-            statuses[path] = statuses[path] ?? detailsGitStatuses[path] ?? git.status(for: entry.url)
+            statuses[path] = statuses[path] ?? detailsGitStatuses[path] ?? git.itemStatus(for: entry.url)
         }
         detailsGitStatuses = statuses
     }
@@ -1485,6 +1539,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             ])
         } else { label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8).isActive = true }
         NSLayoutConstraint.activate([label.centerYAnchor.constraint(equalTo: cell.centerYAnchor), label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8)])
+        if field == "git" { cell.configureGitStatus(presentation.gitStatuses[entry.url.path] ?? .clean) }
         cell.isCutSource = field == "name" && cutSourceURLs.contains(entry.url.standardizedFileURL)
         return cell
     }
@@ -1571,7 +1626,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         (item as? FileListItem)?.configure(entry, size: min(iconSize * 0.5, table.rowHeight - 4))
         CutPresentation.apply(item, cut: cutSourceURLs.contains(entry.url.standardizedFileURL))
         item.view.setAccessibilityLabel(entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions")))
-        item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [git?.status(for: entry.url) ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
+        item.view.toolTip = ([entry.name] + entry.tags.map(\.name) + [detailsGitStatuses[entry.url.path]?.title ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n")
         return item
     }
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateIconSelection() }

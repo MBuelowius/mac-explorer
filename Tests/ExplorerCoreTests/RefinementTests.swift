@@ -120,7 +120,7 @@ private func git(_ arguments: [String], at root: URL) throws -> String {
     #expect(snapshot.branch == "main")
     #expect(snapshot.author == nil)
     #expect(snapshot.message == nil)
-    #expect(snapshot.status(for: file) == "Untracked")
+    #expect(snapshot.itemStatus(for: file).title == "Untracked")
 }
 
 @Test func gitReportsCommitMetadataAndDistinctStagedChanges() async throws {
@@ -135,11 +135,11 @@ private func git(_ arguments: [String], at root: URL) throws -> String {
     #expect(snapshot.author == "Explorer Test")
     #expect(snapshot.message == "Initial fixture")
     #expect(snapshot.committed != nil)
-    #expect(snapshot.status(for: file) == "Modified")
+    #expect(snapshot.itemStatus(for: file).title == "Modified")
     _ = try git(["add", "Tracked.txt"], at: fixture.root)
     try Data("Modified again".utf8).write(to: file)
     snapshot = try #require(await reader.inspect(fixture.root))
-    #expect(snapshot.status(for: file) == "Staged, modified")
+    #expect(snapshot.itemStatus(for: file).title == "Staged, modified")
 }
 
 @Test func gitHandlesUnicodeRenamesAndNestedFolders() async throws {
@@ -153,9 +153,9 @@ private func git(_ arguments: [String], at root: URL) throws -> String {
     let extra = try fixture.file("Documents/Next file.txt")
     let snapshot = try #require(await GitRepository().inspect(child))
     #expect(snapshot.root == fixture.root.resolvingSymlinksInPath())
-    #expect(snapshot.status(for: child.appendingPathComponent("Prüfung 日本語.txt")) == "Renamed, staged")
-    #expect(snapshot.status(for: extra) == "Untracked")
-    #expect(snapshot.status(for: child) == "2 changes")
+    #expect(snapshot.itemStatus(for: child.appendingPathComponent("Prüfung 日本語.txt")).title == "Renamed, staged")
+    #expect(snapshot.itemStatus(for: extra).title == "Untracked")
+    #expect(snapshot.itemStatus(for: child).title == "2 changes")
 }
 
 @Test func gitSupportsWorktreesAndDetachedHeads() async throws {
@@ -175,4 +175,39 @@ private func git(_ arguments: [String], at root: URL) throws -> String {
     _ = try git(["checkout", "--detach"], at: worktree)
     snapshot = try #require(await reader.inspect(worktree))
     #expect(snapshot.branch.hasPrefix("Detached · "))
+}
+
+@Test func typedGitStatesPreserveNativePriorityAndFullTitles() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let root = fixture.root.resolvingSymlinksInPath()
+    let cases: [(Character, Character, GitItemStatus.Kind, String)] = [
+        ("?", "?", .untracked, "Untracked"),
+        ("?", "U", .untracked, "Untracked"),
+        ("U", "U", .conflict, "Conflict"),
+        ("A", "A", .conflict, "Conflict"),
+        ("D", "D", .conflict, "Conflict"),
+        ("R", " ", .renamed, "Renamed, staged"),
+        ("R", "M", .renamed, "Renamed, modified"),
+        ("A", " ", .added, "Added, staged"),
+        ("A", "M", .added, "Added, modified"),
+        ("D", " ", .deleted, "Deleted"),
+        ("M", "D", .deleted, "Deleted"),
+        ("M", " ", .staged, "Staged"),
+        ("M", "M", .staged, "Staged, modified"),
+        (" ", "M", .modified, "Modified")
+    ]
+    for (index, worktree, kind, title) in cases {
+        let file = root.appendingPathComponent("Folder/File.txt")
+        let change = GitChange(index: index, worktree: worktree)
+        let snapshot = GitSnapshot(root: root, metadata: root.appendingPathComponent(".git"),
+            branch: "fixture", author: nil, message: nil, committed: nil, changes: [file.path: change])
+        let status = snapshot.itemStatus(for: file)
+        #expect(status.kind == kind)
+        #expect(status.title == title)
+        #expect(status.title == change.title)
+        #expect(snapshot.itemStatus(for: root.appendingPathComponent("Folder")).kind == .summary(1))
+        #expect(snapshot.itemStatus(for: root.appendingPathComponent("Folder")).title == "1 changes")
+        #expect(snapshot.itemStatus(for: root.appendingPathComponent("FolderSibling")) == .clean)
+        #expect(snapshot.itemStatus(for: root.appendingPathComponent("Clean.txt")) == .clean)
+    }
 }

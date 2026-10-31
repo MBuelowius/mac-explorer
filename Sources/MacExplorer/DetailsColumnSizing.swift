@@ -59,7 +59,7 @@ struct DetailsCellPresentation {
     let font: NSFont
     let hidesExtensions: Bool
     let dateFormatter: DateLabelSnapshot
-    let gitStatuses: [String: String]
+    let gitStatuses: [String: GitItemStatus]
     var gitCommits: [Data: [DetailsColumn: String]] = [:]
     let iconSize: CGFloat
     let rowHeight: CGFloat
@@ -74,9 +74,24 @@ struct DetailsCellPresentation {
         case .tags: return entry.tags.map(\.name).joined(separator: ", ")
         case .gitAuthorDetails, .gitDateDetails, .gitMessageDetails, .gitSHADetails:
             return gitCommits[GitCommitDetails.key(entry.url)]?[DetailsColumn(rawValue: column.rawValue)!] ?? ""
-        case .git: return gitStatuses[entry.url.path] ?? ""
+        case .git:
+            if let status = gitStatuses[entry.url.path], case .summary = status.kind { return status.title }
+            return ""
         case .size: return entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
         }
+    }
+
+    static let gitGlyphSize: CGFloat = 16
+
+    func width(_ entry: FileEntry, column: DetailsSizingColumn) -> CGFloat {
+        if column == .git, let status = gitStatuses[entry.url.path] {
+            switch status.kind {
+            case .clean: return 16
+            case .summary: break
+            default: return Self.gitGlyphSize + 16
+            }
+        }
+        return width(of: text(entry, column: column), column: column)
     }
 
     func width(of text: String, column: DetailsSizingColumn) -> CGFloat {
@@ -87,7 +102,7 @@ struct DetailsCellPresentation {
 
 @MainActor
 enum DetailsColumnFit {
-    // Exact native display text replaces upstream's realized-cell character estimate.
+    // Native text and glyph geometry replace upstream's realized-cell character estimate.
     static func measure(rowCount: Int, columns: [DetailsSizingColumn], headers: [String: CGFloat],
                         isCurrent: () -> Bool,
                         width: (Int, DetailsSizingColumn) -> CGFloat,

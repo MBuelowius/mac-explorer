@@ -106,8 +106,12 @@ struct GitStatusColumnTests {
             #expect(!browser.table.tableColumns[column].isHidden)
             #expect(browser.table.tableColumns[column].sortDescriptorPrototype == nil)
             let cell = try #require(browser.table.view(atColumn: column, row: 0, makeIfNecessary: true) as? FileCell)
-            #expect(cell.textField?.stringValue == "Untracked")
-            #expect(browser.detailsPresentation().text(rows[0], column: .git) == "Untracked")
+            #expect(cell.textField?.stringValue == "")
+            #expect(cell.imageView?.image != nil)
+            #expect(cell.toolTip == "Untracked")
+            #expect(cell.accessibilityLabel() == "Untracked")
+            #expect(cell.accessibilityValue() as? String == "Untracked")
+            #expect(browser.detailsPresentation().gitStatuses[rows[0].url.path]?.title == "Untracked")
             let menu = try #require(controller.detailsColumnMenu(for: companion ? controller.companion : nil))
             for recursive in [false, true] {
                 var options = BrowseOptions()
@@ -174,7 +178,7 @@ struct GitStatusColumnTests {
                 let pending = await source.next()
                 let task = companion ? controller.companion?.task : controller.listingTask
                 #expect(browser.gitStatusColumnAvailable)
-                #expect(browser.detailsPresentation().text(rows[0], column: .git) == "Untracked")
+                #expect(browser.detailsPresentation().gitStatuses[rows[0].url.path]?.title == "Untracked")
                 if cancelled {
                     task?.cancel()
                     pending.finish(CancellationError())

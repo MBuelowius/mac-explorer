@@ -1,8 +1,27 @@
 import Foundation
 
+public struct GitItemStatus: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable {
+        case clean, untracked, conflict, renamed, added, deleted, staged, modified
+        case summary(Int)
+    }
+
+    public let kind: Kind
+    public let title: String
+    public static let clean = GitItemStatus(kind: .clean, title: "")
+}
+
 public struct GitChange: Sendable, Equatable {
     public let index: Character
     public let worktree: Character
+    public var kind: GitItemStatus.Kind {
+        if index == "?" { return .untracked }
+        if index == "U" || worktree == "U" || ["AA", "DD"].contains(String([index, worktree])) { return .conflict }
+        if index == "R" { return .renamed }
+        if index == "A" { return .added }
+        if index == "D" || worktree == "D" { return .deleted }
+        return index != " " ? .staged : .modified
+    }
     public var title: String {
         if index == "?" { return "Untracked" }
         if index == "U" || worktree == "U" || ["AA", "DD"].contains(String([index, worktree])) { return "Conflict" }
@@ -22,11 +41,11 @@ public struct GitSnapshot: Sendable {
     public let message: String?
     public let committed: Date?
     public let changes: [String: GitChange]
-    public func status(for url: URL) -> String {
+    public func itemStatus(for url: URL) -> GitItemStatus {
         let path = url.resolvingSymlinksInPath().path
-        if let change = changes[path] { return change.title }
+        if let change = changes[path] { return GitItemStatus(kind: change.kind, title: change.title) }
         let children = changes.filter { $0.key.hasPrefix(path + "/") }.count
-        return children > 0 ? "\(children) changes" : ""
+        return children > 0 ? GitItemStatus(kind: .summary(children), title: "\(children) changes") : .clean
     }
 }
 

@@ -523,7 +523,7 @@ final class FileInspector: NSViewController {
             metadataPrefix = "\(item.kind)\n\(item.isDirectory ? "" : ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))\n\nModified\n"
             metadataSuffix = "\n\nLocation\n\(item.url.deletingLastPathComponent().path)" + (item.isPlaceholder ? "\n\nStored in iCloud. Opening or previewing may download this item." : "")
             if !item.tags.isEmpty { metadataSuffix += "\n\nTags\n" + item.tags.map(\.name).joined(separator: ", ") }
-            if let git, item.url.isWithin(git.root) { metadataSuffix += "\n\nGit\n\(git.branch)\n\(git.status(for: item.url))\n" + (git.message ?? "No commits yet") + (git.author.map { "\n\($0)" } ?? "") }
+            if let git, item.url.isWithin(git.root) { metadataSuffix += "\n\nGit\n\(git.branch)\n\(git.itemStatus(for: item.url).title)\n" + (git.message ?? "No commits yet") + (git.author.map { "\n\($0)" } ?? "") }
         }
         renderSelection()
         synchronizeDateClock()
