@@ -830,7 +830,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         if snapshot.finished { self.applyAdaptiveLayout(to: self.browser, entries: snapshot.entries, folder: url) }
                         let text = snapshot.entries.isEmpty && snapshot.finished ? (requested.query.isEmpty && requested.kind == .all && requested.modifiedWithinDays == nil && requested.tag == nil ? "This folder is empty.\nUse New to create a file or folder." : "No matches in this folder.\nClear or change your search filters.") : ""
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: text, directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive)
+                        self.browser.display(snapshot.entries, message: text, directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive, finished: snapshot.finished)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if snapshot.finished { self.application.rememberTags(snapshot.entries.flatMap(\.tags)) }
                         if snapshot.finished, !self.selectAfterListing.isEmpty {

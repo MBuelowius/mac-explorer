@@ -290,7 +290,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         else { self.address.finish() }
                         if snapshot.finished { self.adaptLayout?(snapshot.entries, url) }
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive)
+                        self.browser.display(snapshot.entries, message: snapshot.entries.isEmpty && snapshot.finished ? "No items in this view" : "", directory: url, listingToken: token, commitSearch: !requested.query.isEmpty || requested.recursive, finished: snapshot.finished)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if firstSnapshot {
                             self.startGitUpdates()

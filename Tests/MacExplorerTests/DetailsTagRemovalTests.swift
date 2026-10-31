@@ -505,6 +505,118 @@ struct DetailsTagRemovalTests {
         }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func partialRemovalRefreshRetainsAcceptedSelectionUntilFinished(_ secondary: Bool, _ missingAtFinish: Bool) async throws {
+        let memory = RemovalTagMemory()
+        let barrier = RemovalPreparationBarrier()
+        try await withFixture(memory) { fixture in
+            let (owner, pane, first, second) = try await panes(fixture)
+            let browser = secondary ? pane.browser : owner.browser
+            let entries = secondary ? second : first
+            try memory.seed(entries[1].url, strings: ["Clicked\n4", "Keep\n2"])
+            owner.secondaryIsActive = secondary
+            owner.togglePreviewPane(nil)
+            owner.inspector.update(owner.commandSelection)
+            let inspector = text(owner.inspector.view), preview = text(owner.filePreview.view)
+            var notifications: [[FileEntry]] = []
+            let original = browser.selectionChanged
+            browser.selectionChanged = { selection in notifications.append(selection); original?(selection) }
+            let read: DirectoryReadOperation = { _, _, receive in
+                await receive(DirectorySnapshot(entries: [entries[1]], finished: false, skipped: 0))
+                await barrier.pause()
+                await receive(DirectorySnapshot(entries: missingAtFinish ? [entries[1]] : entries, finished: true, skipped: 0))
+            }
+            if secondary { pane.readDirectory = read } else { owner.readDirectory = read }
+            let control = try removeButton(cell(browser))
+            try deliver(control)
+            await owner.drainTagPreparation()
+            await barrier.wait()
+            #expect(browser.entries == entries)
+            #expect(browser.selected == [entries[0]])
+            #expect(notifications.isEmpty)
+            #expect(text(owner.inspector.view) == inspector)
+            #expect(text(owner.filePreview.view) == preview)
+            #expect(owner.secondaryIsActive == secondary)
+            await barrier.release()
+            await fixture.application.operationTask?.value
+            await (secondary ? pane.task : owner.listingTask)?.value
+            await owner.drainTagPreparation()
+            #expect(browser.selected == (missingAtFinish ? [] : [entries[0]]))
+            #expect(notifications.count == (missingAtFinish ? 1 : 0))
+            if missingAtFinish {
+                #expect(text(owner.inspector.view).contains("Select an item"))
+                #expect(text(owner.filePreview.view).contains("Select a file to preview"))
+            } else {
+                #expect(text(owner.inspector.view) == inspector)
+                #expect(text(owner.filePreview.view) == preview)
+            }
+            #expect(owner.secondaryIsActive == secondary)
+            #expect(memory.state.withLock { $0.writes } == [entries[1].url])
+        }
+    }
+
+    @Test func nativeDescriptorRemovalRefreshesRowAndUndoRestoresOriginalBytes() async throws {
+        let engine = TagMutationEngine(policy: .native, io: .native, recognizedRoots: [])
+        let fixture = try DetailsWidthFixture(tagEngine: engine, prepareTagEdit: { urls, roots, _ in
+            let scope = try await engine.captureScope(roots: roots, excludedRoots: [])
+            var snapshots: [FileTags.Snapshot] = []
+            for url in urls { snapshots.append(try await engine.snapshot(url, in: scope)) }
+            return TagEditSession(scope: scope, snapshots: snapshots)
+        })
+        do {
+            let folder = fixture.root.appendingPathComponent("Native", isDirectory: true)
+            let files = try fixture.entries(in: folder)
+            let target = files[1].url
+            let values = ["Remove\n4", " Spaced survivor \n6", "Duplicate\n2", "Duplicate\n7"]
+            let original = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+            let written = original.withUnsafeBytes {
+                setxattr(target.path, FileTags.attribute, $0.baseAddress, original.count, 0, XATTR_NOFOLLOW)
+            }
+            guard written == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let scope = try await engine.captureScope(roots: [folder], excludedRoots: [])
+            let owner = fixture.window(commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }, debounce: {}) })
+            owner.navigate(folder)
+            await owner.listingTask?.value
+            owner.browser.editDetailsColumn(.tags, visible: true)
+            owner.browser.acceptDetailsWidths(["tags": 800])
+            owner.browser.select(urls: [files[0].url])
+            let selected = owner.browser.selected.map(\.url)
+            let row = try #require(owner.browser.entries.firstIndex { $0.url == target })
+            let control = try removeButton(cell(owner.browser, row: row))
+            try deliver(control)
+            await owner.drainTagPreparation()
+            await fixture.application.operationTask?.value
+            await owner.listingTask?.value
+            await owner.drainTagPreparation()
+            let after = try await engine.snapshot(target, in: scope)
+            guard case .present(let data) = after.raw else { throw CocoaError(.fileReadCorruptFile) }
+            #expect(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String] == Array(values.dropFirst()))
+            #expect(owner.browser.entries.first { $0.url == target }?.tags == [
+                FileTag(" Spaced survivor ", color: 6), FileTag("Duplicate", color: 2), FileTag("Duplicate", color: 7)
+            ])
+            #expect(owner.browser.selected.map(\.url) == selected)
+            #expect(fixture.application.undoStack.last?.first?.tagReceipt?.verified == true)
+            let refreshedRow = try #require(owner.browser.entries.firstIndex { $0.url == target })
+            let rendered = try cell(owner.browser, row: refreshedRow)
+            #expect(!rendered.subviews.compactMap { $0 as? NSButton }.contains {
+                $0.accessibilityLabel() == "Find tag “Remove” in this folder and subfolders"
+            })
+            owner.undoOperation(nil)
+            await fixture.application.operationTask?.value
+            await owner.listingTask?.value
+            await owner.drainTagPreparation()
+            #expect(try await engine.snapshot(target, in: scope).raw == .present(original))
+            #expect(owner.browser.entries.first { $0.url == target }?.tags.first == FileTag("Remove", color: 4))
+            #expect(owner.browser.selected.map(\.url) == selected)
+            #expect(fixture.application.undoStack.isEmpty)
+            #expect(fixture.application.tagUndoOutcomes.last?.consumed.count == 1)
+        } catch {
+            await fixture.cleanup()
+            throw error
+        }
+        await fixture.cleanup()
+    }
+
     @Test func removeHasSeparatePhysicalHitAreaAndGuardedAccessibility() throws {
         let parent = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 30))
         let rendered = DetailsTagCell(frame: parent.bounds)

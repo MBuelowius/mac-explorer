@@ -1286,7 +1286,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         else { galleryPreview.clearPreview() }
     }
 
-    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil) {
+    func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil, finished: Bool = true) {
+        if let listingToken, detailsTagRemovalRefresh?.listing == listingToken, !finished { return }
         guard !isSuspended else { return }
         let restoreFocus = showingHome && (view.window?.firstResponder as? NSView)?.isDescendant(of: home.view) == true
         let nextDirectory = directory ?? pendingDirectory ?? entries.first?.url.deletingLastPathComponent()
