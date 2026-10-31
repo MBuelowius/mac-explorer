@@ -397,7 +397,9 @@ final class ExplorerSettings: NSWindowController {
     }
     private func toggle(_ title: String, key: String, fallback: Bool = false) -> NSButton {
         let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
-        button.state = (defaults.object(forKey: key) as? Bool ?? fallback) ? .on : .off
+        let value = key.hasPrefix("column.") ? values.defaultDetailsColumns[String(key.dropFirst("column.".count))]
+            : defaults.object(forKey: key) as? Bool
+        button.state = (value ?? fallback) ? .on : .off
         bind(button) { [weak self] control in
             guard let self, let button = control as? NSButton else { return }
             self.defaults.set(button.state == .on, forKey: key)

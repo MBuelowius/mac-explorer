@@ -3,7 +3,7 @@ import ExplorerCore
 
 // Files 37506839c60b405b5d6c4966052666842121bca9:
 // DetailsLayoutPage.xaml:627-713,1054-1107; .xaml.cs:385-405,1321-1335;
-// ShellViewModel.cs:2025-2031 (Files Community, MIT). Native opt-in, unsortable adaptation.
+// ShellViewModel.cs:2025-2031 (Files Community, MIT). Native viewport reads are bounded; commit sorting remains unported.
 @MainActor
 final class GitCommitDetails {
     typealias Reader = @Sendable (URL, [URL], GitItemHistoryCachePolicy) async throws -> GitItemHistory?

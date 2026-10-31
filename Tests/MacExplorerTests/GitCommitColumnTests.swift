@@ -4,6 +4,13 @@ import Testing
 @testable import MacExplorer
 
 @MainActor
+private func commitColumnButtons(_ view: NSView) -> [NSButton] {
+    var buttons = (view as? NSButton).map { [$0] } ?? []
+    buttons += view.subviews.flatMap(commitColumnButtons)
+    return buttons
+}
+
+@MainActor
 private final class CommitDirectoryGate {
     @MainActor
     final class Request {
@@ -366,9 +373,11 @@ struct GitCommitColumnTests {
             let browser = companion ? controller.companion!.browser : controller.browser
             let pane = companion ? controller.companion : nil
             commitViewport(browser)
-            browser.editDetailsColumn(.gitAuthorDetails, visible: true)
-            commitViewport(browser)
-            for id in DetailsColumn.commitColumns { browser.editDetailsColumn(id, visible: true) }
+            #expect(browser.gitCommitDetails.repositoryAvailable == nil)
+            for id in DetailsColumn.commitColumns {
+                #expect(browser.desiredDetailsColumns[id.rawValue] == true)
+                #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
+            }
             let menu = controller.detailsColumnMenu(for: pane)
             #expect(menu?.items.contains { $0.title == "Last Commit Author" } == true)
             let gate = fixture.commitGates[companion ? 1 : 0]
@@ -469,7 +478,7 @@ extension AppKitWindowTests.GitCommitColumnTests {
             let folder = try fixture.folder("Preferences")
             fixture.defaults.set(true, forKey: "rememberFolderLayout")
             fixture.defaults.set(false, forKey: "column.gitMessageDetails")
-            fixture.defaults.set(1, forKey: "column.gitSHADetails")
+            fixture.defaults.set(0, forKey: "column.gitSHADetails")
             let record: [String: Any] = [
                 "detailsColumnVisibility": ["gitAuthorDetails": false, "gitDateDetails": "false", "future": ["opaque": true]],
                 "detailsColumnWidths": ["gitAuthorDetails": 345.0, "future": "retained"],
@@ -481,6 +490,13 @@ extension AppKitWindowTests.GitCommitColumnTests {
             #expect(settings.defaultDetailsColumns["git"] == false)
             for id in DetailsColumn.allCases where id != .created && id != .git && id != .gitMessageDetails {
                 #expect(settings.defaultDetailsColumns[id.rawValue] == true)
+            }
+            let settingsWindow = try fixture.settings()
+            let content = try #require(settingsWindow.window?.contentView)
+            for (title, state) in [("Last Commit Author", NSControl.StateValue.on), ("Date Committed", .on),
+                                   ("Commit Message", .off), ("Commit SHA", .on)] {
+                let button = try #require(commitColumnButtons(content).first { $0.title == title })
+                #expect(button.state == state)
             }
             let source = fixture.listing(), controller = fixture.window()
             if companion { controller.openCompanion(.folder(folder), readDirectory: source.operation) }
@@ -504,7 +520,7 @@ extension AppKitWindowTests.GitCommitColumnTests {
                 #expect(fixture.defaults.object(forKey: "column.gitAuthorDetails") == nil)
                 #expect(fixture.defaults.object(forKey: "column.gitDateDetails") == nil)
                 #expect(fixture.defaults.object(forKey: "column.gitMessageDetails") as? Bool == false)
-                #expect(fixture.defaults.object(forKey: "column.gitSHADetails") as? Int == 1)
+                #expect(fixture.defaults.object(forKey: "column.gitSHADetails") as? Int == 0)
                 for id in DetailsColumn.commitColumns {
                     #expect(browser.table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == true)
                 }
@@ -577,11 +593,10 @@ extension AppKitWindowTests.GitCommitColumnTests {
             let controller = fixture.window()
             controller.openCompanion(.home)
             let settings = try fixture.settings()
-            func controls(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { controls($0) } }
             let content = try #require(settings.window?.contentView)
             let titles: [DetailsColumn: String] = [.gitDateDetails: "Date Committed", .gitMessageDetails: "Commit Message",
                 .gitAuthorDetails: "Last Commit Author", .gitSHADetails: "Commit SHA"]
-            let button = try #require(controls(content).compactMap { $0 as? NSButton }.first { $0.title == titles[id] })
+            let button = try #require(commitColumnButtons(content).first { $0.title == titles[id] })
             #expect(button.state == .on)
             #expect(button.isEnabled)
             #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
