@@ -765,7 +765,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             rememberFolderLayout()
             requestedLayout = folderLayout(for: url)
         } else { requestedLayout = nil }
-        let retainedWindow = window
+        let retainedWindowID = window.map { ObjectIdentifier($0) }
         let retainedFolder = history.current
         let retainedListing = acceptedListingGeneration
         let retainedRowsAreCurrent = browser.retainedDetailsTagRowsAreCurrent(listing: retainedListing)
@@ -787,13 +787,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.status.stringValue = "Loading \(url.lastPathComponent)…"
         let requested = requestedOptions
         let readDirectory = readDirectory
-        listingTask = Task { [weak self, weak retainedWindow] in
-            let recoverRetainedActions = { [weak self, weak retainedWindow] in
+        listingTask = Task { [weak self] in
+            let recoverRetainedActions = { [weak self] in
                 guard let self, self.generation == token,
                       self.pendingListingRequest?.token == token else { return }
                 self.pendingListingRequest = nil
                 self.pendingLocation = nil
-                guard !self.isClosed, let retainedWindow, self.window === retainedWindow,
+                guard !self.isClosed, let retainedWindowID,
+                      let currentWindow = self.window, ObjectIdentifier(currentWindow) == retainedWindowID,
                       let retainedFolder, let retainedListing,
                       self.acceptedListingGeneration == retainedListing, retainedListing != token,
                       self.history.location == .folder(retainedFolder), retainedRowsAreCurrent() else { return }

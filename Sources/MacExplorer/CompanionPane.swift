@@ -239,7 +239,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         if let scope = route.scopedTag { scopedTagSearch.unavailable(scope, reason: "Search stopped because another location was requested.") }
         else { scopedTagSearch.stop() }
         address.cancelPendingWork()
-        let retainedWindow = view.window
+        let retainedWindowID = view.window.map { ObjectIdentifier($0) }
         let retainedFolder = location
         let retainedListing = acceptedListingGeneration
         let retainedRowsAreCurrent = browser.retainedDetailsTagRowsAreCurrent(listing: retainedListing)
@@ -256,13 +256,14 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         let requested = requestedOptions
         browser.status.stringValue = "Loading…"
         let readDirectory = readDirectory
-        task = Task { [weak self, weak retainedWindow] in
-            let recoverRetainedActions = { [weak self, weak retainedWindow] in
+        task = Task { [weak self] in
+            let recoverRetainedActions = { [weak self] in
                 guard let self, self.generation == token,
                       self.pendingListingRequest?.token == token else { return }
                 self.pendingListingRequest = nil
                 guard !self.isClosed, !self.stopped, self.isDetailsTagOwnerCurrent(),
-                      let retainedWindow, self.view.window === retainedWindow,
+                      let retainedWindowID, let currentWindow = self.view.window,
+                      ObjectIdentifier(currentWindow) == retainedWindowID,
                       let retainedFolder, let retainedListing,
                       self.acceptedListingGeneration == retainedListing, retainedListing != token,
                       self.route == .folder(retainedFolder), retainedRowsAreCurrent() else { return }
