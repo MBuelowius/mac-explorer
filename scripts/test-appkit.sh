@@ -22,7 +22,7 @@ done < "$task_bin/MacExplorerPackageTests.product/Objects.LinkFileList" > "$task
 xcrun swiftc -g -parse-as-library -target "$(uname -m)-apple-macosx26.0" \
     "$task_root/scripts/AppKitTestMain.swift" "@$task_objects" \
     -F "$task_frameworks" -F "$task_developer/../SharedFrameworks" \
-    -L "$task_libraries" -framework Testing -framework XCTest -lXCTestSwiftSupport \
+    -L "$task_libraries" -framework Testing -framework XCTest -lXCTestSwiftSupport -liconv \
     -Xlinker -rpath -Xlinker "$task_frameworks" \
     -Xlinker -rpath -Xlinker "$task_libraries" \
     -o "$task_bin/AppKitTests"

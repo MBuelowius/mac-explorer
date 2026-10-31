@@ -19,6 +19,7 @@ private let historyY = String(repeating: "2", count: 40)
     let script = HistoryTranscript(folder.root, frames: [
         .init(["rev-parse", "--show-toplevel"], folder.root.path + "\n"),
         .init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], historyA + "\n"),
+        configurationFrame(false),
         .init(["rev-list", "--parents", "--max-count=3", historyA], "\(historyA) \(historyB)\n\(historyB) \(historyC)\n\(historyC) \(historyD)\n"),
         .init(["ls-tree", "-z", "--full-tree", historyA, "--"] + names, first),
         .init(["ls-tree", "-z", "--full-tree", historyB, "--"] + Array(names.prefix(3)), parent),
@@ -37,7 +38,7 @@ private let historyY = String(repeating: "2", count: 40)
     #expect(commit(result.items[1].outcome)?.displaySHA == "bbbbbbb")
     #expect(result.items[2].outcome == .historyLimit)
     #expect(result.items[3].outcome == .noCommit)
-    #expect(script.calls.count == 8)
+    #expect(script.calls.count == 9)
     // Every post-capture revision argument is an OID; no second HEAD lookup can mix a moved branch.
     script.expectComplete()
 }
@@ -204,7 +205,8 @@ private let historyY = String(repeating: "2", count: 40)
     let rootScript = HistoryTranscript(folder.root, frames: snapshotFrames(folder.root) + [
         .init(rootMiss[0].arguments, parent.path + "\n"),
         .init(rootMiss[1].arguments, historyA + "\n", at: parent),
-        .init(rootMiss[2].arguments, historyA + "\n", at: parent),
+        .init(rootMiss[2].arguments, "false\n", at: parent),
+        .init(rootMiss[3].arguments, historyA + "\n", at: parent),
         .init(["ls-tree", "-z", "--full-tree", historyA, "--", relative], tree(relative, historyX), at: parent),
         .init(metadataArguments(historyA), String(decoding: metadataFrame(historyA, "Author", "Other root").data, as: UTF8.self), at: parent)
     ])
@@ -295,7 +297,7 @@ private let historyY = String(repeating: "2", count: 40)
     let file = folder.root.appendingPathComponent("file")
     for scenario in ["success", "olderPreflight", "invalidate", "failedReload", "newerCancellation", "olderCancellation", "olderError"] {
         let oldFrames = snapshotFrames(folder.root, subject: "Old")
-        let blockedIndex = scenario == "olderPreflight" ? 1 : 2
+        let blockedIndex = scenario == "olderPreflight" ? 1 : 3
         let child = HistoryBlockedChild(historyA + "\n", status: scenario == "olderError" ? 128 : 0)
         defer { child.release.signal() }
         let hasNewSnapshot = ["success", "olderPreflight", "olderCancellation", "olderError"].contains(scenario)
@@ -399,7 +401,7 @@ private let historyY = String(repeating: "2", count: 40)
     let treeArgs = ["ls-tree", "-z", "--full-tree", historyA, "--", "file"]
     let scripts = [
         Array(validStart.prefix(1)) + [.init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], "--bad\n")],
-        Array(validStart.prefix(2)) + [.init(["rev-list", "--parents", "--max-count=2", historyA], historyB + "\n")],
+        Array(validStart.prefix(3)) + [.init(["rev-list", "--parents", "--max-count=2", historyA], historyB + "\n")],
         validStart + [.init(treeArgs, "100644 blob \(historyX)\tfile")],
         validStart + [.init(treeArgs, tree("unexpected", historyX))],
         validStart + [.init(treeArgs, tree("file", historyX) + tree("file", historyX))],
@@ -485,6 +487,43 @@ private let historyY = String(repeating: "2", count: 40)
     #expect(commit(capped.items[1].outcome)?.fullSHA == recent)
 }
 
+@Test(arguments: [false, true])
+func itemHistoryRealGitCanonicalUnicodePathsHaveIndependentHistories(precompose: Bool) async throws {
+    let fixture = try HistoryGitFixture()
+    defer { fixture.folder.cleanup() }
+    let names = ["\u{2126}.txt", "\u{03a9}.txt"]
+    #expect(names[0] == names[1])
+    #expect(Data(names[0].utf8) != Data(names[1].utf8))
+    _ = try fixture.git(["config", "core.precomposeUnicode", precompose ? "true" : "false"])
+    try fixture.write("seed-original", "original content")
+    try fixture.write("seed-changed", "changed content")
+    let originalBlob = try fixture.git(["hash-object", "-w", "--", "seed-original"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    let changedBlob = try fixture.git(["hash-object", "-w", "--", "seed-changed"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    // Stage virtual paths because the filesystem can alias these two byte spellings.
+    for name in names {
+        _ = try fixture.git(["update-index", "--add", "--cacheinfo", "100644", originalBlob, name])
+    }
+    _ = try fixture.git(["commit", "--no-gpg-sign", "-m", "Original byte paths"])
+    let original = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    _ = try fixture.git(["update-index", "--cacheinfo", "100644", changedBlob, names[1]])
+    _ = try fixture.git(["commit", "--no-gpg-sign", "-m", "Change only Omega"])
+    let recent = try fixture.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    let indexed = try fixture.git(["ls-files", "-z"])
+    #expect(indexed.split(separator: "\0").map { Data($0.utf8) } == [names[1], names[0]].map { Data($0.utf8) })
+    let originalTree = try fixture.git(["ls-tree", "-z", "--full-tree", original])
+    let recentTree = try fixture.git(["ls-tree", "-z", "--full-tree", recent])
+    #expect(Data(originalTree.utf8) == Data((tree(names[1], originalBlob) + tree(names[0], originalBlob)).utf8))
+    #expect(Data(recentTree.utf8) == Data((tree(names[1], changedBlob) + tree(names[0], originalBlob)).utf8))
+    let repository = GitRepository()
+    let urls = names.map(fixture.url)
+    let first = try #require(await repository.itemHistory(in: fixture.folder.root, items: urls, cachePolicy: .reuseSnapshot))
+    #expect(first.items.map { Data($0.url.lastPathComponent.utf8) } == names.map { Data($0.utf8) })
+    #expect(first.items.map { commit($0.outcome)?.fullSHA } == [original, recent])
+    let reused = try #require(await repository.itemHistory(in: fixture.folder.root, items: [urls[1], urls[0], urls[0]], cachePolicy: .reuseSnapshot))
+    #expect(reused.items.map { Data($0.url.lastPathComponent.utf8) } == [names[1], names[0]].map { Data($0.utf8) })
+    #expect(reused.items.map { commit($0.outcome)?.fullSHA } == [recent, original])
+}
+
 @Test func itemHistoryRealGitRenameUnbornNestedFolderWorktreeAndIndependentCalls() async throws {
     let fixture = try HistoryGitFixture()
     defer { fixture.folder.cleanup() }
@@ -526,6 +565,202 @@ private func commit(_ outcome: GitItemHistoryOutcome) -> GitItemCommit? {
     return nil
 }
 
+@Test(arguments: [false, true])
+func itemHistoryBatchPreservesCanonicalUnicodePathBytesAndReuseOrder(precompose: Bool) async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let names = ["\u{2126}.txt", "\u{03a9}.txt"]
+    #expect(names[0] == names[1])
+    #expect(Data(names[0].utf8) != Data(names[1].utf8))
+    let initial = startup(folder.root, revisions: "\(historyA) \(historyB)\n\(historyB)\n", limit: 128, precompose: precompose)
+    let frames = initial + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--"] + names,
+                     tree(names[0], historyX) + tree(names[1], historyY)),
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyB, "--"] + names,
+                     tree(names[0], historyX) + tree(names[1], historyX)),
+        metadataFrame(historyA, "New author", "Omega changed"),
+        metadataFrame(historyB, "Original author", "Original entries")
+    ] + Array(initial.prefix(2))
+    let script = HistoryTranscript(folder.root, frames: frames)
+    let repository = GitRepository(makeProcess: script.make)
+    let urls = names.map { folder.root.appendingPathComponent($0) }
+    let first = try #require(await repository.itemHistory(in: folder.root, items: urls, cachePolicy: .reuseSnapshot))
+    #expect(first.items.count == 2)
+    #expect(first.items.map { Data($0.url.lastPathComponent.utf8) } == names.map { Data($0.utf8) })
+    #expect(first.items.map { commit($0.outcome)?.fullSHA } == [historyB, historyA])
+    let repeated = try #require(await repository.itemHistory(in: folder.root, items: [urls[1], urls[0], urls[0]], cachePolicy: .reuseSnapshot))
+    #expect(repeated.items.count == 2)
+    #expect(repeated.items.map { commit($0.outcome)?.fullSHA } == [historyA, historyB])
+    script.expectComplete()
+}
+
+@Test func itemHistoryRejectsUnexpectedCanonicalEquivalentTreePathBytes() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let requested = "\u{2126}.txt"
+    let unexpected = "\u{03a9}.txt"
+    #expect(requested == unexpected)
+    #expect(Data(requested.utf8) != Data(unexpected.utf8))
+    let script = HistoryTranscript(folder.root, frames: startup(folder.root, revisions: historyA + "\n", limit: 1) + [
+        .init(["ls-tree", "-z", "--full-tree", historyA, "--", requested], tree(unexpected, historyX))
+    ])
+    await #expect {
+        try await GitRepository(makeProcess: script.make).itemHistory(in: folder.root,
+            items: [folder.root.appendingPathComponent(requested)], commitLimit: 1)
+    } throws: { error in
+        if case GitItemHistoryError.malformedOutput = error { return true }
+        return false
+    }
+    script.expectComplete()
+}
+
+@Test func itemHistoryRejectsCanonicalEquivalentByteDistinctParentsBeforeGit() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let parent = folder.root.appendingPathComponent("\u{2126}", isDirectory: true)
+    let other = folder.root.appendingPathComponent("\u{03a9}", isDirectory: true)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    #expect(parent.path == other.path)
+    #expect(Data(parent.standardizedFileURL.path.utf8) != Data(other.standardizedFileURL.path.utf8))
+    for items in [[parent.appendingPathComponent("file"), other.appendingPathComponent("file")],
+                  [other.appendingPathComponent("file")]] {
+        let script = HistoryTranscript(folder.root, frames: [])
+        await #expect {
+            try await GitRepository(makeProcess: script.make).itemHistory(in: parent, items: items)
+        } throws: { error in
+            if case GitItemHistoryError.invalidRequest = error { return true }
+            return false
+        }
+        script.expectComplete()
+    }
+}
+
+@Test func itemHistoryPrecomposesEntireNestedRelativePath() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let nested = folder.root.appendingPathComponent("cafe\u{301}")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+    let url = nested.appendingPathComponent("re\u{301}sume\u{301}.txt")
+    let gitPath = "caf\u{e9}/r\u{e9}sum\u{e9}.txt"
+    let start = startup(folder.root, revisions: historyA + "\n", limit: 1, precompose: true)
+    let script = HistoryTranscript(folder.root, frames: [
+        .init(start[0].arguments, folder.root.path + "\n", at: nested)
+    ] + Array(start.dropFirst()) + [
+        .init(["ls-tree", "-z", "--full-tree", historyA, "--", gitPath], tree(gitPath, historyX)),
+        metadataFrame(historyA, "Author", "Nested accent")
+    ])
+    let result = try #require(await GitRepository(makeProcess: script.make).itemHistory(in: nested, items: [url], commitLimit: 1))
+    #expect(Data(result.items[0].url.path.utf8) == Data(url.path.utf8))
+    #expect(commit(result.items[0].outcome)?.fullSHA == historyA)
+    script.expectComplete()
+}
+
+@Test func itemHistoryNormalizedAliasesCollapseDuplicatesAndProjectFirstRequestURL() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let names = ["cafe\u{301}.txt", "caf\u{e9}.txt"]
+    let urls = names.map { folder.root.appendingPathComponent($0) }
+    #expect(urls.map { Data($0.standardizedFileURL.lastPathComponent.utf8) } == [Data(names[0].utf8), Data(names[0].utf8)])
+    let initial = startup(folder.root, revisions: historyA + "\n", limit: 1, precompose: true) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", names[1]], tree(names[1], historyX)),
+        metadataFrame(historyA, "Author", "Shared Git path")
+    ]
+    let script = HistoryTranscript(folder.root, frames: initial + Array(initial.prefix(2)) + Array(initial.prefix(2)))
+    let repository = GitRepository(makeProcess: script.make)
+    let first = try #require(await repository.itemHistory(in: folder.root, items: urls + [urls[0]], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(first.items.count == 1)
+    #expect(Data(first.items[0].url.absoluteString.utf8) == Data(urls[0].absoluteString.utf8))
+    #expect(commit(first.items[0].outcome)?.fullSHA == historyA)
+    let warm = try #require(await repository.itemHistory(in: folder.root, items: Array(urls.reversed()), commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(warm.items.count == 1)
+    #expect(Data(warm.items[0].url.absoluteString.utf8) == Data(urls[1].absoluteString.utf8))
+    #expect(script.calls.count == initial.count + 2)
+    let subset = try #require(await repository.itemHistory(in: folder.root, items: [urls[0]], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(subset.items.count == 1)
+    #expect(Data(subset.items[0].url.absoluteString.utf8) == Data(urls[0].absoluteString.utf8))
+    #expect(commit(subset.items[0].outcome)?.fullSHA == historyA)
+    script.expectComplete()
+}
+
+@Test func itemHistoryConfigurationChangesApplyOnFreshReadsButPreserveSnapshot() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let raw = "cafe\u{301}.txt", converted = "caf\u{e9}.txt"
+    let url = folder.root.appendingPathComponent(raw)
+    let enabled = startup(folder.root, revisions: historyA + "\n", limit: 1, precompose: true) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", converted], tree(converted, historyX)),
+        metadataFrame(historyA, "Author", "Configured accent")
+    ]
+    let disabled = startup(folder.root, revisions: historyA + "\n", limit: 1) + [
+        HistoryFrame(["ls-tree", "-z", "--full-tree", historyA, "--", raw], "")
+    ]
+    let script = HistoryTranscript(folder.root, frames: enabled + Array(enabled.prefix(2)) + disabled + enabled)
+    let repository = GitRepository(makeProcess: script.make)
+    let first = try #require(await repository.itemHistory(in: folder.root, items: [url], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    let warm = try #require(await repository.itemHistory(in: folder.root, items: [url], commitLimit: 1, cachePolicy: .reuseSnapshot))
+    #expect(warm.items[0].outcome == first.items[0].outcome)
+    #expect(script.calls.count == enabled.count + 2)
+    let fresh = try #require(await repository.itemHistory(in: folder.root, items: [url], commitLimit: 1))
+    #expect(fresh.items[0].outcome == .noCommit)
+    let restored = try #require(await repository.itemHistory(in: folder.root, items: [url], commitLimit: 1, cachePolicy: .reload))
+    #expect(commit(restored.items[0].outcome)?.subject == "Configured accent")
+    script.expectComplete()
+}
+
+@Test func itemHistoryMissingConfigurationIsLiteralAndMalformedConfigurationThrows() async throws {
+    let folder = try HistoryFolder(marker: true)
+    defer { folder.cleanup() }
+    let raw = "cafe\u{301}.txt", unexpected = "caf\u{e9}.txt"
+    let start = startup(folder.root, revisions: historyA + "\n", limit: 1)
+    let arguments = start[2].arguments
+    let missing = HistoryTranscript(folder.root, frames: Array(start.prefix(2)) + [
+        .init(arguments, "", status: 1)
+    ] + Array(start.dropFirst(3)) + [
+        .init(["ls-tree", "-z", "--full-tree", historyA, "--", raw], tree(raw, historyX)),
+        metadataFrame(historyA, "Author", "Literal missing config")
+    ])
+    let result = try #require(await GitRepository(makeProcess: missing.make).itemHistory(in: folder.root,
+        items: [folder.root.appendingPathComponent(raw)], commitLimit: 1))
+    #expect(commit(result.items[0].outcome)?.fullSHA == historyA)
+    missing.expectComplete()
+    let literal = HistoryTranscript(folder.root, frames: start + [
+        .init(["ls-tree", "-z", "--full-tree", historyA, "--", raw], tree(unexpected, historyX))
+    ])
+    await #expect(throws: GitItemHistoryError.self) {
+        try await GitRepository(makeProcess: literal.make).itemHistory(in: folder.root,
+            items: [folder.root.appendingPathComponent(raw)], commitLimit: 1)
+    }
+    literal.expectComplete()
+    let malformed: [HistoryFrame] = [
+        .init(arguments, "invalid boolean", status: 128),
+        .init(arguments, "yes\n"), .init(arguments, "true"), .init(arguments, "false\n", status: 1)
+    ]
+    for frame in malformed {
+        let script = HistoryTranscript(folder.root, frames: Array(start.prefix(2)) + [frame])
+        await #expect(throws: (any Error).self) {
+            try await GitRepository(makeProcess: script.make).itemHistory(in: folder.root,
+                items: [folder.root.appendingPathComponent(raw)], commitLimit: 1)
+        }
+        script.expectComplete()
+    }
+}
+
+@Test func itemHistoryRealGitDefaultTrueAccentedFileAndNestedFolder() async throws {
+    let fixture = try HistoryGitFixture()
+    defer { fixture.folder.cleanup() }
+    // macOS git init detects the filesystem and writes its precomposition default.
+    #expect(try fixture.git(["config", "--type=bool", "--get", "core.precomposeUnicode"]) == "true\n")
+    let name = "cafe\u{301}.txt", nested = "re\u{301}pertoire"
+    try fixture.write(name, "accented file")
+    try fixture.write(nested + "/" + name, "nested accented file")
+    let original = try fixture.commit("Accented paths")
+    let repository = GitRepository()
+    let root = try #require(await repository.itemHistory(in: fixture.folder.root, items: [fixture.url(name), fixture.url(nested)]))
+    #expect(root.items.map { commit($0.outcome)?.fullSHA } == [original, original])
+    let child = try #require(await repository.itemHistory(in: fixture.url(nested), items: [fixture.url(nested + "/" + name)]))
+    #expect(commit(child.items[0].outcome)?.fullSHA == original)
+}
+
 private func tree(_ name: String, _ oid: String, mode: String = "100644") -> String {
     "\(mode) \(mode == "040000" ? "tree" : "blob") \(oid)\t\(name)\0"
 }
@@ -539,9 +774,15 @@ private func metadataFrame(_ oid: String, _ author: String, _ subject: String) -
     return HistoryFrame(metadataArguments(oid), "\(oid)\0\(author)\0\(date)\0\(subject)\0")
 }
 
-private func startup(_ root: URL, revisions: String, limit: Int, head: String = historyA) -> [HistoryFrame] {
+private func configurationFrame(_ precompose: Bool) -> HistoryFrame {
+    .init(["config", "--type=bool", "--get", "core.precomposeUnicode"], precompose ? "true\n" : "false\n")
+}
+
+private func startup(_ root: URL, revisions: String, limit: Int, head: String = historyA,
+                     precompose: Bool = false) -> [HistoryFrame] {
     [.init(["rev-parse", "--show-toplevel"], root.path + "\n"),
      .init(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], head + "\n"),
+     configurationFrame(precompose),
      .init(["rev-list", "--parents", "--max-count=\(limit + 1)", head], revisions)]
 }
 

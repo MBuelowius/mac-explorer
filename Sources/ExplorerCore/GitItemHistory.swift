@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct GitItemCommit: Sendable, Equatable {
     public let fullSHA: String
@@ -43,7 +44,7 @@ struct GitItemHistoryCacheEntry: Sendable {
     let head: String
     let commitLimit: Int
     let relativePathBytes: Set<Data>
-    let outcomes: [String: GitItemHistoryOutcome]
+    let outcomes: [Data: GitItemHistoryOutcome]
     let examinedCommitCount: Int
 }
 
@@ -51,7 +52,7 @@ extension GitRepository {
     /// Only lexical direct children from an ordinary folder listing are accepted.
     /// Empty requests throw; nonrepositories return nil; unborn repositories return noCommit.
     /// The UTF-8 path argument budget is 65,536 bytes, including duplicates and NUL separators.
-    /// At most 3 * commitLimit + 3 commands, independent of item count (maximum 64).
+    /// At most 3 * commitLimit + 4 commands, independent of item count (maximum 64).
     /// Git's default reverse commit-time traversal can differ from LibGit2 at timestamp ties.
     /// This metadata preflight is not provider detection or object/config filesystem isolation:
     /// worktree metadata and alternates can point outside the requested folder.
@@ -83,8 +84,9 @@ extension GitRepository {
         guard (1...256).contains(commitLimit), !items.isEmpty, items.count <= 64,
               Self.localFileURL(folder) else { throw GitItemHistoryError.invalidRequest }
         let lexicalFolder = folder.standardizedFileURL
+        let lexicalFolderBytes = Data(lexicalFolder.path.utf8)
         var children: [(url: URL, name: String)] = []
-        var seen = Set<String>()
+        var seen = Set<Data>()
         var argumentBytes = 0
         for item in items {
             guard Self.localFileURL(item) else { throw GitItemHistoryError.invalidRequest }
@@ -92,11 +94,12 @@ extension GitRepository {
             argumentBytes += item.path(percentEncoded: false).utf8.count + 1
             guard argumentBytes <= 65_536 else { throw GitItemHistoryError.invalidRequest }
             let child = item.standardizedFileURL
-            guard child.path != lexicalFolder.path,
-                  child.deletingLastPathComponent().path == lexicalFolder.path else {
+            let childBytes = Data(child.path.utf8)
+            guard childBytes != lexicalFolderBytes,
+                  Data(child.deletingLastPathComponent().path.utf8) == lexicalFolderBytes else {
                 throw GitItemHistoryError.invalidRequest
             }
-            if seen.insert(child.path).inserted { children.append((item, child.lastPathComponent)) }
+            if seen.insert(childBytes).inserted { children.append((item, child.lastPathComponent)) }
         }
         let resolvedFolder = lexicalFolder.resolvingSymlinksInPath()
         guard children.reduce(0, { $0 + resolvedFolder.appendingPathComponent($1.name).path.utf8.count + 1 }) <= 65_536 else {
@@ -134,6 +137,7 @@ extension GitRepository {
         }
         let relativeFolder = resolvedFolder.path == root.path ? "" : String(resolvedFolder.path.dropFirst(prefix.count)) + "/"
         let paths = children.map { relativeFolder + $0.name }
+        let pathBytes = paths.map { Data($0.utf8) }
         let headOutput = try await runOutput(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], at: root,
                                              globalOptions: Self.historyOptions, expectedStatuses: [0, 1])
         if headOutput.status == 1 {
@@ -159,46 +163,65 @@ extension GitRepository {
         guard headText.hasSuffix("\n") else { throw GitItemHistoryError.malformedOutput }
         let head = String(headText.dropLast())
         guard Self.historyOID(head) else { throw GitItemHistoryError.malformedOutput }
-        let relativePathBytes = Set(paths.map { Data($0.utf8) })
+        let relativePathBytes = Set(pathBytes)
         if case .reuseSnapshot = cachePolicy, generation == itemHistoryGeneration,
            let snapshot = itemHistoryCache, snapshot.root == root, snapshot.head == head,
            snapshot.commitLimit == commitLimit, snapshot.relativePathBytes == relativePathBytes {
             let result = GitItemHistory(root: root, capturedHEAD: head, examinedCommitCount: snapshot.examinedCommitCount,
                                         items: children.indices.map {
-                                            GitItemHistoryEntry(url: children[$0].url, outcome: snapshot.outcomes[paths[$0]]!)
+                                            GitItemHistoryEntry(url: children[$0].url, outcome: snapshot.outcomes[pathBytes[$0]]!)
                                         })
             try Task.checkCancellation()
             return result
         }
+        let configuration = try await runOutput(["config", "--type=bool", "--get", "core.precomposeUnicode"], at: root,
+                                                globalOptions: Self.historyOptions, expectedStatuses: [0, 1])
+        let precompose: Bool
+        if configuration.status == 1 {
+            guard configuration.data.isEmpty else { throw GitItemHistoryError.malformedOutput }
+            precompose = false
+        } else if configuration.data == Data("true\n".utf8) {
+            precompose = true
+        } else if configuration.data == Data("false\n".utf8) {
+            precompose = false
+        } else {
+            throw GitItemHistoryError.malformedOutput
+        }
+        let gitPathBytes = try pathBytes.map { precompose ? try Self.historyPrecomposedPath($0) : $0 }
+        guard gitPathBytes.reduce(0, { $0 + $1.count + 1 }) <= 65_536 else {
+            throw GitItemHistoryError.invalidRequest
+        }
+        let gitPaths = try gitPathBytes.map(Self.historyUTF8)
         let revisionText = try await historyText(["rev-list", "--parents", "--max-count=\(commitLimit + 1)", head], at: root)
         let revisions = try Self.historyRevisions(revisionText, head: head, maximum: commitLimit + 1)
         var outcomes: [GitItemHistoryOutcome?] = Array(repeating: nil, count: children.count)
         var examined = 0
         // Cache one OID's batch; the usual linear walk reuses the previous parent read.
-        var cachedTree: (oid: String, paths: Set<String>, entries: [String: String])?
+        var cachedTree: (oid: String, paths: Set<Data>, entries: [Data: String])?
         for revision in revisions.prefix(commitLimit) {
             try Task.checkCancellation()
             let unresolved = paths.indices.filter { outcomes[$0] == nil }
             if unresolved.isEmpty { break }
             examined += 1
-            let requested = unresolved.map { paths[$0] }
-            let current: [String: String]
-            if let cachedTree, cachedTree.oid == revision.oid, Set(requested).isSubset(of: cachedTree.paths) {
+            let requested = unresolved.map { gitPaths[$0] }
+            let current: [Data: String]
+            if let cachedTree, cachedTree.oid == revision.oid,
+               Set(unresolved.map { gitPathBytes[$0] }).isSubset(of: cachedTree.paths) {
                 current = cachedTree.entries
             } else {
                 current = try await historyTree(revision.oid, paths: requested, at: root)
             }
-            for index in unresolved where current[paths[index]] == nil { outcomes[index] = .noCommit }
+            for index in unresolved where current[gitPathBytes[index]] == nil { outcomes[index] = .noCommit }
             let present = unresolved.filter { outcomes[$0] == nil }
             var changed: [Int] = []
             if revision.parents.isEmpty { changed = present }
             else if revision.parents.count == 1, !present.isEmpty {
                 // The lookahead record is not traversed; an in-cap commit still needs its parent comparison.
-                let parentPaths = present.map { paths[$0] }
+                let parentPaths = present.map { gitPaths[$0] }
                 let parent = try await historyTree(revision.parents[0], paths: parentPaths, at: root)
-                cachedTree = (revision.parents[0], Set(parentPaths), parent)
+                cachedTree = (revision.parents[0], Set(present.map { gitPathBytes[$0] }), parent)
                 // Target OIDs only: a leaf mode-only change is intentionally ignored.
-                changed = present.filter { current[paths[$0]] != parent[paths[$0]] }
+                changed = present.filter { current[gitPathBytes[$0]] != parent[gitPathBytes[$0]] }
             }
             if !changed.isEmpty {
                 let metadata = try await historyCommit(revision.oid, at: root)
@@ -209,7 +232,7 @@ extension GitRepository {
         let entries = children.indices.map { GitItemHistoryEntry(url: children[$0].url, outcome: outcomes[$0] ?? remainder) }
         let snapshot = GitItemHistoryCacheEntry(root: root, head: head, commitLimit: commitLimit,
                                                relativePathBytes: relativePathBytes,
-                                               outcomes: Dictionary(uniqueKeysWithValues: paths.indices.map { (paths[$0], entries[$0].outcome) }),
+                                               outcomes: Dictionary(uniqueKeysWithValues: paths.indices.map { (pathBytes[$0], entries[$0].outcome) }),
                                                examinedCommitCount: examined)
         try Task.checkCancellation()
         if generation == itemHistoryGeneration { itemHistoryCache = snapshot }
@@ -217,6 +240,35 @@ extension GitRepository {
     }
 
     private static let historyOptions = ["--no-lazy-fetch", "--literal-pathspecs"]
+
+    private static func historyPrecomposedPath(_ path: Data) throws -> Data {
+        // UTF-8-MAC preserves exclusions such as OHM SIGN that generic NFC would replace.
+        guard let converter = iconv_open("UTF-8", "UTF-8-MAC"),
+              converter != OpaquePointer(bitPattern: -1) else {
+            throw GitItemHistoryError.unavailableHistory
+        }
+        defer { iconv_close(converter) }
+        var input = path.map { CChar(bitPattern: $0) }
+        var output = [CChar](repeating: 0, count: 65_536)
+        var inputRemaining = input.count
+        var outputRemaining = output.count
+        try input.withUnsafeMutableBufferPointer { source in
+            try output.withUnsafeMutableBufferPointer { destination in
+                var sourcePointer = source.baseAddress
+                var destinationPointer = destination.baseAddress
+                let converted = iconv(converter, &sourcePointer, &inputRemaining, &destinationPointer, &outputRemaining)
+                guard converted == 0, inputRemaining == 0 else {
+                    if converted == ~0, errno == E2BIG { throw GitItemHistoryError.invalidRequest }
+                    throw GitItemHistoryError.unavailableHistory
+                }
+                guard iconv(converter, nil, nil, &destinationPointer, &outputRemaining) == 0 else {
+                    if errno == E2BIG { throw GitItemHistoryError.invalidRequest }
+                    throw GitItemHistoryError.unavailableHistory
+                }
+            }
+        }
+        return Data(output.prefix(output.count - outputRemaining).map { UInt8(bitPattern: $0) })
+    }
 
     private static func localFileURL(_ url: URL) -> Bool {
         url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost") &&
@@ -259,17 +311,19 @@ extension GitRepository {
         return revisions
     }
 
-    private func historyTree(_ oid: String, paths: [String], at root: URL) async throws -> [String: String] {
-        let text = try await historyText(["ls-tree", "-z", "--full-tree", oid, "--"] + paths, at: root)
+    private func historyTree(_ oid: String, paths: [String], at root: URL) async throws -> [Data: String] {
+        var seen = Set<Data>()
+        let arguments = paths.filter { seen.insert(Data($0.utf8)).inserted }
+        let text = try await historyText(["ls-tree", "-z", "--full-tree", oid, "--"] + arguments, at: root)
         if text.isEmpty { return [:] }
         guard text.hasSuffix("\0") else { throw GitItemHistoryError.malformedOutput }
-        let requested = Set(paths)
-        var entries: [String: String] = [:]
+        let requested = Set(paths.map { Data($0.utf8) })
+        var entries: [Data: String] = [:]
         // Split NUL records first; a filename can contain tabs and newlines.
         for record in text.dropLast().split(separator: "\0", omittingEmptySubsequences: false) {
             guard let tab = record.firstIndex(of: "\t") else { throw GitItemHistoryError.malformedOutput }
             let header = record[..<tab].split(separator: " ", omittingEmptySubsequences: false)
-            let path = String(record[record.index(after: tab)...])
+            let path = Data(record[record.index(after: tab)...].utf8)
             guard header.count == 3, ["100644", "100755", "120000", "040000", "160000"].contains(String(header[0])),
                   (header[0] == "040000" ? header[1] == "tree" : header[0] == "160000" ? header[1] == "commit" : header[1] == "blob"),
                   Self.historyOID(String(header[2])), header[2].count == oid.count,

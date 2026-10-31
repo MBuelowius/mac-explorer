@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "MacExplorer", targets: ["MacExplorer"])],
     targets: [
-        .target(name: "ExplorerCore"),
+        .target(name: "ExplorerCore", linkerSettings: [.linkedLibrary("iconv")]),
         .executableTarget(name: "MacExplorer", dependencies: ["ExplorerCore"]),
         .testTarget(name: "ExplorerCoreTests", dependencies: ["ExplorerCore"]),
         .testTarget(name: "MacExplorerTests", dependencies: ["MacExplorer"])
