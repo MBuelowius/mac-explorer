@@ -38,7 +38,7 @@ private final class NativeCloseModal {
         return window
     }
 
-    func invoke(_ operation: () throws -> Void) rethrows {
+    func invoke(_ operation: () -> Void) {
         // Timers run inside synchronous NSAlert.runModal, without a second MainActor task.
         let ready = Timer(fire: .distantPast, interval: 0, repeats: false) { [self] _ in
             MainActor.assumeIsolated {
@@ -71,7 +71,7 @@ private final class NativeCloseModal {
             self.ready = nil
             self.watchdog = nil
         }
-        try operation()
+        operation()
         #expect(NSApp.modalWindow == nil)
     }
 }
@@ -177,13 +177,14 @@ struct NativeTabCloseConfirmationTests {
             let item = try fixture.menuItem("Close Tabs to the Right", owner: owner)
             let modal = NativeCloseModal(count: count, response: "Cancel")
             fixture.captureWork()
-            try modal.invoke {
-                #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+            let action = try #require(item.action)
+            modal.invoke {
+                #expect(NSApp.sendAction(action, to: item.target, from: item))
             }
             #expect(!modal.clicked)
             #expect(!modal.timedOut)
             #expect(fixture.application.controllers.map(\.id) == [owner.id, controllers.last!.id])
-            #expect(controllers.dropFirst().dropLast().allSatisfy(\.isClosed))
+            #expect(controllers.dropFirst().dropLast().allSatisfy { $0.isClosed })
             #expect(!controllers.last!.isClosed)
             #expect(fixture.application.selectedTabs[group] == owner.id)
             #expect(fixture.application.activeTabID == owner.id)
@@ -199,8 +200,9 @@ struct NativeTabCloseConfirmationTests {
             let item = try fixture.menuItem("Close Other Tabs", owner: owner)
             let modal = NativeCloseModal(count: 2, response: "Cancel")
             fixture.captureWork()
-            try modal.invoke {
-                #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+            let action = try #require(item.action)
+            modal.invoke {
+                #expect(NSApp.sendAction(action, to: item.target, from: item))
             }
             #expect(!modal.clicked)
             #expect(!modal.timedOut)
@@ -235,8 +237,9 @@ struct NativeTabCloseConfirmationTests {
             let count = title == "Close Other Tabs" ? 4 : 2
             let modal = NativeCloseModal(count: count, response: "Cancel")
             fixture.captureWork()
-            try modal.invoke {
-                #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+            let action = try #require(item.action)
+            modal.invoke {
+                #expect(NSApp.sendAction(action, to: item.target, from: item))
             }
             #expect(modal.clicked)
             #expect(!modal.timedOut)
@@ -281,14 +284,15 @@ struct NativeTabCloseConfirmationTests {
             let lastClosed = closing.last!.saved
             let modal = NativeCloseModal(count: closing.count, response: "Close Tabs")
             fixture.captureWork()
-            try modal.invoke {
-                #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+            let action = try #require(item.action)
+            modal.invoke {
+                #expect(NSApp.sendAction(action, to: item.target, from: item))
             }
             #expect(modal.clicked)
             #expect(!modal.timedOut)
             #expect(application.controllers.map(\.id) == expected.map(\.id))
             #expect(application.controllers.map(\.group) == expected.map(\.group))
-            #expect(closing.allSatisfy(\.isClosed))
+            #expect(closing.allSatisfy { $0.isClosed })
             #expect(closing.allSatisfy { $0.window?.isVisible == false })
             #expect(expected.allSatisfy { !$0.isClosed })
             #expect(application.controllers.filter { $0.group == unrelated }.map(\.id) == [controllers[1].id, controllers[4].id])
