@@ -420,12 +420,12 @@ private func undoPreservesNestedSourceChangedAfterRestoreCommit() async throws {
         collision: { _, _ in .skip }, progress: { _ in })
     try #require(moved.record.completed == 1 && moved.undo.count == 1)
     let action = try #require(moved.undo.first)
-    try #require(action.location == volume.targetTree)
+    try #require(action.location.path == volume.targetTree.path)
     guard case .move(let restored) = action.inverse else {
         Issue.record("The compatible forward MOVE must issue a move inverse.")
         return
     }
-    try #require(restored == volume.sourceTree)
+    try #require(restored.path == volume.sourceTree.path)
     let hook = Mutex(UndoMutationHook())
     let operations = FileOperations(journal: nil, recycle: { _ in
         throw CocoaError(.featureUnsupported)
