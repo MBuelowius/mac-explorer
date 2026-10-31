@@ -3,7 +3,7 @@ import ExplorerCore
 
 // Files 37506839c60b405b5d6c4966052666842121bca9:
 // DetailsLayoutPage.xaml:673-678,1082-1097; .xaml.cs:385-405,1321-1335;
-// GitShell.cs:2025-2031 (Files Community, MIT). Native opt-in, unsortable adaptation.
+// ShellViewModel.cs:2025-2031 (Files Community, MIT). Native opt-in, unsortable adaptation.
 @MainActor
 final class GitAuthorDetails {
     typealias Reader = @Sendable (URL, [URL], GitItemHistoryCachePolicy) async throws -> GitItemHistory?
@@ -95,9 +95,13 @@ final class GitAuthorDetails {
         guard repositoryAvailable != false else { return }
         let parent = Self.key(folder)
         var seen = Set<Data>()
-        let urls = Array(visibleURLs.lazy.filter {
-            Self.key($0.deletingLastPathComponent()) == parent && seen.insert(Self.key($0)).inserted
-        }.prefix(64))
+        var urls: [URL] = []
+        for url in visibleURLs {
+            guard Self.key(url.deletingLastPathComponent()) == parent,
+                  seen.insert(Self.key(url)).inserted else { continue }
+            urls.append(url)
+            if urls.count == 64 { break }
+        }
         guard !urls.isEmpty else { cancel(); return }
         let batch = Batch(generation: generation, paths: Set(urls.map(Self.key)))
         // This precedes even warm preflight and also covers failed/nonrepository reads.

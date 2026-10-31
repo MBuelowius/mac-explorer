@@ -3,9 +3,11 @@ import Testing
 @testable import ExplorerCore
 @testable import MacExplorer
 
-// All tests in this file are authored, UNRUN; the manager owns execution.
+private enum AuthorReadError: Error { case deadline }
+
 @MainActor
 final class AuthorReadGate {
+    @MainActor
     final class Call {
         let folder: URL
         let urls: [URL]
@@ -23,7 +25,7 @@ final class AuthorReadGate {
     }
     private(set) var calls: [Call] = []
     private var queued: [Call] = []
-    private var waiter: CheckedContinuation<Call, Never>?
+    private var waiter: (continuation: CheckedContinuation<Call, any Error>, deadline: DispatchWorkItem)?
     var reader: GitAuthorDetails.Reader {
         { [self] folder, urls, policy in try await read(folder, urls, policy) }
     }
@@ -31,14 +33,31 @@ final class AuthorReadGate {
         try await withCheckedThrowingContinuation { completion in
             let call = Call(folder: folder, urls: urls, policy: policy, completion: completion)
             calls.append(call)
-            if let waiter { self.waiter = nil; waiter.resume(returning: call) }
+            if let waiter { self.waiter = nil; waiter.deadline.cancel(); waiter.continuation.resume(returning: call) }
             else { queued.append(call) }
         }
     }
-    func cancelAll() { for call in calls { call.fail(CancellationError()) } }
-    func next() async -> Call {
+    func cancelAll() {
+        for call in calls { call.fail(CancellationError()) }
+        if let waiter {
+            self.waiter = nil
+            waiter.deadline.cancel()
+            waiter.continuation.resume(throwing: CancellationError())
+        }
+    }
+    func next() async throws -> Call {
         if !queued.isEmpty { return queued.removeFirst() }
-        return await withCheckedContinuation { waiter = $0 }
+        return try await withCheckedThrowingContinuation { continuation in
+            let deadline = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let pending = self.waiter else { return }
+                    self.waiter = nil
+                    pending.continuation.resume(throwing: AuthorReadError.deadline)
+                }
+            }
+            waiter = (continuation, deadline)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
+        }
     }
 }
 
@@ -86,7 +105,7 @@ struct GitAuthorDetailsTests {
         for item in [first, second] { item.accept(folder: folder, search: false, generation: UUID()) }
         first.update(visibleURLs: urls + [folder.appendingPathComponent("nested/offscreen")], eligible: true)
         second.update(visibleURLs: [urls[2]], eligible: true)
-        let a = await firstGate.next(), b = await secondGate.next()
+        let a = try await firstGate.next(), b = try await secondGate.next()
         let at = first.task, bt = second.task
         #expect(a.urls.count == 64)
         #expect(a.urls.map(GitAuthorDetails.key) == urls.prefix(64).map(GitAuthorDetails.key))
@@ -103,13 +122,13 @@ struct GitAuthorDetailsTests {
     }
 
     @Test(arguments: [false, true])
-    func errorAndNonrepositoryLayoutAreNoOpsUntilNewGeneration(_ nonrepository: Bool) async {
+    func errorAndNonrepositoryLayoutAreNoOpsUntilNewGeneration(_ nonrepository: Bool) async throws {
         let gate = AuthorReadGate()
         let subject = owner(gate), urls = [folder.appendingPathComponent("file")]
         let generation = UUID()
         subject.accept(folder: folder, search: false, generation: generation)
         subject.update(visibleURLs: urls, eligible: true)
-        let call = await gate.next(), task = subject.task
+        let call = try await gate.next(), task = subject.task
         if nonrepository { call.finish(nil) } else { call.fail(GitItemHistoryError.unavailableHistory) }
         await task?.value
         for _ in 0..<4 {
@@ -121,24 +140,24 @@ struct GitAuthorDetailsTests {
         #expect(subject.columnAvailable == !nonrepository)
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: urls, eligible: true)
-        let refresh = await gate.next(), refreshTask = subject.task
+        let refresh = try await gate.next(), refreshTask = subject.task
         if case .reload = refresh.policy {} else { Issue.record("Refresh must reload") }
         refresh.finish(authorHistory(urls))
         await refreshTask?.value
         subject.stop()
     }
 
-    @Test func partialListingKeepsFreshnessAndViewportHasExactSetNoOp() async {
+    @Test func partialListingKeepsFreshnessAndViewportHasExactSetNoOp() async throws {
         let gate = AuthorReadGate(), subject = owner(gate), generation = UUID()
         let urls = (0..<3).map { folder.appendingPathComponent("file\($0)") }
         subject.accept(folder: folder, search: false, generation: generation)
         subject.update(visibleURLs: [urls[0]], eligible: true)
-        let first = await gate.next(), firstTask = subject.task
+        let first = try await gate.next(), firstTask = subject.task
         if case .reload = first.policy {} else { Issue.record("First batch must reload") }
         first.finish(authorHistory(first.urls)); await firstTask?.value
         subject.accept(folder: folder, search: false, generation: generation)
         subject.update(visibleURLs: [urls[1], urls[2]], eligible: true)
-        let second = await gate.next(), secondTask = subject.task
+        let second = try await gate.next(), secondTask = subject.task
         if case .reuseSnapshot = second.policy {} else { Issue.record("Partial/scroll must reuse") }
         second.finish(authorHistory(second.urls)); await secondTask?.value
         subject.update(visibleURLs: [urls[2], urls[1]], eligible: true)
@@ -149,12 +168,12 @@ struct GitAuthorDetailsTests {
     }
 
     @Test(arguments: ["scroll", "acceptedB", "hide", "stop", "search"])
-    func lateReadCannotReplaceNewPresentation(_ transition: String) async {
+    func lateReadCannotReplaceNewPresentation(_ transition: String) async throws {
         let gate = AuthorReadGate(), subject = owner(gate)
         let a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [a], eligible: true)
-        let old = await gate.next(), oldTask = subject.task
+        let old = try await gate.next(), oldTask = subject.task
         switch transition {
         case "scroll": subject.update(visibleURLs: [b], eligible: true)
         case "acceptedB":
@@ -170,7 +189,7 @@ struct GitAuthorDetailsTests {
         await oldTask?.value
         #expect(subject.cell(for: a).text.isEmpty)
         if transition == "scroll" || transition == "acceptedB" {
-            let current = await gate.next(), currentTask = subject.task
+            let current = try await gate.next(), currentTask = subject.task
             current.finish(authorHistory([b], names: ["Current"]))
             await currentTask?.value
             #expect(subject.cell(for: b).text == "Current")
@@ -178,12 +197,12 @@ struct GitAuthorDetailsTests {
         subject.stop()
     }
 
-    @Test func navigationFailureRetainsAcceptedSnapshotBeforeAndAfterPartial() async {
+    @Test func navigationFailureRetainsAcceptedSnapshotBeforeAndAfterPartial() async throws {
         let gate = AuthorReadGate(), subject = owner(gate)
         let a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [a], eligible: true)
-        let first = await gate.next(), firstTask = subject.task
+        let first = try await gate.next(), firstTask = subject.task
         first.finish(authorHistory([a], names: ["A"])); await firstTask?.value
         subject.beginNavigation()
         subject.update(visibleURLs: [b], eligible: true)
@@ -195,7 +214,7 @@ struct GitAuthorDetailsTests {
         subject.beginNavigation()
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: [b], eligible: true)
-        let partial = await gate.next(), partialTask = subject.task
+        let partial = try await gate.next(), partialTask = subject.task
         partial.finish(authorHistory([b], names: ["B"])); await partialTask?.value
         subject.resumeAccepted()
         subject.update(visibleURLs: [b], eligible: true)
@@ -225,12 +244,12 @@ struct GitAuthorDetailsTests {
 }
 
 extension AppKitWindowTests.GitAuthorDetailsTests {
-    @Test func blankOutcomesEstablishRepositoryAndExplainBoundedCoverage() async {
+    @Test func blankOutcomesEstablishRepositoryAndExplainBoundedCoverage() async throws {
         let gate = AuthorReadGate(), subject = owner(gate)
         let urls = [folder.appendingPathComponent("untracked"), folder.appendingPathComponent("older")]
         subject.accept(folder: folder, search: false, generation: UUID())
         subject.update(visibleURLs: urls, eligible: true)
-        let read = await gate.next(), pending = subject.task
+        let read = try await gate.next(), pending = subject.task
         #expect(subject.cell(for: urls[0]).tooltip == "Loading last commit author")
         read.finish(GitItemHistory(root: folder, capturedHEAD: nil, examinedCommitCount: 128,
             items: [.init(url: urls[0], outcome: .noCommit), .init(url: urls[1], outcome: .historyLimit)]))

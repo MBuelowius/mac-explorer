@@ -69,7 +69,6 @@ private final class AuthorUnavailableTags: TagMetadataCandidateSource {
     func stop() { stopped = true }
 }
 
-// All tests in this file are authored, UNRUN; the manager owns execution.
 @MainActor
 private final class AuthorColumnFixture {
     let root: URL
@@ -315,7 +314,7 @@ struct GitAuthorColumnTests {
             browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             authorViewport(browser)
             let gate = fixture.authorGates[companion ? 1 : 0]
-            let call = await gate.next(), task = browser.gitAuthorDetails.task
+            let call = try await gate.next(), task = browser.gitAuthorDetails.task
             #expect(!call.urls.isEmpty)
             let rows = browser.table.rows(in: browser.table.visibleRect)
             #expect(call.urls.allSatisfy { url in
@@ -361,7 +360,7 @@ struct GitAuthorColumnTests {
             let menu = controller.detailsColumnMenu(for: pane)
             #expect(menu?.items.contains { $0.title == "Last Commit Author" } == true)
             let gate = fixture.authorGates[companion ? 1 : 0]
-            let call = await gate.next(), task = browser.gitAuthorDetails.task
+            let call = try await gate.next(), task = browser.gitAuthorDetails.task
             fixture.defaults.set(true, forKey: "column.gitAuthorDetails")
             fixture.defaults.set(["gitAuthorDetails": 333.0], forKey: DetailsSizingColumn.defaultsKey)
             call.finish(nil); await task?.value
@@ -393,7 +392,7 @@ struct GitAuthorColumnTests {
             browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             authorViewport(browser)
             let gate = fixture.authorGates[companion ? 1 : 0]
-            let old = await gate.next(), oldTask = browser.gitAuthorDetails.task
+            let old = try await gate.next(), oldTask = browser.gitAuthorDetails.task
             old.finish(authorHistory(old.urls, names: old.urls.map { _ in "A author" })); await oldTask?.value
             fixture.defaults.set(true, forKey: "column.gitAuthorDetails")
             browser.editDetailsColumn(.size, visible: false)
@@ -415,7 +414,7 @@ struct GitAuthorColumnTests {
             let partial = await listing.next(), partialTask = companion ? controller.companion?.task : controller.listingTask
             await partial.deliver(be, finished: false)
             authorViewport(browser)
-            let read = await gate.next(), readTask = browser.gitAuthorDetails.task
+            let read = try await gate.next(), readTask = browser.gitAuthorDetails.task
             #expect(read.urls.allSatisfy { GitAuthorDetails.key($0.deletingLastPathComponent()) == GitAuthorDetails.key(b) })
             read.finish(authorHistory(read.urls, names: read.urls.map { _ in "B author" })); await readTask?.value
             partial.finish(failure); await partialTask?.value
@@ -458,7 +457,7 @@ extension AppKitWindowTests.GitAuthorColumnTests {
             browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             authorViewport(browser)
             let gate = fixture.authorGates[companion ? 1 : 0]
-            let read = await gate.next(), pending = browser.gitAuthorDetails.task
+            let read = try await gate.next(), pending = browser.gitAuthorDetails.task
             if let mode = FileBrowser.ViewMode(rawValue: transition) { browser.viewMode = mode }
             else if transition == "scope" {
                 let scope = try ScopedTagLocation(tag: "Fixture", roots: [folder])
@@ -517,7 +516,7 @@ extension AppKitWindowTests.GitAuthorColumnTests {
             let browser = controller.browser
             browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             authorViewport(browser)
-            let read = await fixture.authorGates[0].next(), task = browser.gitAuthorDetails.task
+            let read = try await fixture.authorGates[0].next(), task = browser.gitAuthorDetails.task
             let rows = browser.table.rows(in: browser.table.visibleRect)
             let expected = entries.indices.filter { rows.location != NSNotFound && NSLocationInRange($0, rows) }.prefix(64).map { entries[$0].url }
             #expect(read.urls.map(GitAuthorDetails.key) == expected.map(GitAuthorDetails.key))
@@ -543,7 +542,7 @@ extension AppKitWindowTests.GitAuthorColumnTests {
             browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             authorViewport(browser)
             let gate = fixture.authorGates[companion ? 1 : 0]
-            let author = await gate.next(), authorTask = browser.gitAuthorDetails.task
+            let author = try await gate.next(), authorTask = browser.gitAuthorDetails.task
             if let pane { pane.navigate(b) } else { controller.navigate(b) }
             let obsolete = await listing.next(), obsoleteTask = pane?.task ?? controller.listingTask
             if close {
