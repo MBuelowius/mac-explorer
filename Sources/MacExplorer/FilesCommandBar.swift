@@ -27,6 +27,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
         }
     }
 
+    @MainActor
     private struct Command {
         let id: CommandID
         let button: NSButton
