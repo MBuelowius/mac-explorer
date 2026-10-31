@@ -98,5 +98,44 @@ func crossVolumeFullDiskPreservesSourceAndAllowsRetry() async throws {
         try #require(retry.undo.count == 1)
         try await operations.undo(retry.undo)
         #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+
+        if !replaceExisting {
+            try #require(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+            let batch = try await operations.transfer([source, retrySource], to: destination, mode: mode,
+                collision: { _, _ in .skip }, progress: { _ in })
+            try #require(batch.record.items.count == 2)
+            let failed = batch.record.items[0]
+            let completed = batch.record.items[1]
+            #expect(failed.source == source)
+            #expect(failed.outcome == .failed)
+            #expect(failed.message == POSIXError(.ENOSPC).localizedDescription)
+            #expect(failed.staging == nil)
+            #expect(completed.source == retrySource)
+            #expect(completed.outcome == .completed)
+            #expect(batch.record.completed == 1 && batch.record.failed == 1)
+            let completedTarget = destination.appendingPathComponent(retrySource.lastPathComponent)
+            #expect(completed.destination == completedTarget)
+            #expect(try Data(contentsOf: completedTarget) == retryBytes)
+            #expect(try manager.contentsOfDirectory(atPath: destination.path) == [retrySource.lastPathComponent])
+            #expect(try manager.contentsOfDirectory(atPath: source.path).sorted() == ["data.bin", "link"])
+            #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
+            if mode == .copy {
+                #expect(try Data(contentsOf: retrySource) == retryBytes)
+            } else {
+                #expect(!manager.fileExists(atPath: retrySource.path))
+            }
+            try #require(batch.undo.count == 1)
+            #expect(batch.undo[0].location == completedTarget)
+            try await operations.undo(batch.undo)
+            #expect(try manager.contentsOfDirectory(atPath: destination.path).isEmpty)
+            #expect(try Data(contentsOf: retrySource) == retryBytes)
+            #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "data.bin")
+            let batchReader = try FileHandle(forReadingFrom: payload)
+            do {
+                defer { try? batchReader.close() }
+                for _ in 0..<blockCount { #expect(try batchReader.read(upToCount: block.count) == block) }
+                #expect(try batchReader.read(upToCount: 1) == nil)
+            }
+        }
     }
 }
