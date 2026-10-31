@@ -33,6 +33,18 @@ import Synchronization
         case candidateLimitReached
     }
 
+    public enum SnapshotLimitError: Error, Equatable, Sendable {
+        case invalidMaximumSnapshotEntries
+    }
+
+    public struct SnapshotExtent: Sendable, Equatable {
+        public let availableRawCount: Int
+        public let retainedCount: Int
+        public var isTruncated: Bool { retainedCount < availableRawCount }
+        /// Zero refers only to this captured snapshot, never to the filesystem.
+        public var unretainedUniqueCandidateCount: Int? { isTruncated ? nil : 0 }
+    }
+
     public enum Coverage: Sendable, Equatable {
         case indexedCandidates
         case partialIndexedCandidates
@@ -54,6 +66,7 @@ import Synchronization
         public let urls: [URL]
         /// Gathering termination, not a claim of complete filesystem coverage.
         public let completion: Completion
+        /// Retained raw slots, including missing URLs. Other counts also describe only retained entries.
         public let snapshotResultCount: Int
         public let duplicateURLCount: Int
         /// Counts candidates admitted to the locality/tag metadata policy, including skips/errors.
@@ -62,9 +75,26 @@ import Synchronization
         /// Known candidates left uninspected in this snapshot. More may exist outside the snapshot.
         public let unreadSnapshotCandidateCount: Int
         public let exclusions: [Exclusion: Int]
+        public let snapshotExtent: SnapshotExtent
+
+        init(urls: [URL], completion: Completion, snapshotResultCount: Int,
+             duplicateURLCount: Int, candidateMetadataReadCount: Int,
+             unreadSnapshotCandidateCount: Int, exclusions: [Exclusion: Int],
+             snapshotExtent: SnapshotExtent? = nil) {
+            self.urls = urls
+            self.completion = completion
+            self.snapshotResultCount = snapshotResultCount
+            self.duplicateURLCount = duplicateURLCount
+            self.candidateMetadataReadCount = candidateMetadataReadCount
+            self.unreadSnapshotCandidateCount = unreadSnapshotCandidateCount
+            self.exclusions = exclusions
+            self.snapshotExtent = snapshotExtent ?? SnapshotExtent(
+                availableRawCount: snapshotResultCount, retainedCount: snapshotResultCount
+            )
+        }
 
         public var coverage: Coverage {
-            completion == .candidateLimitReached || !exclusions.isEmpty
+            completion == .candidateLimitReached || snapshotExtent.isTruncated || !exclusions.isEmpty
                 ? .partialIndexedCandidates : .indexedCandidates
         }
     }
@@ -86,7 +116,18 @@ import Synchronization
     /// cancel the returned task or this owner when its window operation is cancelled.
     /// The returned task retains request state, independently of this lifetime owner.
     public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) throws -> Task<Result, any Error> {
-        try request.start(namedTag: namedTag, in: directoryRoots, maximumCandidateReads: maximumCandidateReads)
+        try request.start(namedTag: namedTag, in: directoryRoots,
+                          maximumCandidateReads: maximumCandidateReads, maximumSnapshotEntries: nil)
+    }
+
+    /// Bounds retained raw snapshot slots independently of candidate reads. Selection sorts
+    /// only the retained native prefix; it does not select the globally first URLs.
+    /// This bounds app-retained entry cardinality, not URL bytes, OS gathering, or call latency.
+    public func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int,
+                      maximumSnapshotEntries: Int) throws -> Task<Result, any Error> {
+        try request.start(namedTag: namedTag, in: directoryRoots,
+                          maximumCandidateReads: maximumCandidateReads,
+                          maximumSnapshotEntries: maximumSnapshotEntries)
     }
 
     public func cancel() { request.cancel() }
@@ -118,17 +159,22 @@ import Synchronization
     private var validatedRoots: [TagMetadataReadPolicy.Root] = []
     private var tagName = ""
     private var limit = 0
+    private var snapshotLimit: Int?
 
     init(source: any TagMetadataCandidateSource, policy: TagMetadataReadPolicy) {
         self.source = source
         self.policy = policy
     }
 
-    func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int) throws -> Task<Result, any Error> {
+    func start(namedTag: String, in directoryRoots: [URL], maximumCandidateReads: Int,
+               maximumSnapshotEntries: Int?) throws -> Task<Result, any Error> {
         if cancellation.isCancelled { throw CancellationError() }
         guard phase == .idle else { throw Failure.alreadyUsed }
         guard !directoryRoots.isEmpty else { throw Failure.emptyRoots }
         guard maximumCandidateReads > 0 else { throw Failure.invalidCandidateLimit }
+        if let maximumSnapshotEntries, maximumSnapshotEntries <= 0 {
+            throw TagMetadataQuery.SnapshotLimitError.invalidMaximumSnapshotEntries
+        }
         guard !namedTag.isEmpty else { throw Failure.emptyTagName }
         var normalizedRoots = Set<URL>()
         for root in directoryRoots {
@@ -138,6 +184,7 @@ import Synchronization
         roots = normalizedRoots.sorted { $0.absoluteString < $1.absoluteString }
         tagName = namedTag
         limit = maximumCandidateReads
+        snapshotLimit = maximumSnapshotEntries
         phase = .validating
         return Task { try await waitForResult() }
     }
@@ -199,13 +246,14 @@ import Synchronization
         }
         let cancellation = cancellation
         takingSnapshot = true
-        var snapshot = source.snapshot(isCancelled: { cancellation.isCancelled })
+        var snapshot = source.snapshot(maximumEntries: snapshotLimit, isCancelled: { cancellation.isCancelled })
         takingSnapshot = false
         let finishedGathering = event == .finishedGathering || finishedDuringSnapshot
         if finishedDuringSnapshot && event != .finishedGathering && !cancellation.isCancelled {
             // The final batch may have arrived after the first snapshot's URL collection.
+            snapshot = TagMetadataSnapshot(entries: [], availableRawCount: 0)
             takingSnapshot = true
-            snapshot = source.snapshot(isCancelled: { cancellation.isCancelled })
+            snapshot = source.snapshot(maximumEntries: snapshotLimit, isCancelled: { cancellation.isCancelled })
             takingSnapshot = false
         }
         finishedDuringSnapshot = false
@@ -213,7 +261,7 @@ import Synchronization
         var exclusions: [Exclusion: Int] = [:]
         var candidates = Set<URL>()
         var duplicates = 0
-        for value in snapshot {
+        for value in snapshot.entries {
             guard !cancellation.isCancelled else { cancel(); return }
             guard let value else { exclusions[.missingResultURL, default: 0] += 1; continue }
             guard let normalized = Self.localFileURL(value) else {
@@ -239,8 +287,11 @@ import Synchronization
             ? .finishedGathering : .candidateLimitReached
         let policy = policy, tagName = tagName, validatedRoots = validatedRoots
         let initialExclusions = exclusions
-        let snapshotResultCount = snapshot.count
+        let snapshotResultCount = snapshot.entries.count
         let uniqueCandidateCount = ordered.count
+        let snapshotExtent = TagMetadataQuery.SnapshotExtent(
+            availableRawCount: snapshot.availableRawCount, retainedCount: snapshotResultCount
+        )
         worker = Task { [weak self] in
             do {
                 var urls: [URL] = [], reads = 0
@@ -270,7 +321,8 @@ import Synchronization
                 self?.finish(.success(Result(
                     urls: urls, completion: completion, snapshotResultCount: snapshotResultCount,
                     duplicateURLCount: duplicates, candidateMetadataReadCount: reads,
-                    unreadSnapshotCandidateCount: uniqueCandidateCount - reads, exclusions: exclusions
+                    unreadSnapshotCandidateCount: uniqueCandidateCount - reads, exclusions: exclusions,
+                    snapshotExtent: snapshotExtent
                 )))
             } catch {
                 self?.finish(.failure(error))
@@ -328,9 +380,14 @@ import Synchronization
 
 enum TagMetadataQueryEvent: Sendable, Equatable { case gatheringProgress, finishedGathering }
 
+struct TagMetadataSnapshot: Sendable {
+    let entries: [URL?]
+    let availableRawCount: Int
+}
+
 @MainActor protocol TagMetadataCandidateSource: AnyObject {
     func start(in roots: [URL], receive: @escaping @MainActor (TagMetadataQueryEvent) -> Void) -> Bool
-    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?]
+    func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot
     /// Stops the query and removes all its observers, including after a failed start.
     func stop()
 }
@@ -384,11 +441,14 @@ private final class TagMetadataCancellation: Sendable {
         return query.start()
     }
 
-    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] {
+    func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot {
         query.disableUpdates()
         defer { query.enableUpdates() }
+        let availableRawCount = query.resultCount
+        let retainedCount = min(availableRawCount, maximumEntries ?? availableRawCount)
         var urls: [URL?] = []
-        for index in 0..<query.resultCount {
+        urls.reserveCapacity(retainedCount)
+        for index in 0..<retainedCount {
             if isCancelled() { break }
             let item = query.result(at: index) as? NSMetadataItem
             if let url = item?.value(forAttribute: NSMetadataItemURLKey) as? URL {
@@ -402,7 +462,7 @@ private final class TagMetadataCancellation: Sendable {
                 urls.append(nil)
             }
         }
-        return urls
+        return TagMetadataSnapshot(entries: urls, availableRawCount: availableRawCount)
     }
 
     func stop() {

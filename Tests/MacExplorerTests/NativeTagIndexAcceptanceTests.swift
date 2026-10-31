@@ -75,7 +75,7 @@ private final class NativeTagIndexReadiness {
         snapshotting = true
         let cancelled = cancelled
         let start = ContinuousClock.now
-        let values = source.snapshot(isCancelled: { cancelled.flag.withLock { $0 } })
+        let values = source.snapshot(maximumEntries: nil, isCancelled: { cancelled.flag.withLock { $0 } }).entries
         snapshotDuration += start.duration(to: ContinuousClock.now)
         snapshots += 1
         // The production adapter disables/restores updates and reads only public URL/path attributes.

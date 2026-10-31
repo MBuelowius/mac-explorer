@@ -39,6 +39,8 @@ private actor TagQueryPause {
     private(set) var starts = 0
     private(set) var stops = 0
     private(set) var snapshots = 0
+    private(set) var snapshotLimits: [Int?] = []
+    private(set) var retainedCounts: [Int] = []
     private(set) var observerCount = 0
     private var receiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
     private var lateReceiver: (@MainActor (TagMetadataQueryEvent) -> Void)?
@@ -59,13 +61,16 @@ private actor TagQueryPause {
         if starts == 0 { await withCheckedContinuation { startWaiter = $0 } }
     }
 
-    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] {
+    func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot {
         snapshots += 1
-        let snapshot = values
+        snapshotLimits.append(maximumEntries)
+        let availableRawCount = values.count
+        let snapshot = Array(values.prefix(maximumEntries ?? values.count))
+        retainedCounts.append(snapshot.count)
         let action = duringSnapshot
         duringSnapshot = nil
         action?()
-        return isCancelled() ? [] : snapshot
+        return TagMetadataSnapshot(entries: isCancelled() ? [] : snapshot, availableRawCount: availableRawCount)
     }
 
     func emit(_ event: TagMetadataQueryEvent) { receiver?(event) }
@@ -695,6 +700,9 @@ private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
         var starts = 0
         var stops = 0
         var updateDepth = 0
+        var syntheticCount: Int?
+        var countReads = 0
+        var resultVisits = 0
         var snapshotLog: [String] = []
         var startWaiter: CheckedContinuation<Void, Never>?
     }
@@ -727,16 +735,29 @@ private final class TagQueryNativeSpy: NSMetadataQuery, @unchecked Sendable {
     }
 
     override func stop() { state.withLock { $0.stops += 1 } }
-    override var resultCount: Int { items.count + state.withLock { $0.urls.count } }
+    override var resultCount: Int {
+        state.withLock {
+            $0.countReads += 1
+            return $0.syntheticCount ?? (items.count + $0.urls.count)
+        }
+    }
+    override var results: [Any] {
+        Issue.record("Adapter accessed the full native results array")
+        return []
+    }
     override func disableUpdates() { state.withLock { $0.updateDepth += 1; $0.snapshotLog.append("disable") } }
     override func enableUpdates() { state.withLock { $0.updateDepth -= 1; $0.snapshotLog.append("enable") } }
     override func result(at index: Int) -> Any {
         state.withLock {
+            $0.resultVisits += 1
             $0.snapshotLog.append("result:\(index):depth:\($0.updateDepth)")
         }
         if index < items.count { return items[index] }
         // An unexpected native result must stay missing, with no path/attribute fallback.
-        return state.withLock { $0.urls[index - items.count] }
+        return state.withLock {
+            let offset = index - items.count
+            return offset < $0.urls.count ? $0.urls[offset] as Any : NSNull()
+        }
     }
 }
 
@@ -772,9 +793,9 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     notifications.post(name: Notification.Name.NSMetadataQueryGatheringProgress, object: native)
     notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(events == [.gatheringProgress, .finishedGathering])
-    #expect(source.snapshot(isCancelled: { false }) == [nil])
+    #expect(source.snapshot(maximumEntries: nil, isCancelled: { false }).entries == [nil])
     #expect(native.state.withLock { $0.snapshotLog } == ["disable", "result:0:depth:1", "enable"])
-    #expect(source.snapshot(isCancelled: { true }).isEmpty)
+    #expect(source.snapshot(maximumEntries: nil, isCancelled: { true }).entries.isEmpty)
     #expect(native.state.withLock { $0.updateDepth } == 0)
     source.stop()
     source.stop()
@@ -802,7 +823,7 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     let started = source.start(in: [folder], receive: { _ in })
     #expect(started)
     defer { source.stop() }
-    #expect(source.snapshot(isCancelled: { false }) == [itemURL])
+    #expect(source.snapshot(maximumEntries: nil, isCancelled: { false }).entries == [itemURL])
     #expect(native.state.withLock { $0.snapshotLog } == ["disable", "result:0:depth:1", "enable"])
 }
 
@@ -871,4 +892,321 @@ private final class TagQueryNotifications: NotificationCenter, @unchecked Sendab
     #expect(notifications.counts.withLock { $0.added == 3 && $0.removed == 3 })
     notifications.post(name: Notification.Name.NSMetadataQueryDidFinishGathering, object: native)
     #expect(native.state.withLock { $0.stops } == 1)
+}
+
+@Test @MainActor func scopedTagBoundedQueryRejectsIndependentInvalidLimitsBeforeIO() async {
+    for (reads, entries) in [(0, 2), (-1, 2), (2, 0), (2, -1)] {
+        let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+        let query = TagMetadataQuery(source: source, policy: metadata.policy())
+        do {
+            let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                                       maximumCandidateReads: reads, maximumSnapshotEntries: entries)
+            query.cancel()
+            _ = await task.result
+            Issue.record("Invalid bounded query was accepted")
+        } catch {
+            if reads <= 0 {
+                #expect(error as? TagMetadataQuery.Failure == .invalidCandidateLimit)
+            } else {
+                #expect(error as? TagMetadataQuery.SnapshotLimitError == .invalidMaximumSnapshotEntries)
+            }
+        }
+        #expect(source.starts == 0 && source.snapshots == 0 && source.stops == 0)
+        #expect(metadata.state.withLock {
+            $0.locationReads.isEmpty && $0.physicalReads.isEmpty && $0.tagReads.isEmpty
+        })
+    }
+}
+
+@Test(arguments: [0, 1, 2, 3, 1_000_000]) @MainActor
+func scopedTagNativeSnapshotVisitsOnlyCappedRawSlots(available: Int) {
+    let native = TagQueryNativeSpy()
+    native.state.withLock { $0.syntheticCount = available }
+    let source = SpotlightTagCandidates(query: native)
+    let snapshot = source.snapshot(maximumEntries: 2, isCancelled: { false })
+    #expect(snapshot.availableRawCount == available)
+    #expect(snapshot.entries.count == min(available, 2))
+    #expect(snapshot.entries.allSatisfy { $0 == nil })
+    #expect(native.state.withLock { $0.countReads == 1 && $0.resultVisits == min(available, 2) })
+    #expect(native.state.withLock { $0.updateDepth == 0 && $0.starts == 0 })
+    #expect(native.state.withLock { $0.snapshotLog.first == "disable" && $0.snapshotLog.last == "enable" })
+}
+
+@Test @MainActor func scopedTagNativeSnapshotCancellationChecksBeforeEachIndexedAccess() {
+    let native = TagQueryNativeSpy()
+    native.state.withLock { $0.syntheticCount = 1_000_000 }
+    let source = SpotlightTagCandidates(query: native)
+    let snapshot = source.snapshot(maximumEntries: 10, isCancelled: {
+        native.state.withLock { $0.resultVisits == 2 }
+    })
+    #expect(snapshot.availableRawCount == 1_000_000 && snapshot.entries.count == 2)
+    #expect(native.state.withLock { $0.resultVisits == 2 && $0.countReads == 1 && $0.updateDepth == 0 })
+    #expect(native.state.withLock { $0.snapshotLog } == [
+        "disable", "result:0:depth:1", "result:1:depth:1", "enable"
+    ])
+}
+
+@Test @MainActor func scopedTagBoundedCountsDescribeOnlyRetainedEntries() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    let alias = URL(fileURLWithPath: "/tag-query-fixture/sub/../a", isDirectory: false)
+    let invalid = try #require(URL(string: "https://example.com/item"))
+    let outside = URL(fileURLWithPath: "/elsewhere/a", isDirectory: false)
+    source.values = [nil, invalid, outside, a, alias, a, b, b, nil, outside]
+    metadata.state.withLock { $0.names[a] = ["Tag"] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 1, maximumSnapshotEntries: 7)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.urls == [a] && result.completion == .candidateLimitReached)
+    #expect(result.snapshotResultCount == 7 && result.duplicateURLCount == 2)
+    #expect(result.candidateMetadataReadCount == 1 && result.unreadSnapshotCandidateCount == 1)
+    #expect(result.exclusions == [.missingResultURL: 1, .invalidResultURL: 1, .outsideRoots: 1])
+    #expect(result.snapshotExtent.availableRawCount == 10 && result.snapshotExtent.retainedCount == 7)
+    #expect(result.snapshotExtent.isTruncated && result.snapshotExtent.unretainedUniqueCandidateCount == nil)
+    #expect(result.coverage == .partialIndexedCandidates)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, a])
+    #expect(metadata.state.withLock { $0.tagReads } == [a])
+}
+
+@Test(arguments: [0, 1, 2, 3]) @MainActor
+func scopedTagBoundedSelectionSortsRetainedPrefixAndLegacySortsFullSnapshot(mode: Int) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let y = tagQueryRoot.appendingPathComponent("y", isDirectory: false)
+    let z = tagQueryRoot.appendingPathComponent("z", isDirectory: false)
+    source.values = mode == 1 ? [y, z, a] : mode == 2 ? [a, z, y] : [z, y, a]
+    metadata.state.withLock { $0.names = [a: ["Tag"], y: ["Tag"], z: ["Tag"]] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try mode == 3
+        ? query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 1)
+        : query.start(namedTag: "Tag", in: [tagQueryRoot], maximumCandidateReads: 1, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    source.emit(.gatheringProgress)
+    let result = try await task.value
+    let expected = mode < 2 ? y : a
+    #expect(result.urls == [expected])
+    #expect(metadata.state.withLock { $0.tagReads } == [expected])
+    #expect(result.completion == .candidateLimitReached)
+    #expect(result.snapshotResultCount == (mode == 3 ? 3 : 2))
+    #expect(result.snapshotExtent.isTruncated == (mode != 3))
+    #expect(result.snapshotExtent.unretainedUniqueCandidateCount == (mode == 3 ? 0 : nil))
+    #expect(source.snapshotLimits == [mode == 3 ? nil : 2])
+}
+
+@Test(arguments: [0, 1, 2, 3, 4]) @MainActor
+func scopedTagBoundedBelowReadThresholdWaitsForFinishEvenWhenTruncated(mode: Int) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    let outside = URL(fileURLWithPath: "/outside", isDirectory: false)
+    let fixtures: [[URL?]] = [[], [a], [a, a, b], [nil, nil, a], [outside, outside, a]]
+    source.values = fixtures[mode]
+    metadata.state.withLock { $0.names[a] = ["Tag"] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 4, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    for _ in 0..<3 {
+        source.emit(.gatheringProgress)
+        #expect(source.stops == 0)
+        #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot])
+        #expect(metadata.state.withLock { $0.physicalReads } == [tagQueryRoot])
+        #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+    }
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.completion == .finishedGathering && result.unreadSnapshotCandidateCount == 0)
+    #expect(result.candidateMetadataReadCount == (mode == 1 || mode == 2 ? 1 : 0))
+    #expect(result.snapshotExtent.availableRawCount == fixtures[mode].count)
+    #expect(result.snapshotExtent.retainedCount == min(fixtures[mode].count, 2))
+    #expect(result.snapshotExtent.isTruncated == (mode >= 2))
+    #expect(result.coverage == (mode >= 2 ? .partialIndexedCandidates : .indexedCandidates))
+    #expect(source.retainedCounts.allSatisfy { $0 <= 2 })
+    #expect(source.stops == 1 && source.observerCount == 0)
+}
+
+@Test @MainActor func scopedTagBoundedReentrantFinishUsesOnlyCappedReplacementCounts() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    source.values = [a, a, a, a, a]
+    metadata.state.withLock { $0.names[b] = ["Tag"] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 10, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    source.duringSnapshot = { [weak source] in
+        source?.values = [nil, b, b]
+        source?.emit(.finishedGathering)
+    }
+    source.emit(.gatheringProgress)
+    let result = try await task.value
+    #expect(result.urls == [b] && result.completion == .finishedGathering)
+    #expect(result.snapshotResultCount == 2 && result.duplicateURLCount == 0)
+    #expect(result.exclusions == [.missingResultURL: 1])
+    #expect(result.snapshotExtent.availableRawCount == 3 && result.snapshotExtent.isTruncated)
+    #expect(source.snapshotLimits == [2, 2] && source.retainedCounts == [2, 2])
+    #expect(metadata.state.withLock { $0.tagReads } == [b])
+    #expect(source.stops == 1 && source.observerCount == 0)
+}
+
+@Test @MainActor func scopedTagBoundedProgressReadsOnlyAfterRetainedUniqueThreshold() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    let hidden = tagQueryRoot.appendingPathComponent("hidden", isDirectory: false)
+    source.values = [a, a, a, a, hidden]
+    metadata.state.withLock { $0.names = [a: ["Tag"], b: ["Tag"], hidden: ["Tag"]] }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 2, maximumSnapshotEntries: 4)
+    await source.waitUntilStarted()
+    for _ in 0..<3 {
+        source.emit(.gatheringProgress)
+        #expect(source.stops == 0 && metadata.state.withLock { $0.tagReads.isEmpty })
+        #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot])
+    }
+    source.values = [b, a, a, nil, hidden]
+    source.emit(.gatheringProgress)
+    let result = try await task.value
+    #expect(result.urls == [a, b] && result.completion == .candidateLimitReached)
+    #expect(result.snapshotResultCount == 4 && result.duplicateURLCount == 1)
+    #expect(result.exclusions == [.missingResultURL: 1] && result.candidateMetadataReadCount == 2)
+    #expect(result.snapshotExtent.availableRawCount == 5 && result.snapshotExtent.isTruncated)
+    #expect(metadata.state.withLock { $0.tagReads } == [a, b])
+    #expect(source.snapshots == 4 && source.stops == 1 && source.observerCount == 0)
+}
+
+@Test(arguments: [0, 1, 2, 3]) @MainActor
+func scopedTagBoundedFinishedExtentDistinguishesExactAndTruncatedSnapshots(count: Int) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let urls = ["a", "b", "c"].map { tagQueryRoot.appendingPathComponent($0, isDirectory: false) }
+    source.values = Array(urls.prefix(count))
+    metadata.state.withLock { state in
+        for url in urls { state.names[url] = ["Tag"] }
+    }
+    let query = TagMetadataQuery(source: source, policy: metadata.policy())
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 10, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.urls == Array(urls.prefix(min(count, 2))))
+    #expect(result.exclusions.isEmpty && result.completion == .finishedGathering)
+    #expect(result.snapshotResultCount == min(count, 2) && result.duplicateURLCount == 0)
+    #expect(result.candidateMetadataReadCount == min(count, 2) && result.unreadSnapshotCandidateCount == 0)
+    #expect(result.snapshotExtent.availableRawCount == count)
+    #expect(result.snapshotExtent.retainedCount == min(count, 2))
+    #expect(result.snapshotExtent.isTruncated == (count > 2))
+    #expect(result.snapshotExtent.unretainedUniqueCandidateCount == (count > 2 ? nil : 0))
+    #expect(result.coverage == (count > 2 ? .partialIndexedCandidates : .indexedCandidates))
+}
+
+@Test @MainActor func scopedTagResultOldInitializerDefaultsToUntruncatedCapturedSnapshot() {
+    let result = TagMetadataQuery.Result(
+        urls: [], completion: .finishedGathering, snapshotResultCount: 4,
+        duplicateURLCount: 1, candidateMetadataReadCount: 3,
+        unreadSnapshotCandidateCount: 0, exclusions: [:]
+    )
+    #expect(result.snapshotExtent.availableRawCount == 4 && result.snapshotExtent.retainedCount == 4)
+    #expect(!result.snapshotExtent.isTruncated && result.snapshotExtent.unretainedUniqueCandidateCount == 0)
+    #expect(result.coverage == .indexedCandidates)
+}
+
+@Test @MainActor func scopedTagBoundedPhysicalAliasesAndCloudExclusionsStayWithinRetainedScope() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    let physicalRoot = URL(fileURLWithPath: "/tag-query-physical", isDirectory: true)
+    let logicalFile = tagQueryRoot.appendingPathComponent("nested/a", isDirectory: false)
+    let physicalFile = physicalRoot.appendingPathComponent("nested/a", isDirectory: false)
+    let standardizedAlias = URL(fileURLWithPath: "/tag-query-fixture/nested/sub/../a", isDirectory: false)
+    let cloud = tagQueryRoot.appendingPathComponent("cloud", isDirectory: false)
+    let outside = URL(fileURLWithPath: "/outside/a", isDirectory: false)
+    let invalid = try #require(URL(string: "file://remote.example/a"))
+    source.values = [physicalFile, logicalFile, standardizedAlias, cloud, outside, invalid, nil, nil]
+    metadata.state.withLock {
+        $0.names[physicalFile] = ["Tag"]
+        $0.locations[cloud] = .init(isDirectory: false, isLocalVolume: true,
+                                    isUbiquitous: true, isSymbolicLink: false)
+    }
+    let injected = metadata.policy()
+    let policy = TagMetadataReadPolicy(location: injected.location, physicalURL: { url in
+        url.pathComponents.dropFirst(tagQueryRoot.pathComponents.count)
+            .reduce(physicalRoot) { $0.appendingPathComponent($1, isDirectory: false) }
+    }, tagNames: injected.tagNames)
+    let query = TagMetadataQuery(source: source, policy: policy)
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 4, maximumSnapshotEntries: 7)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    let result = try await task.value
+    #expect(result.urls == [logicalFile] && result.duplicateURLCount == 2)
+    #expect(result.snapshotResultCount == 7 && result.candidateMetadataReadCount == 2)
+    #expect(result.unreadSnapshotCandidateCount == 0 && result.completion == .finishedGathering)
+    #expect(result.exclusions == [
+        .ubiquitousItem: 1, .outsideRoots: 1, .invalidResultURL: 1, .missingResultURL: 1
+    ])
+    #expect(result.snapshotExtent.availableRawCount == 8 && result.snapshotExtent.isTruncated)
+    #expect(result.snapshotExtent.unretainedUniqueCandidateCount == nil)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, cloud, logicalFile])
+    #expect(metadata.state.withLock { $0.tagReads } == [physicalFile])
+}
+
+@Test(arguments: [false, true]) @MainActor
+func scopedTagBoundedCollectionCancellationOrOwnerReleaseRejectsLateEvents(releaseOwner: Bool) async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata()
+    source.values = [nil, nil, nil]
+    var owner: TagMetadataQuery? = TagMetadataQuery(source: source, policy: metadata.policy())
+    weak var weakOwner = owner
+    let task = try #require(owner).start(namedTag: "Tag", in: [tagQueryRoot],
+                                        maximumCandidateReads: 4, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    source.duringSnapshot = {
+        if releaseOwner { owner = nil }
+        else { task.cancel() }
+    }
+    source.emit(.gatheringProgress)
+    do { _ = try await task.value; Issue.record("Cancelled bounded collection returned results") }
+    catch { #expect(error is CancellationError) }
+    if releaseOwner { #expect(weakOwner == nil) }
+    source.emitLate(.finishedGathering)
+    source.emitLate(.gatheringProgress)
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot])
+    #expect(metadata.state.withLock { $0.tagReads.isEmpty })
+    owner?.cancel()
+}
+
+@Test @MainActor func scopedTagBoundedPausedPolicyCancellationDrainsWithoutNextRead() async throws {
+    let source = InjectedTagCandidates(), metadata = InjectedTagMetadata(), pause = TagQueryPause()
+    let a = tagQueryRoot.appendingPathComponent("a", isDirectory: false)
+    let b = tagQueryRoot.appendingPathComponent("b", isDirectory: false)
+    source.values = [b, a, nil]
+    let query = TagMetadataQuery(source: source, policy: metadata.policy(tagPause: { _ in await pause.pause() }))
+    defer { query.cancel() }
+    let task = try query.start(namedTag: "Tag", in: [tagQueryRoot],
+                               maximumCandidateReads: 2, maximumSnapshotEntries: 2)
+    await source.waitUntilStarted()
+    source.emit(.finishedGathering)
+    await pause.waitUntilReached()
+    let pending = try #require(query.pendingMetadataWork)
+    task.cancel()
+    do { _ = try await task.value; Issue.record("Cancelled policy returned results") }
+    catch { #expect(error is CancellationError) }
+    await pause.release()
+    await pending.value
+    source.emitLate(.finishedGathering)
+    #expect(metadata.state.withLock { $0.tagReads } == [a])
+    #expect(metadata.state.withLock { $0.locationReads } == [tagQueryRoot, a])
+    #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
 }

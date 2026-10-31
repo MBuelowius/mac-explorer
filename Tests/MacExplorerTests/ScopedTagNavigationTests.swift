@@ -54,7 +54,10 @@ private final class ScopedNavigationSource: TagMetadataCandidateSource {
         if starts == 0 { await withCheckedContinuation { startWaiter = $0 } }
     }
 
-    func snapshot(isCancelled: @Sendable () -> Bool) -> [URL?] { isCancelled() ? [] : values }
+    func snapshot(maximumEntries: Int?, isCancelled: @Sendable () -> Bool) -> TagMetadataSnapshot {
+        let entries = isCancelled() ? [] : Array(values.prefix(maximumEntries ?? values.count))
+        return TagMetadataSnapshot(entries: entries, availableRawCount: values.count)
+    }
     func emit(_ event: TagMetadataQueryEvent = .finishedGathering) { receiver?(event) }
     func emitLate() { lateReceiver?(.finishedGathering) }
     func stop() { stops += 1; observers = 0; receiver = nil }
