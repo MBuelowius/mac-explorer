@@ -2,6 +2,123 @@ import Foundation
 import CryptoKit
 import Darwin
 
+struct TransferSourceVersion: Equatable {
+    struct Metadata: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let mode: mode_t
+        let owner: uid_t
+        let group: gid_t
+        let links: nlink_t
+        let size: off_t
+        let flags: UInt32
+        let generation: UInt32
+        let birthSeconds: Int
+        let birthNanoseconds: Int
+        let modificationSeconds: Int
+        let modificationNanoseconds: Int
+        let changeSeconds: Int
+        let changeNanoseconds: Int
+
+        init(_ value: stat) {
+            device = value.st_dev
+            inode = value.st_ino
+            mode = value.st_mode
+            owner = value.st_uid
+            group = value.st_gid
+            links = value.st_nlink
+            size = value.st_size
+            flags = value.st_flags
+            generation = value.st_gen
+            birthSeconds = value.st_birthtimespec.tv_sec
+            birthNanoseconds = value.st_birthtimespec.tv_nsec
+            modificationSeconds = value.st_mtimespec.tv_sec
+            modificationNanoseconds = value.st_mtimespec.tv_nsec
+            changeSeconds = value.st_ctimespec.tv_sec
+            changeNanoseconds = value.st_ctimespec.tv_nsec
+        }
+    }
+
+    private struct Entry: Equatable {
+        let name: Data
+        let metadata: Metadata
+        let link: Data?
+    }
+    private let entries: [Entry]
+
+    static func capture(_ source: URL) throws -> Self {
+        do {
+            return try source.withUnsafeFileSystemRepresentation { pointer in
+                guard let pointer else { throw ExplorerError.changedSinceOperation }
+                var entries: [Entry] = []
+                try walk(Array(UnsafeBufferPointer(start: pointer, count: strlen(pointer))), relative: [], entries: &entries)
+                return Self(entries: entries)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ExplorerError.changedSinceOperation
+        }
+    }
+
+    func validate(_ source: URL) throws {
+        guard try Self.capture(source) == self else { throw ExplorerError.changedSinceOperation }
+    }
+
+    private static func metadata(_ path: [CChar]) throws -> Metadata {
+        var value = stat()
+        guard (path + [0]).withUnsafeBufferPointer({ lstat($0.baseAddress!, &value) }) == 0 else {
+            throw ExplorerError.changedSinceOperation
+        }
+        return Metadata(value)
+    }
+
+    private static func walk(_ path: [CChar], relative: [UInt8], entries: inout [Entry]) throws {
+        try Task.checkCancellation()
+        let before = try metadata(path)
+        var link: Data?
+        if before.mode & mode_t(S_IFMT) == mode_t(S_IFLNK) {
+            guard before.size >= 0, before.size < Int.max else { throw ExplorerError.changedSinceOperation }
+            var bytes = [UInt8](repeating: 0, count: max(1024, Int(before.size) + 1))
+            let count = (path + [0]).withUnsafeBufferPointer { pointer in
+                bytes.withUnsafeMutableBytes { readlink(pointer.baseAddress!, $0.baseAddress!.assumingMemoryBound(to: CChar.self), $0.count) }
+            }
+            guard count >= 0, count < bytes.count else { throw ExplorerError.changedSinceOperation }
+            link = Data(bytes.prefix(count))
+        }
+        entries.append(Entry(name: Data(relative), metadata: before, link: link))
+        if before.mode & mode_t(S_IFMT) == mode_t(S_IFDIR) {
+            let descriptor = (path + [0]).withUnsafeBufferPointer { open($0.baseAddress!, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            guard descriptor >= 0 else { throw ExplorerError.changedSinceOperation }
+            guard let directory = fdopendir(descriptor) else {
+                close(descriptor)
+                throw ExplorerError.changedSinceOperation
+            }
+            defer { closedir(directory) }
+            var opened = stat()
+            guard fstat(descriptor, &opened) == 0, Metadata(opened) == before else { throw ExplorerError.changedSinceOperation }
+            var names: [[UInt8]] = []
+            while true {
+                try Task.checkCancellation()
+                errno = 0
+                guard let entry = readdir(directory) else {
+                    guard errno == 0 else { throw ExplorerError.changedSinceOperation }
+                    break
+                }
+                let length = Int(entry.pointee.d_namlen)
+                let name = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(length)) }
+                if name != [46] && name != [46, 46] { names.append(name) }
+            }
+            for name in names.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+                try walk(path + [47] + name.map { CChar(bitPattern: $0) },
+                         relative: relative + (relative.isEmpty ? [] : [47]) + name, entries: &entries)
+            }
+            guard fstat(descriptor, &opened) == 0, Metadata(opened) == before else { throw ExplorerError.changedSinceOperation }
+        }
+        guard try metadata(path) == before else { throw ExplorerError.changedSinceOperation }
+    }
+}
+
 public enum TransferMode: String, Codable, Sendable { case copy, move }
 public enum CollisionChoice: Sendable { case keepBoth, skip, replace, cancel }
 public enum ItemOutcome: String, Codable, Sendable { case running, completed, skipped, failed, cancelled }
@@ -183,6 +300,7 @@ public actor FileOperations {
                 let sourceVolume = try source.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
                 let targetVolume = try folder.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
                 let atomicMove = mode == .move && sourceVolume != nil && sourceVolume == targetVolume
+                let sourceVersion = mode == .move && !atomicMove ? try TransferSourceVersion.capture(source) : nil
                 if !atomicMove {
                     let temporary = folder.appendingPathComponent(".mac-explorer-copy-\(UUID().uuidString)")
                     staging = temporary
@@ -202,22 +320,34 @@ public actor FileOperations {
                     try Task.checkCancellation()
                     if mode == .move {
                         guard try await transferFingerprint(source, record: record, progress: progress) == transferFingerprint(temporary, record: record, progress: progress) else {
+                            try sourceVersion?.validate(source)
                             throw try Self.transferVerificationError(at: temporary)
                         }
                     }
                 }
                 try save(record)
                 try Task.checkCancellation()
+                try sourceVersion?.validate(source)
                 if let displaced { try manager.moveItem(at: destination, to: displaced) }
                 do {
                     try manager.moveItem(at: atomicMove ? source : staging!, to: destination)
                     committed = true
+                    record.items[index].staging = nil
                 } catch {
                     if let displaced, exists(displaced) { try manager.moveItem(at: displaced, to: destination) }
                     throw error
                 }
                 if mode == .move && !atomicMove {
-                    // The source is removed only after the staged copy has passed content verification.
+                    do {
+                        try sourceVersion?.validate(source)
+                    } catch {
+                        var retained = "Source removal stopped; inspect \(source.path). Committed destination retained at \(destination.path)."
+                        if let displaced {
+                            retained += " Previous destination retained at \(displaced.path)."
+                        }
+                        record.items[index].message = retained
+                        throw error
+                    }
                     try manager.removeItem(at: source)
                 }
                 record.items[index].staging = nil

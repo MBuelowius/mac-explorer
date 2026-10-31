@@ -90,13 +90,326 @@ func movePreservesSourceChangedDuringStagingVerification() async throws {
     try #require(observed.written && observed.modeAfterWrite == presentedMode)
     try #require(result.record.items.count == 1)
     let item = try #require(result.record.items.first)
-    #expect(item.outcome == .failed || item.outcome == .cancelled)
+    #expect(item.outcome == .failed)
     #expect(result.record.completed == 0)
     #expect(result.undo.isEmpty)
     #expect(item.staging == nil)
+    #expect(!manager.fileExists(atPath: destination.appendingPathComponent(source.lastPathComponent).path))
     let remaining = try manager.contentsOfDirectory(atPath: destination.path)
     #expect(!remaining.contains { $0.hasPrefix(".mac-explorer-copy-") })
     try #require(manager.fileExists(atPath: source.path), "A changed source must survive the MOVE attempt.")
     #expect(try Data(contentsOf: source) == changedBytes)
     #expect(try manager.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int == presentedMode)
+}
+
+@Test func sourceVersionRejectsSameBytesAtDifferentInode() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let source = try fixture.file("source")
+    let replacement = try fixture.file("replacement")
+    let baseline = try TransferSourceVersion.capture(source)
+    var original = stat()
+    var replaced = stat()
+    try #require(lstat(source.path, &original) == 0)
+    try #require(lstat(replacement.path, &replaced) == 0)
+    try #require(original.st_ino != replaced.st_ino)
+    try #require(rename(replacement.path, source.path) == 0)
+    #expect { try baseline.validate(source) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+}
+
+@Test func sourceVersionRejectsMutationWithRestoredModificationTime() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let source = try fixture.file("source", contents: "original")
+    let baseline = try TransferSourceVersion.capture(source)
+    var original = stat()
+    try #require(lstat(source.path, &original) == 0)
+    let writer = try FileHandle(forWritingTo: source)
+    defer { try? writer.close() }
+    try writer.write(contentsOf: Data("modified".utf8))
+    try writer.synchronize()
+    var times = [original.st_atimespec, original.st_mtimespec]
+    try #require(futimens(writer.fileDescriptor, &times) == 0)
+    var changed = stat()
+    try #require(lstat(source.path, &changed) == 0)
+    try #require(changed.st_ino == original.st_ino && changed.st_size == original.st_size)
+    try #require(changed.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec)
+    try #require(changed.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec)
+    try #require(changed.st_ctimespec.tv_sec != original.st_ctimespec.tv_sec ||
+                 changed.st_ctimespec.tv_nsec != original.st_ctimespec.tv_nsec)
+    #expect { try baseline.validate(source) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+}
+
+@Test func sourceVersionComparesRawNanosecondsAndExcludesAccessTime() {
+    var value = stat()
+    value.st_mtimespec = timespec(tv_sec: 100, tv_nsec: 1)
+    value.st_ctimespec = timespec(tv_sec: 100, tv_nsec: 1)
+    let baseline = TransferSourceVersion.Metadata(value)
+    value.st_atimespec = timespec(tv_sec: 200, tv_nsec: 999)
+    #expect(TransferSourceVersion.Metadata(value) == baseline)
+    value.st_mtimespec.tv_nsec = 2
+    #expect(TransferSourceVersion.Metadata(value) != baseline)
+    value.st_mtimespec.tv_nsec = 1
+    value.st_ctimespec.tv_nsec = 2
+    #expect(TransferSourceVersion.Metadata(value) != baseline)
+}
+
+@Test func sourceVersionIncludesDescendantsAndRelativeNames() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let root = try fixture.folder("tree/nested")
+    let child = try fixture.file("tree/nested/child", contents: "original")
+    let tree = root.deletingLastPathComponent()
+    let baseline = try TransferSourceVersion.capture(tree)
+    let writer = try FileHandle(forWritingTo: child)
+    try writer.write(contentsOf: Data("modified".utf8))
+    try writer.close()
+    #expect { try baseline.validate(tree) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+    let afterWrite = try TransferSourceVersion.capture(tree)
+    try FileManager.default.moveItem(at: child, to: root.appendingPathComponent("renamed"))
+    #expect { try afterWrite.validate(tree) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+}
+
+@Test func sourceVersionDoesNotWalkSymlinkTargetAndRejectsLinkReplacement() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let tree = try fixture.folder("tree")
+    let target = try fixture.file("target", contents: "original")
+    let link = tree.appendingPathComponent("link")
+    let replacement = fixture.root.appendingPathComponent("replacement")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    let baseline = try TransferSourceVersion.capture(tree)
+    let linkBaseline = try TransferSourceVersion.capture(link)
+    try Data("modified".utf8).write(to: target)
+    try baseline.validate(tree)
+    try linkBaseline.validate(link)
+    try FileManager.default.createSymbolicLink(at: replacement, withDestinationURL: target)
+    var original = stat()
+    var replaced = stat()
+    try #require(lstat(link.path, &original) == 0 && lstat(replacement.path, &replaced) == 0)
+    try #require(original.st_ino != replaced.st_ino)
+    try #require(rename(replacement.path, link.path) == 0)
+    #expect { try baseline.validate(tree) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+    #expect { try linkBaseline.validate(link) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+}
+
+@Test func sourceVersionFailsClosedForMissingSource() throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let source = try fixture.file("source")
+    let baseline = try TransferSourceVersion.capture(source)
+    try FileManager.default.removeItem(at: source)
+    #expect { try baseline.validate(source) } throws: { error in
+        if case ExplorerError.changedSinceOperation = error { return true }
+        return false
+    }
+}
+
+@Test func sourceVersionHonorsCancellation() async throws {
+    let fixture = try Fixture(); defer { fixture.cleanup() }
+    let source = try fixture.file("source")
+    let baseline = try TransferSourceVersion.capture(source)
+    await Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        #expect(throws: CancellationError.self) { try baseline.validate(source) }
+    }.value
+}
+
+private struct SourceMutationVolumeFixture: Sendable {
+    let fixture: Fixture
+    let destination: URL
+    let operations: FileOperations
+
+    init() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"])
+        try #require(path.hasPrefix("/"))
+        fixture = try Fixture()
+        destination = URL(fileURLWithPath: path).appendingPathComponent("Fixture-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        } catch {
+            fixture.cleanup()
+            throw error
+        }
+        do {
+            let sourceID = try #require(try fixture.root.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+            let targetID = try #require(try destination.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject)
+            try #require(sourceID != targetID)
+            var fileSystem = statfs()
+            try #require(statfs(fixture.root.path, &fileSystem) == 0)
+            let format = withUnsafeBytes(of: fileSystem.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            try #require(format == "apfs")
+            operations = try fixture.operations()
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            fixture.cleanup()
+            throw error
+        }
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: destination)
+        fixture.cleanup()
+    }
+
+    func source(_ name: String) async throws -> URL {
+        let source = try fixture.file(name, contents: "original source bytes")
+        let copied = try await operations.transfer([source], to: destination, mode: .copy,
+            collision: { _, _ in .skip }, progress: { _ in })
+        try #require(copied.record.completed == 1 && copied.undo.count == 1)
+        let target = destination.appendingPathComponent(name)
+        try #require(try Data(contentsOf: target) == Data(contentsOf: source))
+        let mode = try #require(try FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int)
+        let original = try #require(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int)
+        if original != mode {
+            try #require(try source.resourceValues(forKeys: [.volumeSupportsAccessPermissionsKey]).volumeSupportsAccessPermissions == true)
+            try #require(try target.resourceValues(forKeys: [.volumeSupportsAccessPermissionsKey]).volumeSupportsAccessPermissions == false)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: source.path)
+        }
+        try #require(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int == mode)
+        try await operations.undo(copied.undo)
+        try #require(!FileManager.default.fileExists(atPath: target.path))
+        return source
+    }
+}
+
+private enum SourceMutationScenario: Sendable, Equatable { case replace, batch }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"] != nil),
+      arguments: [SourceMutationScenario.replace, .batch])
+private func changedSourceRejectsReplaceAndAllowsBatchContinuation(_ scenario: SourceMutationScenario) async throws {
+    let volume = try SourceMutationVolumeFixture(); defer { volume.cleanup() }
+    let source = try await volume.source("source.txt")
+    let target = volume.destination.appendingPathComponent(source.lastPathComponent)
+    let originalDestination = Data("previous destination".utf8)
+    var sources = [source]
+    if scenario == .replace { try originalDestination.write(to: target) }
+    if scenario == .batch { sources.append(try await volume.source("successful.txt")) }
+    let changed = Data("modified source bytes".utf8)
+    let sourceMode = try #require(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int)
+    let hook = Mutex((attempted: false, written: false, failure: Optional<String>.none))
+    let result = try await volume.operations.transfer(sources, to: volume.destination, mode: .move,
+        collision: { _, _ in .replace }, progress: { record in
+            guard record.transferProgress?.phase == "verifying",
+                  let staging = record.items.first?.staging,
+                  staging.deletingLastPathComponent() == volume.destination,
+                  staging.lastPathComponent.hasPrefix(".mac-explorer-copy-"),
+                  record.transferProgress?.currentPath == staging.path else { return }
+            let first = hook.withLock { state in
+                if state.attempted { return false }
+                state.attempted = true
+                return true
+            }
+            guard first else { return }
+            do {
+                let writer = try FileHandle(forWritingTo: source)
+                defer { try? writer.close() }
+                try writer.write(contentsOf: changed)
+                try writer.synchronize()
+                hook.withLock { $0.written = true }
+            } catch { hook.withLock { $0.failure = error.localizedDescription } }
+        })
+    let observed = hook.withLock { $0 }
+    try #require(observed.attempted, "The exact owned staging callback must run.")
+    try #require(observed.written && observed.failure == nil)
+    #expect(result.record.items[0].outcome == .failed)
+    #expect(result.record.items[0].staging == nil)
+    #expect(try Data(contentsOf: source) == changed)
+    #expect(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int == sourceMode)
+    let names = try FileManager.default.contentsOfDirectory(atPath: volume.destination.path)
+    #expect(!names.contains { $0.hasPrefix(".mac-explorer-copy-") || $0.hasPrefix(".mac-explorer-replaced-") })
+    switch scenario {
+    case .replace:
+        #expect(try Data(contentsOf: target) == originalDestination)
+        #expect(result.record.completed == 0 && result.undo.isEmpty)
+    case .batch:
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        #expect(result.record.items[1].outcome == .completed)
+        try #require(result.undo.count == 1)
+        #expect(result.undo[0].location.lastPathComponent == "successful.txt")
+        try await volume.operations.undo(result.undo)
+        #expect(try Data(contentsOf: sources[1]) == Data("original source bytes".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: volume.destination.path).isEmpty)
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"] != nil))
+private func unchangedCrossVolumeMoveRetainsUndo() async throws {
+    let volume = try SourceMutationVolumeFixture(); defer { volume.cleanup() }
+    let source = try await volume.source("unchanged.txt")
+    let original = try Data(contentsOf: source)
+    let result = try await volume.operations.transfer([source], to: volume.destination, mode: .move,
+        collision: { _, _ in .skip }, progress: { _ in })
+    try #require(result.record.completed == 1 && result.undo.count == 1)
+    #expect(!FileManager.default.fileExists(atPath: source.path))
+    #expect(try Data(contentsOf: volume.destination.appendingPathComponent(source.lastPathComponent)) == original)
+    try await volume.operations.undo(result.undo)
+    #expect(try Data(contentsOf: source) == original)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: volume.destination.path).isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACEXPLORER_TEST_SOURCE_MUTATION_VOLUME"] != nil))
+private func cancellationWaitsForStagingCallbackToDrain() async throws {
+    let volume = try SourceMutationVolumeFixture(); defer { volume.cleanup() }
+    let source = try await volume.source("cancel.txt")
+    let events = AsyncStream<Bool>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let state = Mutex((entered: false, drained: false, returned: false))
+    let task = Task {
+        defer {
+            state.withLock { $0.returned = true }
+            events.continuation.yield(false)
+            events.continuation.finish()
+        }
+        return try await volume.operations.transfer([source], to: volume.destination, mode: .move,
+            collision: { _, _ in .skip }, progress: { record in
+                guard record.transferProgress?.phase == "verifying",
+                      let staging = record.items.first?.staging,
+                      staging.deletingLastPathComponent() == volume.destination,
+                      staging.lastPathComponent.hasPrefix(".mac-explorer-copy-"),
+                      record.transferProgress?.currentPath == staging.path else { return }
+                let first = state.withLock { value in
+                    if value.entered { return false }
+                    value.entered = true
+                    return true
+                }
+                guard first else { return }
+                // A separate task keeps this gate suspended until the test explicitly releases it.
+                let gate = Task.detached { for await _ in release.stream { break } }
+                events.continuation.yield(true)
+                await gate.value
+                state.withLock { $0.drained = true }
+            })
+    }
+    var iterator = events.stream.makeAsyncIterator()
+    let entered = await iterator.next()
+    guard entered == true else {
+        _ = try await task.value
+        Issue.record("The exact owned staging callback did not run.")
+        return
+    }
+    task.cancel()
+    #expect(!state.withLock { $0.returned })
+    release.continuation.yield(())
+    release.continuation.finish()
+    let result = try await task.value
+    #expect(state.withLock { $0.drained && $0.returned })
+    #expect(result.record.items[0].outcome == .cancelled)
+    #expect(result.record.items[0].staging == nil)
+    #expect(result.undo.isEmpty)
+    #expect(try Data(contentsOf: source) == Data("original source bytes".utf8))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: volume.destination.path).isEmpty)
 }
