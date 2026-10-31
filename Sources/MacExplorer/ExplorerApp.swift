@@ -10,6 +10,11 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var activeTabID: UUID?
     let operations: FileOperations
     var undoStack: [[UndoAction]] = []
+    typealias TagPreparation = @Sendable ([URL], [URL], [URL]) async throws -> TagEditSession
+    let prepareTagEdit: TagPreparation
+    private(set) var quarantinedTagUndo: [UndoAction] = []
+    private(set) var tagOutcomes: [OperationResult] = []
+    private(set) var tagUndoOutcomes: [TagUndoResult] = []
     let cutClipboard: CutClipboard
     // Existing command-isolation assertions read this; the session owns all mutable Cut state.
     var cutPasteboardChange: Int? { cutClipboard.ownedChangeCount }
@@ -68,7 +73,17 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         self.init(operations: FileOperations(journal: support.appendingPathComponent("operations.json")))
     }
 
-    init(operations: FileOperations, pasteboard: NSPasteboard = .general, cutClipboard: CutClipboard? = nil) {
+    init(operations: FileOperations, pasteboard: NSPasteboard = .general, cutClipboard: CutClipboard? = nil,
+         tagEngine: TagMutationEngine = .init(), prepareTagEdit: TagPreparation? = nil) {
+        self.prepareTagEdit = prepareTagEdit ?? { urls, roots, exclusions in
+            let scope = try await tagEngine.captureScope(roots: roots, excludedRoots: exclusions)
+            var snapshots: [FileTags.Snapshot] = []
+            for url in urls {
+                try Task.checkCancellation()
+                snapshots.append(try await tagEngine.snapshot(url, in: scope))
+            }
+            return TagEditSession(scope: scope, snapshots: snapshots)
+        }
         self.operations = operations
         self.cutClipboard = cutClipboard ?? CutClipboard(pasteboard: pasteboard)
         super.init()
@@ -596,7 +611,7 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    func runOperation(_ work: @escaping @MainActor () async throws -> Void) {
+    func runOperation(refreshAll: Bool = true, _ work: @escaping @MainActor () async throws -> Void) {
         guard operationTask == nil, ejecting.isEmpty else { return }
         currentOperationID = nil
         isStoppingOperation = false
@@ -608,12 +623,57 @@ final class ExplorerApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.operationTask = nil
             self.currentOperationID = nil
             self.isStoppingOperation = false
-            for controller in self.controllers { controller.refresh(nil); controller.companion?.refresh(); controller.validateCommands() }
+            for controller in self.controllers {
+                if refreshAll { controller.refresh(nil); controller.companion?.refresh() }
+                controller.validateCommands()
+            }
             self.updateActivity()
         }
         controllers.forEach { $0.validateCommands() }
         updateActivity()
     }
+    func retainTagOutcome(_ result: OperationResult, changes: [TagChange]) -> String? {
+        tagOutcomes.append(result)
+        let safe = result.undo.filter { $0.tagReceipt?.verified == true }
+        quarantinedTagUndo += result.undo.filter { $0.tagReceipt?.verified == false }
+        if !safe.isEmpty { undoStack.append(safe) }
+        updateOperation(result.record)
+        for (change, outcome) in zip(changes, result.tagResults ?? []) {
+            if outcome.outcome == .changed || outcome.outcome == .unchanged { rememberTags(change.replacement) }
+        }
+        var messages = zip(result.record.items, result.tagResults ?? []).compactMap { item, outcome -> String? in
+            guard outcome.outcome != .changed && outcome.outcome != .unchanged else { return nil }
+            return "\(item.source.lastPathComponent): \(tagEditOutcomeMessage(outcome))"
+        }
+        if result.persistenceError != nil {
+            messages.append("Operation history could not be saved. Successful writes and available Undo actions are retained for this session.")
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+
+    func retainTagUndoOutcome(_ result: TagUndoResult) {
+        tagUndoOutcomes.append(result)
+        quarantinedTagUndo += result.quarantined
+        // The operation lifetime prevents another command from changing this group.
+        undoStack.removeLast()
+        if !result.remaining.isEmpty { undoStack.append(result.remaining) }
+    }
+
+    @discardableResult
+    func applyTagEdit(_ session: TagEditSession, changes: [TagChange],
+                      completion: @escaping @MainActor (String?) -> Void) -> Bool {
+        guard !isOperating, ejecting.isEmpty else { return false }
+        runOperation(refreshAll: false) { [self] in
+            do {
+                let result = try await operations.mutateTags(changes, in: session.scope,
+                    isCancelled: { Task.isCancelled })
+                let message = retainTagOutcome(result, changes: changes)
+                completion(message)
+            } catch { completion(tagEditFailureMessage(error)) }
+        }
+        return true
+    }
+
     func updateOperation(_ record: OperationRecord) {
         records.removeAll { $0.id == record.id }
         records.insert(record, at: 0)

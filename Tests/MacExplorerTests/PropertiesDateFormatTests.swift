@@ -135,9 +135,11 @@ struct PropertiesDateFormatTests {
                     pane.browser.select(urls: [entries[index].url])
                     pane.activate?()
                     owner.showProperties(nil)
+                    await owner.drainTagPreparation()
                 } else {
                     owner.browser.select(urls: [entries[index].url])
                     owner.filePreview.onShowProperties?(entries[index].url)
+                    await owner.drainTagPreparation()
                 }
                 let controller = try #require(NSApp.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first {
                     $0.properties.url == entries[index].url && $0.window?.isVisible == true
@@ -151,6 +153,7 @@ struct PropertiesDateFormatTests {
                 let captured = fields["Modified"]?.stringValue
                 try FileManager.default.moveItem(at: entries[index].url, to: folder.appendingPathComponent("Aside\(index)"))
                 owner.filePreview.onShowProperties?(entries[index].url)
+                await owner.drainTagPreparation()
                 #expect(controller.window?.isVisible == true)
                 #expect(NSApp.windows.filter { ($0.windowController as? FilePropertiesWindowController)?.properties.url == entries[index].url && $0.isVisible }.count == 1)
                 fixture.defaults.set("system", forKey: DateTimeFormat.preferenceKey)

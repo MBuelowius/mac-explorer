@@ -103,7 +103,8 @@ struct FilePropertiesPermissionsTests {
         let preferences = isolated.keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for (key, value) in isolated { UserDefaults.standard.set(value, forKey: key); defaults.set(value, forKey: key) }
         let previousDelegate = NSApplication.shared.delegate
-        let application = ExplorerApp()
+        let application = ExplorerApp(operations: FileOperations(),
+            prepareTagEdit: { _, _, _ in throw TagMutationFailure.unavailableMetadata })
         NSApplication.shared.delegate = application
         let controller = ExplorerWindow(layoutDefaults: defaults, standardLocations: { [] })
         controller.window?.isReleasedWhenClosed = false
@@ -127,6 +128,7 @@ struct FilePropertiesPermissionsTests {
             controller.close()
             for task in tasks { task.cancel() }
             for task in tasks { await task.value }
+            await controller.drainTagPreparation()
             application.controllers.removeAll()
         }
         do {
@@ -137,6 +139,7 @@ struct FilePropertiesPermissionsTests {
             controller.browser.select(urls: [selected.url])
             try #require(controller.browser.selected.map(\.url) == [fixture.url])
             controller.filePreview.onShowProperties?(fixture.url)
+            await controller.drainTagPreparation()
             let first = try #require(NSApplication.shared.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first { $0.properties.url == fixture.url && $0.window?.isVisible == true })
             opened.append(first)
             first.window?.isReleasedWhenClosed = false
@@ -146,6 +149,7 @@ struct FilePropertiesPermissionsTests {
             let firstMode = try #require(propertiesPermissionViews(in: first.properties.view).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "POSIX permissions in octal" })
             #expect(firstMode.stringValue == "600")
             controller.filePreview.onShowProperties?(fixture.url)
+            await controller.drainTagPreparation()
             #expect(NSApplication.shared.windows.filter { ($0.windowController as? FilePropertiesWindowController)?.properties.url == fixture.url && $0.isVisible }.count == 1)
 
             let aside = fixture.root.appendingPathComponent("original")
@@ -154,6 +158,7 @@ struct FilePropertiesPermissionsTests {
             try #require(chmod(fixture.url.path, 0o600) == 0)
             first.close()
             controller.filePreview.onShowProperties?(fixture.url)
+            await controller.drainTagPreparation()
             let second = try #require(NSApplication.shared.windows.compactMap { $0.windowController as? FilePropertiesWindowController }.first { $0.properties.url == fixture.url && $0.window?.isVisible == true })
             opened.append(second)
             second.window?.isReleasedWhenClosed = false

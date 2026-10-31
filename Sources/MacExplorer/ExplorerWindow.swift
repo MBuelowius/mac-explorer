@@ -64,6 +64,99 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     var commandSelection: [FileEntry] { fileCommandsAllowed ? commandBrowser.selected : [] }
     var commandIdentity: UUID { secondaryIsActive ? companion?.navigationIdentity ?? navigationIdentity : navigationIdentity }
     func isCurrentCommand(_ identity: UUID) -> Bool { fileCommandsAllowed && commandIdentity == identity }
+    private(set) var tagPreparationTasks: [UUID: Task<Void, Never>] = [:]
+    private var tagPreparationIdentity = UUID()
+    private var tagEditor: (id: UUID, alert: NSAlert)?
+
+    func captureTagEditOrigin(requireSelection: Bool = true) -> TagEditOrigin? {
+        guard fileCommandsAllowed, let root = commandLocation, let originatingWindow = window,
+              (!requireSelection || !commandSelection.isEmpty), commandBrowser.acceptedColumnFolder == root.standardizedFileURL,
+              !commandBrowser.isSuspended, !commandBrowser.showingHome else { return nil }
+        let secondary = secondaryIsActive
+        let pane = secondary ? companion : nil
+        let owner = commandBrowser
+        let navigation = commandIdentity
+        let urls = commandSelection.map(\.url)
+        let windowID = id
+        return TagEditOrigin(windowID: windowID, navigationID: navigation, paneID: ObjectIdentifier(owner),
+            selectedURLs: urls, root: root, excludedRoots: application.cloudDrives.map(\.url),
+            isCurrent: { [weak self, weak pane, weak owner, weak originatingWindow] in
+                guard let self, let owner, let originatingWindow, self.window === originatingWindow,
+                      !self.isClosed, self.id == windowID,
+                      !owner.isSuspended, !owner.showingHome,
+                      owner.selected.map(\.url) == urls else { return false }
+                if secondary {
+                    guard let pane, self.companion === pane, !pane.isClosed else { return false }
+                    return pane.navigationIdentity == navigation && pane.route == .folder(root) && pane.canEditDetailsColumns
+                }
+                return self.browser === owner && self.navigationIdentity == navigation &&
+                    self.history.location == .folder(root) && self.pendingLocation == nil
+            })
+    }
+
+    func prepareTags(origin: TagEditOrigin,
+                     completion: @escaping @MainActor (Result<TagEditSession, any Error>) -> Void) {
+        cancelTagPreparation()
+        let request = UUID()
+        tagPreparationIdentity = request
+        let prepare = application.prepareTagEdit
+        tagPreparationTasks[request] = Task { [weak self] in
+            defer { self?.tagPreparationTasks.removeValue(forKey: request) }
+            do {
+                let session = try await prepare(origin.selectedURLs, [origin.root], origin.excludedRoots)
+                guard !Task.isCancelled, self?.tagPreparationIdentity == request, origin.isCurrent(),
+                      session.snapshots.map(\.logicalURL) == origin.selectedURLs else { return }
+                completion(.success(session))
+            } catch {
+                guard !Task.isCancelled, self?.tagPreparationIdentity == request, origin.isCurrent() else { return }
+                completion(.failure(error))
+            }
+        }
+    }
+
+    func cancelTagPreparation() {
+        tagPreparationIdentity = UUID()
+        tagPreparationTasks.values.forEach { $0.cancel() }
+        if let alert = tagEditor?.alert, let parent = alert.window.sheetParent {
+            parent.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
+            alert.window.orderOut(nil)
+        }
+        tagEditor = nil
+    }
+
+    func presentTagEditor(_ alert: NSAlert, origin: TagEditOrigin,
+                          completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        guard origin.isCurrent(), let window else { return }
+        let identity = UUID()
+        tagEditor = (identity, alert)
+        fileCommandSheet(alert, window) { [weak self] response in
+            guard let self, self.tagEditor?.id == identity else { return }
+            self.tagEditor = nil
+            guard origin.isCurrent() else { return }
+            completion(response)
+        }
+    }
+    func drainTagPreparation() async {
+        for task in Array(tagPreparationTasks.values) { await task.value }
+    }
+
+    func deliverTagOutcome(_ message: String?, origin: TagEditOrigin, success: String = "Tags saved.") {
+        guard origin.isCurrent() else { return }
+        let owner = ObjectIdentifier(browser) == origin.paneID ? browser : companion?.browser
+        owner?.status.stringValue = message ?? success
+        if let message { presentTagError(NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: message])) }
+        if ObjectIdentifier(browser) == origin.paneID { refresh(nil) }
+        else { companion?.refresh() }
+    }
+
+    func presentTagError(_ error: any Error) {
+        guard !isClosed, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Tag operation could not finish"
+        alert.informativeText = tagEditFailureMessage(error)
+        fileCommandSheet(alert, window) { _ in }
+    }
+
     var commandOptions: BrowseOptions {
         get { secondaryIsActive ? companion?.options ?? options : options }
         set { if secondaryIsActive, let companion { companion.options = newValue } else { options = newValue } }
@@ -241,7 +334,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         filePreview.onTagsChanged = { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
         filePreview.onShowProperties = { [weak self] url in
             guard let self, self.fileCommandsAllowed, self.commandSelection.contains(where: { $0.url == url }) else { return }
-            self.presentProperties(url)
+            self.prepareProperties([url])
         }
         // MainPage.xaml separates TabControl, NavToolbar and the sidebar/content row.
         // Keeping them in one content hierarchy avoids titlebar accessory overlap.
@@ -1099,15 +1192,40 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func showProperties(_ sender: Any?) {
         guard fileCommandsAllowed else { return }
-        for entry in commandSelection.prefix(10) { presentProperties(entry.url) }
+        prepareProperties(Array(commandSelection.prefix(10).map(\.url)))
     }
-    private func presentProperties(_ url: URL) {
-        guard fileCommandsAllowed else { return }
+    private func prepareProperties(_ urls: [URL]) {
+        guard let origin = captureTagEditOrigin() else {
+            for url in urls { presentProperties(url) }
+            return
+        }
+        prepareTags(origin: origin) { [weak self] result in
+            guard let self else { return }
+            for url in urls {
+                switch result {
+                case .success(let session):
+                    let single = TagEditSession(scope: session.scope, snapshots: session.snapshots.filter { $0.logicalURL == url })
+                    self.presentProperties(url, session: single, origin: origin)
+                case .failure(let error): self.presentProperties(url, origin: origin, tagError: tagEditFailureMessage(error))
+                }
+            }
+        }
+    }
+    private func presentProperties(_ url: URL, session: TagEditSession? = nil,
+                                   origin: TagEditOrigin? = nil, tagError: String? = nil) {
+        guard !isClosed, origin?.isCurrent() != false else { return }
         let controller: FilePropertiesWindowController
         if let existing = propertiesWindows[url], existing.window?.isVisible == true {
             controller = existing
         } else {
-            controller = FilePropertiesWindowController(url: url, dateTimeFormat: DateTimeFormat(defaults: layoutDefaults)) { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
+            controller = FilePropertiesWindowController(url: url, dateTimeFormat: DateTimeFormat(defaults: layoutDefaults),
+                tagSession: session, tagIsCurrent: { origin?.isCurrent() == true }, tagSubmit: { [weak self] session, changes, completion in
+                    guard let self, let origin, origin.isCurrent() else { return false }
+                    return self.application.applyTagEdit(session, changes: changes) { [weak self] message in
+                        completion(message)
+                        self?.deliverTagOutcome(message, origin: origin)
+                    }
+                }, tagError: tagError)
         }
         propertiesWindows[url] = controller
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
@@ -1647,9 +1765,50 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard fileCommandsAllowed else { return }
         guard let actions = application.undoStack.last, !application.isOperating else { return }
         let application = application
-        application.runOperation { [operations = application.operations] in
-            try await operations.undo(actions)
-            application.undoStack.removeLast()
+        if actions.contains(where: { $0.tagReceipt != nil }) {
+            let origin = captureTagEditOrigin(requireSelection: false)
+            let secondary = secondaryIsActive
+            let pane = secondary ? companion : nil
+            let owner = commandBrowser
+            let route = commandRoute
+            let identity = commandIdentity
+            let urls = owner.selected.map(\.url)
+            let originatingWindow = window
+            let deliveryIsCurrent = { [weak self, weak pane, weak owner, weak originatingWindow] in
+                guard let self, let owner, let originatingWindow, !self.isClosed,
+                      self.window === originatingWindow, owner.selected.map(\.url) == urls else { return false }
+                if secondary {
+                    guard let pane, self.companion === pane, !pane.isClosed else { return false }
+                    return pane.navigationIdentity == identity && pane.route == route
+                }
+                return self.browser === owner && self.navigationIdentity == identity && self.history.location == route
+            }
+            application.runOperation(refreshAll: false) { [weak self, operations = application.operations] in
+                do {
+                    let result = try await operations.undoTags(actions, isCancelled: { Task.isCancelled })
+                    application.retainTagUndoOutcome(result)
+                    let messages = zip(actions.reversed(), result.results).compactMap { action, outcome -> String? in
+                        guard outcome.outcome != .changed && outcome.outcome != .unchanged else { return nil }
+                        let name = action.tagReceipt?.snapshot.logicalURL.lastPathComponent ?? action.title
+                        return "\(name): \(tagEditOutcomeMessage(outcome))"
+                    }
+                    guard deliveryIsCurrent() else { return }
+                    let message = messages.isEmpty ? nil : messages.joined(separator: "\n")
+                    if let origin {
+                        self?.deliverTagOutcome(message, origin: origin, success: "Tag Undo finished.")
+                    } else {
+                        owner.status.stringValue = message ?? "Tag Undo finished."
+                        if let message { self?.presentTagError(NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: message])) }
+                    }
+                } catch {
+                    if deliveryIsCurrent() { self?.presentTagError(error) }
+                }
+            }
+        } else {
+            application.runOperation { [operations = application.operations] in
+                try await operations.undo(actions)
+                application.undoStack.removeLast()
+            }
         }
     }
     @objc func showActivity(_ sender: Any?) { application.showActivity(sender) }
@@ -1844,6 +2003,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard !isClosed else { return }
         browser.revokeAutomaticDetailsFitListing()
         isClosed = true
+        cancelTagPreparation()
         inspector.closePresentation()
         browser.gitCommitDetails.stop()
         navigationIdentity = UUID()

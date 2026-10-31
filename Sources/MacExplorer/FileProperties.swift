@@ -33,7 +33,14 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
     private var hashRows: [PropertiesHashRow] = []
     private var comparisonSelection: UUID?
     private var comparisonPanel: NSOpenPanel?
-    private var originalTags: [FileTag] = []
+    typealias TagSubmit = @MainActor (TagEditSession, [TagChange], @escaping @MainActor (String?) -> Void) -> Bool
+    private let tagSession: TagEditSession?
+    private let tagIsCurrent: @MainActor () -> Bool
+    private let tagSubmit: TagSubmit?
+    private let tagError: String?
+    private var tagApplyButton: NSButton?
+    private var tagEditAccepted = false
+    private var tagsClosed = false
     private var permissionSnapshot: FilePermissionSnapshot?
     private var sizeWork: Task<Int64, Error>?
     private var sizePresentation: Task<Void, Never>?
@@ -50,11 +57,17 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
 
     init(url: URL, dateTimeFormat: DateTimeFormat = .application,
          dateRenderer: DateLabelRenderer = DateLabelRenderer(), dateNow: @escaping () -> Date = Date.init,
+         tagSession: TagEditSession? = nil, tagIsCurrent: @escaping @MainActor () -> Bool = { false },
+         tagSubmit: TagSubmit? = nil, tagError: String? = nil,
          readDetails: @escaping (URL) throws -> URLResourceValues = {
              try $0.resourceValues(forKeys: [.contentAccessDateKey, .fileAllocatedSizeKey, .isHiddenKey,
                                             .isReadableKey, .isWritableKey, .isExecutableKey, .typeIdentifierKey, .volumeNameKey])
          }) {
         self.url = url
+        self.tagSession = tagSession
+        self.tagIsCurrent = tagIsCurrent
+        self.tagSubmit = tagSubmit
+        self.tagError = tagError
         self.dateTimeFormat = dateTimeFormat
         self.dateRenderer = dateRenderer
         self.dateNow = dateNow
@@ -101,9 +114,15 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         ])
         page("General")
         do {
-            let entry = try FileEntry(url: url)
+            // FileEntry also reads Finder tags before admission; General needs only these values.
+            let metadata = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
+                .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey])
+            let entry = (name: url.lastPathComponent, isDirectory: metadata.isDirectory ?? false,
+                isSymbolicLink: metadata.isSymbolicLink ?? false, size: Int64(metadata.fileSize ?? 0),
+                created: metadata.creationDate ?? .distantPast, modified: metadata.contentModificationDate ?? .distantPast,
+                kind: metadata.localizedTypeDescription ?? (metadata.isDirectory == true ? "Folder" : "File"))
             title = "\(entry.name) Info"
-            fileHeader(entry)
+            fileHeader(entry.name)
             heading("General")
             value("Kind", entry.kind)
             value("Location", url.path)
@@ -117,13 +136,17 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
                 button("Cancel Size Calculation", #selector(cancelSize))
             }
             heading("Finder Tags")
-            originalTags = try FileTags.read(url)
-            tags.objectValue = originalTags.map(\.name)
+            tags.objectValue = tagSession?.snapshots.first?.tags.map(\.name) ?? []
+            tags.isEnabled = tagSession != nil && tagIsCurrent()
             tags.tokenizingCharacterSet = CharacterSet(charactersIn: ",")
             tags.placeholderString = "Add tags separated by commas"
             tags.setAccessibilityLabel("Finder tags")
             add(tags)
-            button("Apply Tags", #selector(applyTags))
+            tagApplyButton = button("Apply Tags", #selector(applyTags))
+            tagApplyButton?.isEnabled = tags.isEnabled
+            if tagSession == nil {
+                add(NSTextField(wrappingLabelWithString: tagError ?? "Tag editing requires a prepared selection from an owning Files window."))
+            }
             page("Security")
             heading("Permissions")
             do {
@@ -215,12 +238,12 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 14, weight: .semibold); add(label)
     }
-    private func fileHeader(_ entry: FileEntry) {
+    private func fileHeader(_ fileName: String) {
         let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: url.path))
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.widthAnchor.constraint(equalToConstant: 48).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        let name = NSTextField(wrappingLabelWithString: entry.name)
+        let name = NSTextField(wrappingLabelWithString: fileName)
         name.font = .systemFont(ofSize: 18, weight: .semibold)
         name.isSelectable = true
         let header = NSStackView(views: [icon, name]); header.spacing = 12
@@ -362,13 +385,27 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         else { window.performClose(nil) }
     }
     @objc private func copyLocation() { copy(url.path) }
-    @objc private func applyTags() {
-        do {
-            let names = tags.objectValue as? [String] ?? []
-            let updated = names.map { name in originalTags.first(where: { $0.name == name }) ?? FileTag(name) }
-            try FileTags.write(updated, to: url)
-            originalTags = updated; status.stringValue = "Tags saved."; onTagsChanged?(url)
-        } catch { status.stringValue = error.localizedDescription }
+    @objc func applyTags() {
+        guard !tagsClosed, !tagEditAccepted, let session = tagSession, let tagSubmit, tagIsCurrent() else {
+            status.stringValue = "Tag selection changed. Reopen Properties to edit tags."
+            return
+        }
+        tags.validateEditing()
+        let changes = session.replacingCommonTags(tags.objectValue as? [String] ?? [], knownTags: session.commonTags)
+        tagEditAccepted = true
+        tags.isEnabled = false
+        tagApplyButton?.isEnabled = false
+        let accepted = tagSubmit(session, changes) { [weak self] message in
+            guard let self, !self.tagsClosed, self.tagIsCurrent() else { return }
+            self.status.stringValue = message ?? "Tags saved. Reopen Properties before another tag edit."
+            if message == nil { self.onTagsChanged?(self.url) }
+        }
+        if !accepted {
+            tagEditAccepted = false
+            tags.isEnabled = true
+            tagApplyButton?.isEnabled = true
+            status.stringValue = "Another operation is running. Try Apply Tags again when it finishes."
+        }
     }
     @objc private func applyPermissions() {
         guard let snapshot = permissionSnapshot else {
@@ -424,6 +461,7 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
         sizeWork?.cancel(); sizePresentation?.cancel()
     }
     func cancelOperations() {
+        tagsClosed = true
         datesMayAppear = false
         stopDateClock()
         cancelSize(); cancelComparisonSelection(); hashRows.forEach { $0.cancel() }
@@ -435,8 +473,12 @@ final class FileProperties: NSViewController, NSTextFieldDelegate {
 final class FilePropertiesWindowController: NSWindowController, NSWindowDelegate {
     let properties: FileProperties
 
-    init(url: URL, dateTimeFormat: DateTimeFormat = .application, onTagsChanged: ((URL) -> Void)? = nil) {
-        properties = FileProperties(url: url, dateTimeFormat: dateTimeFormat)
+    init(url: URL, dateTimeFormat: DateTimeFormat = .application,
+         tagSession: TagEditSession? = nil, tagIsCurrent: @escaping @MainActor () -> Bool = { false },
+         tagSubmit: FileProperties.TagSubmit? = nil, tagError: String? = nil,
+         onTagsChanged: ((URL) -> Void)? = nil) {
+        properties = FileProperties(url: url, dateTimeFormat: dateTimeFormat, tagSession: tagSession,
+            tagIsCurrent: tagIsCurrent, tagSubmit: tagSubmit, tagError: tagError)
         properties.onTagsChanged = onTagsChanged
         let window = NSWindow(contentViewController: properties)
         super.init(window: window)

@@ -109,7 +109,8 @@ final class DetailsWidthFixture {
     private var windows: [ExplorerWindow] = []
     private var standaloneBrowsers: [FileBrowser] = []
 
-    init() throws {
+    init(tagEngine: TagMutationEngine = .init(),
+         prepareTagEdit: ExplorerApp.TagPreparation? = { _, _, _ in throw TagMutationFailure.unavailableMetadata }) throws {
         suite = "DetailsColumnWidths-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: suite))
         root = try AppKitWindowTests.temporaryRoot(suite)
@@ -138,7 +139,8 @@ final class DetailsWidthFixture {
             UserDefaults.standard.set(value, forKey: key)
             defaults.set(value, forKey: key)
         }
-        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")))
+        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json"), tagEngine: tagEngine),
+            tagEngine: tagEngine, prepareTagEdit: prepareTagEdit)
         nativeApplication.delegate = application
     }
 
@@ -205,7 +207,9 @@ final class DetailsWidthFixture {
             tasks += [browser.detailsFitTask, browser.automaticDetailsFitTask].compactMap { $0 }
             browser.suspendFolderSurface()
         }
+        application.operationTask?.cancel()
         for controller in windows {
+            controller.cancelTagPreparation()
             track(controller.scopedTagSearch)
             if let pane = controller.companion { track(pane.scopedTagSearch) }
             tasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task, controller.browser.detailsFitTask, controller.companion?.browser.detailsFitTask].compactMap { $0 }
@@ -226,7 +230,9 @@ final class DetailsWidthFixture {
         for task in tasks { task.cancel() }
         for query in queries { query.cancel() }
         for task in tasks { await task.value }
+        await application.operationTask?.value
         for controller in windows {
+            await controller.drainTagPreparation()
             await controller.companion?.drainGitStatus()
             await controller.browser.gitCommitDetails.shutdown()
             await controller.companion?.browser.gitCommitDetails.shutdown()

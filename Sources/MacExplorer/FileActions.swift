@@ -171,45 +171,46 @@ extension ExplorerWindow {
         return menu
     }
     @objc func toggleTag(_ sender: NSMenuItem) {
-        guard fileCommandsAllowed else { return }
-        let tag = sender.representedObject as! FileTag
-        let entries = commandSelection
-        let remove = entries.allSatisfy { $0.tags.contains { $0.name == tag.name } }
-        applyTags(entries.map { entry in (entry.url, entry.tags.filter { $0.name != tag.name } + (remove ? [] : [tag])) })
-    }
-    @objc func editTags(_ sender: Any?) {
-        guard fileCommandsAllowed else { return }
-        let entries = commandSelection
-        guard let first = entries.first else { return }
-        let identity = commandIdentity
-        let common = first.tags.filter { tag in entries.allSatisfy { $0.tags.contains { $0.name == tag.name } } }
-        let alert = NSAlert()
-        alert.messageText = entries.count == 1 ? "Tags for \(first.name)" : "Tags for \(entries.count) items"
-        alert.informativeText = "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."
-        alert.addButton(withTitle: "Save Tags")
-        alert.addButton(withTitle: "Cancel")
-        let field = NSTokenField(frame: NSRect(x: 0, y: 0, width: 380, height: 26))
-        field.objectValue = common.map(\.name)
-        field.setAccessibilityLabel("File tags")
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        fileCommandSheet(alert, window!) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self, self.isCurrentCommand(identity) else { return }
-            field.validateEditing()
-            let names = (field.objectValue as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            let requested = names.map { name in self.application.knownTags.first { $0.name == name } ?? FileTag(name) }
-            self.applyTags(entries.map { entry in (entry.url, entry.tags.filter { tag in !common.contains { $0.name == tag.name } && !names.contains(tag.name) } + requested) })
+        guard let origin = captureTagEditOrigin(), let tag = sender.representedObject as? FileTag else { return }
+        prepareTags(origin: origin) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let session): self.applyTags(session, changes: session.toggling(tag), origin: origin)
+            case .failure(let error): self.presentTagError(error)
+            }
         }
     }
-    private func applyTags(_ changes: [(URL, [FileTag])]) {
-        guard fileCommandsAllowed, !changes.isEmpty else { return }
-        application.runOperation { [application] in
-            var failures: [String] = []
-            for (url, tags) in changes {
-                do { try await Task.detached { try FileTags.write(tags, to: url) }.value; application.rememberTags(tags) }
-                catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+    @objc func editTags(_ sender: Any?) {
+        guard let origin = captureTagEditOrigin() else { return }
+        prepareTags(origin: origin) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error): self.presentTagError(error)
+            case .success(let session):
+                let alert = NSAlert()
+                alert.messageText = session.snapshots.count == 1 ? "Tags for \(origin.selectedURLs[0].lastPathComponent)" : "Tags for \(session.snapshots.count) items"
+                alert.informativeText = "Enter tags separated by commas. Tags shared by all selected items are shown; other existing tags are preserved."
+                alert.addButton(withTitle: "Save Tags")
+                alert.addButton(withTitle: "Cancel")
+                let field = NSTokenField(frame: NSRect(x: 0, y: 0, width: 380, height: 26))
+                field.objectValue = session.commonTags.map(\.name)
+                field.tokenizingCharacterSet = CharacterSet(charactersIn: ",")
+                field.setAccessibilityLabel("File tags")
+                alert.accessoryView = field
+                alert.window.initialFirstResponder = field
+                self.presentTagEditor(alert, origin: origin) { [weak self] response in
+                    guard response == .alertFirstButtonReturn, let self, origin.isCurrent() else { return }
+                    field.validateEditing()
+                    self.applyTags(session, changes: session.replacingCommonTags(field.objectValue as? [String] ?? [],
+                        knownTags: self.application.knownTags), origin: origin)
+                }
             }
-            if !failures.isEmpty { throw NSError(domain: "Tags", code: 1, userInfo: [NSLocalizedDescriptionKey: failures.joined(separator: "\n")]) }
+        }
+    }
+    private func applyTags(_ session: TagEditSession, changes: [TagChange], origin: TagEditOrigin) {
+        guard origin.isCurrent() else { return }
+        application.applyTagEdit(session, changes: changes) { [weak self] message in
+            self?.deliverTagOutcome(message, origin: origin)
         }
     }
     @objc func filterTag(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; sidebar.filterTag?(sender.representedObject as? String) }
