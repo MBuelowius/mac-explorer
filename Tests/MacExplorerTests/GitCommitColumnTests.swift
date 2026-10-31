@@ -302,16 +302,18 @@ struct GitCommitColumnTests {
             await (companion ? controller.companion?.task : controller.listingTask)?.value
             commitViewport(browser)
             #expect(browser.gitCommitDetails !== (companion ? controller.browser.gitCommitDetails : nil))
-            #expect(fixture.commitGates.allSatisfy { $0.calls.isEmpty })
+            for id in DetailsColumn.commitColumns {
+                #expect(browser.desiredDetailsColumns[id.rawValue] == true)
+                #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
+            }
             let column = try #require(browser.table.tableColumn(withIdentifier: .init("gitAuthorDetails")))
             #expect(column.title == "Last Commit Author")
             #expect(column.sortDescriptorPrototype == nil)
-            #expect(column.isHidden)
+            #expect(!column.isHidden)
             #expect(column.minWidth == 70 && column.maxWidth == 800)
             let selected = entries[1].url
             browser.select(urls: [selected])
             let history = companion ? controller.companion!.history : controller.history
-            browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             commitViewport(browser)
             let gate = fixture.commitGates[companion ? 1 : 0]
             let call = try await gate.next(), task = browser.gitCommitDetails.task
@@ -328,6 +330,15 @@ struct GitCommitColumnTests {
                 #expect(cell.textField?.stringValue == browser.gitCommitDetails.cell(for: entry.url).text)
                 #expect(cell.textField?.accessibilityLabel() == "Last Commit Author")
                 #expect(browser.detailsPresentation().text(entry, column: .gitAuthorDetails) == cell.textField?.stringValue)
+            }
+            for id in DetailsColumn.commitColumns {
+                let field = try #require(browser.table.tableColumn(withIdentifier: .init(id.rawValue)))
+                #expect(!field.isHidden)
+                #expect(field.sortDescriptorPrototype == nil)
+                for (row, entry) in entries.enumerated() where call.urls.contains(entry.url) {
+                    let cell = try #require(browser.tableView(browser.table, viewFor: field, row: row) as? NSTableCellView)
+                    #expect(cell.textField?.stringValue == browser.gitCommitDetails.cell(for: entry.url, column: id).text)
+                }
             }
             var saved: [String: CGFloat] = [:]
             let context = DetailsWidthEditContext(isCurrent: { true }, save: { saved = $0 })
@@ -444,6 +455,7 @@ struct GitCommitColumnTests {
         var visibility = settings.defaultDetailsColumns
         visibility[id.rawValue] = false
         _ = settings.promoteDetailsDefaults(visibility: visibility, widths: [id.rawValue: 700], commitAvailable: true)
+        #expect(settings.defaultDetailsColumns[id.rawValue] == false)
         #expect(settings.defaultDetailsColumnWidths[id.rawValue] == 321)
         #expect(defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey)?["future"] as? Double == 42)
     }
@@ -451,6 +463,76 @@ struct GitCommitColumnTests {
 }
 
 extension AppKitWindowTests.GitCommitColumnTests {
+    @Test(arguments: [false, true])
+    func explicitAndMalformedPreferencesSurviveLoadAndRefresh(_ companion: Bool) async throws {
+        try await withCommitColumnFixture { fixture in
+            let folder = try fixture.folder("Preferences")
+            fixture.defaults.set(true, forKey: "rememberFolderLayout")
+            fixture.defaults.set(false, forKey: "column.gitMessageDetails")
+            fixture.defaults.set(1, forKey: "column.gitSHADetails")
+            let record: [String: Any] = [
+                "detailsColumnVisibility": ["gitAuthorDetails": false, "gitDateDetails": "false", "future": ["opaque": true]],
+                "detailsColumnWidths": ["gitAuthorDetails": 345.0, "future": "retained"],
+                "future": ["opaque": "retained"]
+            ]
+            fixture.defaults.set([folder.path: record], forKey: "folderLayouts")
+            let settings = ExplorerSettingsValues(defaults: fixture.defaults)
+            #expect(settings.defaultDetailsColumns["created"] == false)
+            #expect(settings.defaultDetailsColumns["git"] == false)
+            for id in DetailsColumn.allCases where id != .created && id != .git && id != .gitMessageDetails {
+                #expect(settings.defaultDetailsColumns[id.rawValue] == true)
+            }
+            let source = fixture.listing(), controller = fixture.window()
+            if companion { controller.openCompanion(.folder(folder), readDirectory: source.operation) }
+            else { controller.readDirectory = source.operation; controller.navigate(folder) }
+            let browser = try #require(companion ? controller.companion?.browser : controller.browser)
+            for refresh in [false, true] {
+                if refresh {
+                    if companion { controller.companion?.navigate(folder, refresh: true) }
+                    else { controller.navigate(folder, refresh: true) }
+                }
+                let request = await source.next()
+                await request.deliver(finished: true)
+                request.finish()
+                await (companion ? controller.companion?.task : controller.listingTask)?.value
+                #expect(browser.desiredDetailsColumns["gitAuthorDetails"] == false)
+                #expect(browser.desiredDetailsColumns["gitDateDetails"] == true)
+                #expect(browser.desiredDetailsColumns["gitMessageDetails"] == false)
+                #expect(browser.desiredDetailsColumns["gitSHADetails"] == true)
+                #expect(browser.desiredDetailsWidths["gitAuthorDetails"] == 345)
+                #expect((record as NSDictionary).isEqual(to: fixture.record(folder)))
+                #expect(fixture.defaults.object(forKey: "column.gitAuthorDetails") == nil)
+                #expect(fixture.defaults.object(forKey: "column.gitDateDetails") == nil)
+                #expect(fixture.defaults.object(forKey: "column.gitMessageDetails") as? Bool == false)
+                #expect(fixture.defaults.object(forKey: "column.gitSHADetails") as? Int == 1)
+                for id in DetailsColumn.commitColumns {
+                    #expect(browser.table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == true)
+                }
+            }
+            #expect(fixture.commitGates.allSatisfy { $0.calls.isEmpty })
+        }
+    }
+
+    @Test func unavailablePromotionPreservesMissingFalseAndMalformedCommitDefaults() async throws {
+        try await withCommitColumnFixture { fixture in
+            fixture.defaults.set(false, forKey: "column.gitAuthorDetails")
+            fixture.defaults.set("false", forKey: "column.gitDateDetails")
+            let widths: [String: Any] = ["gitAuthorDetails": 321.0, "gitDateDetails": "opaque", "future": ["unit": "opaque"]]
+            fixture.defaults.set(widths, forKey: DetailsSizingColumn.defaultsKey)
+            let settings = ExplorerSettingsValues(defaults: fixture.defaults)
+            let visibility = Dictionary(uniqueKeysWithValues: DetailsColumn.commitColumns.map { ($0.rawValue, false) })
+            let changed = settings.promoteDetailsDefaults(visibility: visibility,
+                widths: Dictionary(uniqueKeysWithValues: DetailsColumn.commitColumns.map { ($0.rawValue, CGFloat(700)) }),
+                commitAvailable: false)
+            #expect(!changed.contains { $0.hasPrefix("column.git") })
+            #expect(fixture.defaults.object(forKey: "column.gitAuthorDetails") as? Bool == false)
+            #expect(fixture.defaults.object(forKey: "column.gitDateDetails") as? String == "false")
+            #expect(fixture.defaults.object(forKey: "column.gitMessageDetails") == nil)
+            #expect(fixture.defaults.object(forKey: "column.gitSHADetails") == nil)
+            #expect((widths as NSDictionary).isEqual(to: fixture.defaults.dictionary(forKey: DetailsSizingColumn.defaultsKey) ?? [:]))
+        }
+    }
+
     @Test(arguments: [false, true], ["icons", "gallery", "list", "columns", "scope", "home", "stop", "close"])
     func leavingEligibleSurfaceSuppressesLateDelivery(_ companion: Bool, _ transition: String) async throws {
         try await withCommitColumnFixture { fixture in
@@ -464,7 +546,6 @@ extension AppKitWindowTests.GitCommitColumnTests {
             await (companion ? controller.companion?.task : controller.listingTask)?.value
             let pane = companion ? controller.companion : nil
             let browser = pane?.browser ?? controller.browser
-            browser.editDetailsColumn(.gitAuthorDetails, visible: true)
             commitViewport(browser)
             let gate = fixture.commitGates[companion ? 1 : 0]
             let read = try await gate.next(), pending = browser.gitCommitDetails.task
@@ -491,7 +572,7 @@ extension AppKitWindowTests.GitCommitColumnTests {
     }
 
     @Test(arguments: DetailsColumn.commitColumns)
-    func settingsControlIsAlwaysAvailableAndDefaultOffInBothPanes(_ id: DetailsColumn) async throws {
+    func settingsControlDefaultsOnAndPersistsExplicitOffInBothPanes(_ id: DetailsColumn) async throws {
         try await withCommitColumnFixture { fixture in
             let controller = fixture.window()
             controller.openCompanion(.home)
@@ -501,13 +582,25 @@ extension AppKitWindowTests.GitCommitColumnTests {
             let titles: [DetailsColumn: String] = [.gitDateDetails: "Date Committed", .gitMessageDetails: "Commit Message",
                 .gitAuthorDetails: "Last Commit Author", .gitSHADetails: "Commit SHA"]
             let button = try #require(controls(content).compactMap { $0 as? NSButton }.first { $0.title == titles[id] })
-            #expect(button.state == .off)
+            #expect(button.state == .on)
             #expect(button.isEnabled)
+            #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
+            for browser in [controller.browser, try #require(controller.companion?.browser)] {
+                #expect(browser.desiredDetailsColumns[id.rawValue] == true)
+                #expect(browser.table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == true)
+            }
+            button.state = .off
+            NSApp.sendAction(try #require(button.action), to: button.target, from: button)
+            #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") as? Bool == false)
+            #expect(controller.browser.desiredDetailsColumns[id.rawValue] == false)
+            #expect(controller.companion?.browser.desiredDetailsColumns[id.rawValue] == false)
             button.state = .on
             NSApp.sendAction(try #require(button.action), to: button.target, from: button)
-            #expect(fixture.changedKeys == ["column.\(id.rawValue)"])
+            #expect(fixture.changedKeys == ["column.\(id.rawValue)", "column.\(id.rawValue)"])
             #expect(controller.browser.desiredDetailsColumns[id.rawValue] == true)
             #expect(controller.companion?.browser.desiredDetailsColumns[id.rawValue] == true)
+            #expect(controller.browser.table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == true)
+            #expect(controller.companion?.browser.table.tableColumn(withIdentifier: .init(id.rawValue))?.isHidden == true)
             #expect(fixture.commitGates.allSatisfy { $0.calls.isEmpty })
         }
     }
@@ -528,7 +621,7 @@ extension AppKitWindowTests.GitCommitColumnTests {
             await request.deliver(entries, finished: true); request.finish()
             await controller.listingTask?.value
             let browser = controller.browser
-            browser.editDetailsColumn(.gitAuthorDetails, visible: true)
+            #expect(DetailsColumn.commitColumns.allSatisfy { browser.desiredDetailsColumns[$0.rawValue] == true })
             commitViewport(browser)
             let read = try await fixture.commitGates[0].next(), task = browser.gitCommitDetails.task
             let rows = browser.table.rows(in: browser.table.visibleRect)
@@ -583,6 +676,10 @@ extension AppKitWindowTests.GitCommitColumnTests {
     @Test(arguments: [false, true], [DetailsColumn.gitDateDetails, .gitMessageDetails, .gitSHADetails])
     func independentlyEnabledFieldsShareOneReadAndCachedToggles(_ companion: Bool, _ enabled: DetailsColumn) async throws {
         try await withCommitColumnFixture { fixture in
+            for id in DetailsColumn.commitColumns {
+                fixture.defaults.set(false, forKey: "column.\(id.rawValue)")
+                UserDefaults.standard.set(false, forKey: "column.\(id.rawValue)")
+            }
             let listing = fixture.listing(), controller = fixture.window()
             let folder = fixture.root.appendingPathComponent("CommitRows")
             let entries = try fixture.entries(in: folder)

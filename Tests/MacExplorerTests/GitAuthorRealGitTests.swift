@@ -126,7 +126,7 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
         if let tooltip { #expect(cell.toolTip == tooltip) }
     }
 
-    @Test func actualGitFieldsShareReadsAndKeepAuthorDateSubjectAndFullSHA() async throws {
+    @Test func freshDefaultsShowActualGitFieldsInBothPanesWithSharedReads() async throws {
         try await withDetailsWidthFixture { fixture in
             let primary = try AuthorRepositoryFixture(root: fixture.folder("PrimaryFields"))
             let alphaDate = "2001-02-03T04:05:06+05:30"
@@ -138,8 +138,6 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             try Data("Untracked owned fixture".utf8).write(to: primary.root.appendingPathComponent("untracked.txt"))
             let secondary = try AuthorRepositoryFixture(root: fixture.folder("CompanionFields"))
             let gamma = try secondary.commit("gamma.txt", author: "David Companion", date: "2015-08-09T10:11:12+00:00", subject: "Independent subject")
-            fixture.defaults.set(true, forKey: "column.gitAuthorDetails")
-            UserDefaults.standard.set(true, forKey: "column.gitAuthorDetails")
             var probes: [CommitFieldReadProbe] = []
             let factory: GitCommitDetails.Factory = {
                 let probe = CommitFieldReadProbe(), repository = GitRepository()
@@ -150,6 +148,10 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
                 }, debounce: {})
             }
             let controller = fixture.window(commitFactory: factory)
+            for id in DetailsColumn.commitColumns {
+                #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
+                #expect(UserDefaults.standard.object(forKey: "column.\(id.rawValue)") == nil)
+            }
             controller.showWindow(nil)
             controller.navigate(primary.root)
             if let listing = controller.listingTask { await listing.value }
@@ -157,15 +159,20 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             #expect(probes.count == 1)
             let initial = await probes[0].reads
             #expect(initial.count == 1)
-            let ids: [DetailsColumn] = [.gitDateDetails, .gitMessageDetails, .gitSHADetails]
             controller.browser.select(urls: [primary.root.appendingPathComponent("beta.txt")])
             let selection = controller.browser.selected.map(\.url), history = controller.history
-            for id in ids { controller.browser.editDetailsColumn(id, visible: true) }
+            for id in DetailsColumn.commitColumns {
+                #expect(controller.browser.desiredDetailsColumns[id.rawValue] == true)
+                let column = try #require(controller.browser.table.tableColumn(withIdentifier: .init(id.rawValue)))
+                #expect(!column.isHidden)
+                #expect(column.sortDescriptorPrototype == nil)
+            }
             await settle(controller.browser)
             let afterEnable = await probes[0].reads
             #expect(afterEnable.count == 1)
             let formatter = controller.browser.detailsPresentation().dateFormatter
             let expectedDate = formatter.string(from: try #require(ISO8601DateFormatter().date(from: alphaDate)))
+            try assertAuthor("Alice Original", name: "alpha.txt", browser: controller.browser)
             try assertCommitCell(expectedDate, name: "alpha.txt", columnID: .gitDateDetails, browser: controller.browser)
             try assertCommitCell(alphaSubject, name: "alpha.txt", columnID: .gitMessageDetails, tooltip: alphaSubject, browser: controller.browser)
             try assertCommitCell(String(alpha.prefix(7)), name: "alpha.txt", columnID: .gitSHADetails, tooltip: alpha, browser: controller.browser)
@@ -187,8 +194,17 @@ extension AppKitWindowTests.GitAuthorRealGitTests {
             if let listing = pane.task { await listing.value }
             await settle(pane.browser)
             #expect(probes.count == 2)
-            for id in ids { pane.browser.editDetailsColumn(id, visible: true) }
+            for id in DetailsColumn.commitColumns {
+                #expect(pane.browser.desiredDetailsColumns[id.rawValue] == true)
+                let column = try #require(pane.browser.table.tableColumn(withIdentifier: .init(id.rawValue)))
+                #expect(!column.isHidden)
+                #expect(column.sortDescriptorPrototype == nil)
+                #expect(fixture.defaults.object(forKey: "column.\(id.rawValue)") == nil)
+            }
             await settle(pane.browser)
+            try assertAuthor("David Companion", name: "gamma.txt", browser: pane.browser)
+            let gammaDate = try #require(ISO8601DateFormatter().date(from: "2015-08-09T10:11:12+00:00"))
+            try assertCommitCell(pane.browser.detailsPresentation().dateFormatter.string(from: gammaDate), name: "gamma.txt", columnID: .gitDateDetails, browser: pane.browser)
             try assertCommitCell("Independent subject", name: "gamma.txt", columnID: .gitMessageDetails, browser: pane.browser)
             try assertCommitCell(String(gamma.prefix(7)), name: "gamma.txt", columnID: .gitSHADetails, tooltip: gamma, browser: pane.browser)
             let companionReads = await probes[1].reads

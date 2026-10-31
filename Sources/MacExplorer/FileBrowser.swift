@@ -20,7 +20,7 @@ enum DetailsColumn: String, CaseIterable {
 
     static let commitColumns: [Self] = [.gitDateDetails, .gitMessageDetails, .gitAuthorDetails, .gitSHADetails]
     var isCommit: Bool { Self.commitColumns.contains(self) }
-    var defaultVisible: Bool { self != .created && self != .git && !isCommit }
+    var defaultVisible: Bool { self != .created && self != .git }
 }
 
 @MainActor
