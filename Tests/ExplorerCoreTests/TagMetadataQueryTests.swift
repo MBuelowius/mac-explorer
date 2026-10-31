@@ -1295,7 +1295,7 @@ func scopedTagGatheringExpiryCapturesCurrentBelowCapSnapshot(empty: Bool) async 
     #expect(result.candidateMetadataReadCount == (empty ? 0 : 2))
     #expect(result.duplicateURLCount == (empty ? 0 : 1))
     #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
-    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    #expect(deadline.tasks.allSatisfy { $0.isCancelled })
     deadline.expire()
     source.emitLate(.finishedGathering)
     #expect(source.snapshots == 1 && source.stops == 1)
@@ -1344,7 +1344,7 @@ func scopedTagGatheringExpiryCapturesCurrentBelowCapSnapshot(empty: Bool) async 
     source.emit(.finishedGathering)
     await inspection.waitUntilReached()
     let worker = query.pendingMetadataWork
-    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    #expect(deadline.tasks.allSatisfy { $0.isCancelled })
     deadline.expire()
     source.emitLate(.gatheringProgress)
     #expect(source.snapshots == 1)
@@ -1382,7 +1382,7 @@ func scopedTagGatheringDeadlineCleanupRejectsLateExpiry(_ exit: String) async th
     if exit != "startFailure" { deadline.expire() }
     source.emitLate(.finishedGathering)
     #expect(source.snapshots == snapshots && source.stops == 1 && source.observerCount == 0)
-    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    #expect(deadline.tasks.allSatisfy { $0.isCancelled })
     if exit == "startFailure" {
         #expect(deadline.durations.isEmpty)
         if case .failure(let error) = outcome { #expect(error as? TagMetadataQuery.Failure == .startFailed) }
@@ -1423,7 +1423,7 @@ func scopedTagGatheringExpiryDuringSnapshotDefersCaptureAndRejectsReentrantFinis
     let result = try await task.value
     #expect(result.completion == .gatheringTimedOut && result.urls == [url])
     #expect(source.snapshots == (secondSnapshot ? 3 : 2) && source.stops == 1)
-    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    #expect(deadline.tasks.allSatisfy { $0.isCancelled })
 }
 
 @Test @MainActor func scopedTagNativeGatheringExpiryStopsBeforeReadingRetainedResults() async throws {
@@ -1471,7 +1471,7 @@ func scopedTagGatheringExpirySnapshotCancellationOrOwnerReleaseWins(releaseOwner
     if releaseOwner { #expect(weakOwner == nil) }
     #expect(metadata.state.withLock { $0.tagReads.isEmpty })
     #expect(source.snapshots == 1 && source.stops == 1 && source.observerCount == 0)
-    #expect(deadline.tasks.allSatisfy(\.isCancelled))
+    #expect(deadline.tasks.allSatisfy { $0.isCancelled })
     owner?.cancel()
 }
 

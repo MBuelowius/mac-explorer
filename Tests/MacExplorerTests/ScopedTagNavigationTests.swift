@@ -365,7 +365,7 @@ struct ScopedTagNavigationTests {
                 #expect(replacement.snapshotLimits == [10_000])
             }
             #expect(durations == Array(repeating: .seconds(15), count: 4))
-            #expect(deadlines.allSatisfy(\.isCancelled))
+            #expect(deadlines.allSatisfy { $0.isCancelled })
             #expect(metadata.state.withLock { $0.tagReads.isEmpty })
         } catch { await drain(); throw error }
         await drain()
