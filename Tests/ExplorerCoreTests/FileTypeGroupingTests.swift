@@ -58,15 +58,18 @@ struct FileTypeGroupingTests {
 
     @Test(arguments: [true, false])
     func groupDirectionPreservesIndependentItemOrder(_ itemAscending: Bool) throws {
-        let entries = [typeSnapshot("beta10.txt"), typeSnapshot("beta2.txt"), typeSnapshot("alpha.md")]
+        let entries = [typeSnapshot("beta10.txt"), typeSnapshot("beta2.txt"),
+                       typeSnapshot("alpha.md", kind: "Archive"), typeSnapshot("zeta.pdf", kind: "Zoo"),
+                       typeSnapshot("directory.txt", kind: "Folder", directory: true)]
         var options = BrowseOptions()
         options.sort = .name
         options.ascending = itemAscending
         let arranged = options.arrange(entries)
         let ascending = FileGrouping.kind.sections(in: arranged)
         let descending = FileGrouping.kind.sections(in: arranged, direction: .descending)
-        #expect(ascending.map(\.id) == [".md", ".txt"])
+        #expect(ascending.map(\.id) == ["Folder", ".md", ".txt", ".pdf"])
         #expect(descending == Array(ascending.reversed()))
+        #expect(descending.last?.id == "Folder")
         let text = try #require(ascending.first { $0.id == ".txt" })
         #expect(text.indexes.map { arranged[$0].name } ==
                 (itemAscending ? ["beta2.txt", "beta10.txt"] : ["beta10.txt", "beta2.txt"]))

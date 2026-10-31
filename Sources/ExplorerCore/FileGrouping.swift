@@ -96,6 +96,11 @@ public enum FileGrouping: String, CaseIterable, Codable, Sendable {
             }
         case .kind, .tags:
             keys = groups.keys.sorted {
+                if self == .kind {
+                    let leftDirectory = groups[$0]![0].isDirectory
+                    let rightDirectory = groups[$1]![0].isDirectory
+                    if leftDirectory != rightDirectory { return leftDirectory }
+                }
                 let left = titlesByKey[$0]!, right = titlesByKey[$1]!
                 let comparison = left.localizedStandardCompare(right)
                 if comparison == .orderedSame { return left == right ? $0 < $1 : left < right }
