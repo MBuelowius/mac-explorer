@@ -58,9 +58,11 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     }
     private var generation = UUID()
     private var acceptedListingGeneration: UUID?
+    private var pendingListingRequest: (token: UUID, destination: URL)?
     private(set) var history = NavigationHistory()
     private var hasLocation = false
     var location: URL? { history.current }
+    var hasPendingListingRequest: Bool { pendingListingRequest != nil }
     var canEditDetailsColumns: Bool { !isClosed && !stopped && location != nil }
     var route: NavigationHistory.Location { history.location }
     var canGoBack: Bool { history.canGoBack }
@@ -93,8 +95,9 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         browser.captureDetailsTagActivation = { [weak self] folder, listing in
             guard let self, self.canActivateDetailsTag(folder: folder, listing: listing) else { return nil }
             let identity = self.navigationIdentity
+            let epoch = self.browser.detailsTagActionEpoch
             return { [weak self] tag in
-                guard let self, self.navigationIdentity == identity,
+                guard let self, self.navigationIdentity == identity, self.browser.detailsTagActionEpoch == epoch,
                       self.canActivateDetailsTag(folder: folder, listing: listing),
                       let scope = try? ScopedTagLocation(tag: tag.name, roots: [folder]) else { return }
                 self.navigate(.scopedTag(scope))
@@ -236,6 +239,10 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         if let scope = route.scopedTag { scopedTagSearch.unavailable(scope, reason: "Search stopped because another location was requested.") }
         else { scopedTagSearch.stop() }
         address.cancelPendingWork()
+        let retainedWindow = view.window
+        let retainedFolder = location
+        let retainedListing = acceptedListingGeneration
+        let retainedRowsAreCurrent = browser.retainedDetailsTagRowsAreCurrent(listing: retainedListing)
         let token = beginListingRequest(for: url)
         let restoreColumns = location?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
         var requestedOptions = options
@@ -249,9 +256,22 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         let requested = requestedOptions
         browser.status.stringValue = "Loading…"
         let readDirectory = readDirectory
-        task = Task { [weak self] in
+        task = Task { [weak self, weak retainedWindow] in
+            let recoverRetainedActions = { [weak self, weak retainedWindow] in
+                guard let self, self.generation == token,
+                      self.pendingListingRequest?.token == token else { return }
+                self.pendingListingRequest = nil
+                guard !self.isClosed, !self.stopped, self.isDetailsTagOwnerCurrent(),
+                      let retainedWindow, self.view.window === retainedWindow,
+                      let retainedFolder, let retainedListing,
+                      self.acceptedListingGeneration == retainedListing, retainedListing != token,
+                      self.route == .folder(retainedFolder), retainedRowsAreCurrent() else { return }
+                self.browser.acceptDetailsTagActions()
+                self.browser.rebindVisibleDetailsTagActions()
+            }
             let finishCancellation = { [weak self] in
                 guard let self, self.generation == token, !self.isClosed, !self.stopped else { return }
+                recoverRetainedActions()
                 self.browser.resumeAcceptedCommitPresentation()
                 self.gitNavigationPending = false
                 self.pendingFolder = nil
@@ -273,6 +293,8 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
                         if firstSnapshot {
+                            self.pendingListingRequest = nil
+                            self.browser.acceptDetailsTagActions()
                             let folder = url.standardizedFileURL
                             if self.acceptedGitFolder != folder {
                                 self.gitSnapshot = nil
@@ -325,6 +347,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                     return
                 }
                 guard let self, self.generation == token, !self.isClosed, !self.stopped, !Task.isCancelled else { return }
+                recoverRetainedActions()
                 self.browser.resumeAcceptedCommitPresentation()
                 self.gitNavigationPending = false
                 self.pendingFolder = nil
@@ -377,17 +400,20 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
             watcher = nil
         }
         task?.cancel()
+        browser.revokeDetailsTagActions()
         generation = UUID()
+        pendingListingRequest = (generation, url.standardizedFileURL)
         return generation
     }
 
     func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
-        !isClosed && !stopped && isDetailsTagOwnerCurrent() && pendingFolder == nil && generation == listing && acceptedListingGeneration == listing &&
+        !isClosed && !stopped && isDetailsTagOwnerCurrent() && pendingListingRequest == nil &&
+            browser.detailsTagActionEpoch != nil && acceptedListingGeneration == listing &&
             route == .folder(folder) && browser.acceptedColumnFolder == folder &&
             !browser.isSuspended && !browser.showingHome && !browser.acceptedSearchResults
     }
 
-    func stop() { invalidateGitRequest(); pendingFolder = nil; browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
+    func stop() { invalidateGitRequest(); pendingFolder = nil; browser.gitCommitDetails.stop(); browser.revokeAutomaticDetailsFitListing(); stopped = true; navigationIdentity = UUID(); scopedTagSearch.stop(); task?.cancel(); browser.revokeDetailsTagActions(); pendingListingRequest = nil; generation = UUID(); watcherGeneration = UUID(); watcherLocation = nil; watcher?.cancel(); watcher = nil; address.cancelPendingWork() }
 
     private func invalidateGitRequest() {
         gitRequestIdentity = UUID()
@@ -464,11 +490,11 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
                 ? "A selected search folder’s volume is unavailable. Reconnect it before refreshing."
                 : "A volume changed. Refresh to revalidate the selected search folders."
             scopedTagSearch.unavailable(scope, reason: reason)
-        } else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true { stop() }
+        } else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true { stop() }
     }
     func volumeRemoved(_ url: URL) {
         if route.scopedTag != nil { releaseVolume(url) }
-        else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) }
+        else if location?.isWithin(url) == true || pendingFolder?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true { navigate(FileManager.default.homeDirectoryForCurrentUser) }
     }
     func focusSearch() { guard location != nil else { return }; view.window?.makeFirstResponder(search); activate?() }
     func controlTextDidBeginEditing(_ notification: Notification) { activate?() }

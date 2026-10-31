@@ -75,6 +75,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         let secondary = secondaryIsActive
         let pane = secondary ? companion : nil
         let owner = commandBrowser
+        guard let epoch = owner.detailsTagActionEpoch,
+              (secondary ? pane?.hasPendingListingRequest == false : pendingListingRequest == nil) else { return nil }
         let navigation = commandIdentity
         let urls = commandSelection.map(\.url)
         let windowID = id
@@ -83,14 +85,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             isCurrent: { [weak self, weak pane, weak owner, weak originatingWindow] in
                 guard let self, let owner, let originatingWindow, self.window === originatingWindow,
                       !self.isClosed, self.id == windowID,
-                      !owner.isSuspended, !owner.showingHome,
+                      owner.detailsTagActionEpoch == epoch, !owner.isSuspended, !owner.showingHome,
                       owner.selected.map(\.url) == urls else { return false }
                 if secondary {
                     guard let pane, self.companion === pane, !pane.isClosed else { return false }
-                    return pane.navigationIdentity == navigation && pane.route == .folder(root) && pane.canEditDetailsColumns
+                    return !pane.hasPendingListingRequest && pane.navigationIdentity == navigation && pane.route == .folder(root) && pane.canEditDetailsColumns
                 }
                 return self.browser === owner && self.navigationIdentity == navigation &&
-                    self.history.location == .folder(root) && self.pendingLocation == nil
+                    self.history.location == .folder(root) && self.pendingListingRequest == nil
             })
     }
 
@@ -108,6 +110,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         guard eligible(), let originatingWindow = window else { return nil }
         let navigation = pane?.navigationIdentity ?? navigationIdentity
+        let epoch = owner.detailsTagActionEpoch
         let windowID = id
         return { [weak self, weak pane, weak owner, weak originatingWindow] request in
             guard let self, let owner, let originatingWindow else { return }
@@ -118,7 +121,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 excludedRoots: self.application.cloudDrives.map(\.url), isCurrent: { [weak self, weak pane, weak owner, weak originatingWindow] in
                     guard let self, let owner, let originatingWindow,
                           self.window === originatingWindow, owner.view.window === originatingWindow, self.id == windowID,
-                          eligible(), request.isCurrent(), owner.selected.map(\.url) == selection else { return false }
+                          owner.detailsTagActionEpoch == epoch, eligible(), request.isCurrent(), owner.selected.map(\.url) == selection else { return false }
                     return (secondary ? pane?.navigationIdentity : self.navigationIdentity) == navigation
                 })
             guard origin.isCurrent() else { return }
@@ -268,6 +271,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var searchTask: Task<Void, Never>?
     private var generation = UUID()
     private var acceptedListingGeneration: UUID?
+    private var pendingListingRequest: (token: UUID, destination: URL)?
     private var watcher: (any DispatchSourceFileSystemObject)?
     private var watcherGeneration = UUID()
     private var watcherLocation: URL?
@@ -363,8 +367,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.captureDetailsTagActivation = { [weak self] folder, listing in
             guard let self, self.canActivateDetailsTag(folder: folder, listing: listing) else { return nil }
             let identity = self.navigationIdentity
+            let epoch = self.browser.detailsTagActionEpoch
             return { [weak self] tag in
-                guard let self, self.navigationIdentity == identity,
+                guard let self, self.navigationIdentity == identity, self.browser.detailsTagActionEpoch == epoch,
                       self.canActivateDetailsTag(folder: folder, listing: listing),
                       let scope = try? ScopedTagLocation(tag: tag.name, roots: [folder]) else { return }
                 self.navigate(.scopedTag(scope))
@@ -760,6 +765,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             rememberFolderLayout()
             requestedLayout = folderLayout(for: url)
         } else { requestedLayout = nil }
+        let retainedWindow = window
+        let retainedFolder = history.current
+        let retainedListing = acceptedListingGeneration
+        let retainedRowsAreCurrent = browser.retainedDetailsTagRowsAreCurrent(listing: retainedListing)
         let token = beginListingRequest(for: url)
         let restoreColumns = history.current?.standardizedFileURL != url.standardizedFileURL || browser.acceptedColumnFolder == nil
         var requestedOptions = options
@@ -778,9 +787,22 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.status.stringValue = "Loading \(url.lastPathComponent)…"
         let requested = requestedOptions
         let readDirectory = readDirectory
-        listingTask = Task { [weak self] in
+        listingTask = Task { [weak self, weak retainedWindow] in
+            let recoverRetainedActions = { [weak self, weak retainedWindow] in
+                guard let self, self.generation == token,
+                      self.pendingListingRequest?.token == token else { return }
+                self.pendingListingRequest = nil
+                self.pendingLocation = nil
+                guard !self.isClosed, let retainedWindow, self.window === retainedWindow,
+                      let retainedFolder, let retainedListing,
+                      self.acceptedListingGeneration == retainedListing, retainedListing != token,
+                      self.history.location == .folder(retainedFolder), retainedRowsAreCurrent() else { return }
+                self.browser.acceptDetailsTagActions()
+                self.browser.rebindVisibleDetailsTagActions()
+            }
             let finishCancellation = { [weak self] in
                 guard let self, self.generation == token, !self.isClosed else { return }
+                recoverRetainedActions()
                 self.browser.resumeAcceptedCommitPresentation()
                 let acceptedRequest = self.acceptedListingGeneration == token
                 if acceptedRequest && self.loading { self.cancelledPartialListing = true }
@@ -804,6 +826,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         let firstSnapshot = self.acceptedListingGeneration != token
                         self.acceptedListingGeneration = token
                         if firstSnapshot {
+                            self.pendingListingRequest = nil
+                            self.browser.acceptDetailsTagActions()
                             self.cancelledPartialListing = false
                             self.browser.acceptDetailsSearchContext(requested)
                         }
@@ -873,6 +897,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                     return
                 }
                 guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
+                recoverRetainedActions()
                 self.browser.resumeAcceptedCommitPresentation()
                 self.loading = false
                 if let retained = self.history.current,
@@ -899,6 +924,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.resumeFolderSurface()
         listingTask?.cancel()
         searchTask?.cancel()
+        browser.revokeDetailsTagActions()
+        pendingListingRequest = nil
         generation = UUID()
         watcher?.cancel()
         watcher = nil
@@ -939,6 +966,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             navigationIdentity = UUID()
             listingTask?.cancel()
             searchTask?.cancel()
+            browser.revokeDetailsTagActions()
+            pendingListingRequest = nil
             generation = UUID()
             acceptedListingGeneration = nil
             watcherGeneration = UUID()
@@ -1049,11 +1078,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 : "A volume changed. Refresh to revalidate the selected search folders."
             scopedTagSearch.unavailable(scope, reason: reason)
         }
-        if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
+        if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true {
             browser.gitCommitDetails.stop()
             browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
+            browser.revokeDetailsTagActions()
+            pendingListingRequest = nil
             generation = UUID()
             watcher?.cancel()
             watcher = nil
@@ -1071,7 +1102,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func volumeRemoved(_ url: URL) {
         if history.location.scopedTag != nil { releaseVolume(url) }
         companion?.volumeRemoved(url)
-        if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true { showHome() }
+        if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true || pendingListingRequest?.destination.isWithin(url) == true { showHome() }
     }
 
     func resumeVolume(_ url: URL) {
@@ -1118,7 +1149,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             watcher = nil
         }
         listingTask?.cancel()
+        browser.revokeDetailsTagActions()
         generation = UUID()
+        pendingListingRequest = (generation, url.standardizedFileURL)
         return generation
     }
 
@@ -1206,7 +1239,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     private func canActivateDetailsTag(folder: URL, listing: UUID) -> Bool {
-        !isClosed && pendingLocation == nil && generation == listing && acceptedListingGeneration == listing &&
+        !isClosed && pendingListingRequest == nil && browser.detailsTagActionEpoch != nil &&
+            acceptedListingGeneration == listing &&
             history.location == .folder(folder) && browser.acceptedColumnFolder == folder &&
             !browser.isSuspended && !browser.showingHome && !browser.acceptedSearchResults
     }
@@ -2166,6 +2200,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         companion?.closePane()
         headerTabs.stopTracking()
         listingTask?.cancel()
+        browser.revokeDetailsTagActions()
+        pendingListingRequest = nil
         generation = UUID()
         watcherGeneration = UUID()
         watcherLocation = nil

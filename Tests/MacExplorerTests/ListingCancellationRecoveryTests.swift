@@ -1,7 +1,83 @@
 import AppKit
+import Darwin
+import Synchronization
 import Testing
 @testable import ExplorerCore
 @testable import MacExplorer
+
+private actor RetainedTagBarrier {
+    private var arrived = false
+    private var released = false
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        arrived = true
+        arrival?.resume(); arrival = nil
+        if !released { await withCheckedContinuation { releaseWaiter = $0 } }
+    }
+    func wait() async {
+        if !arrived { await withCheckedContinuation { arrival = $0 } }
+    }
+    func release() {
+        released = true
+        releaseWaiter?.resume(); releaseWaiter = nil
+    }
+}
+
+private final class RetainedTagMemory: Sendable {
+    struct State: Sendable {
+        var raw: [URL: FileTags.RawAttribute] = [:]
+        var descriptors: [Int32: URL] = [:]
+        var nextFD: Int32 = 10
+        var writes: [URL] = []
+        var preparations = 0
+        var pauseMutation = false
+        var pausePreparation = false
+    }
+    let state = Mutex(State())
+    let mutation = RetainedTagBarrier()
+    let preparation = RetainedTagBarrier()
+
+    var engine: TagMutationEngine {
+        let status = TagMutationIO.Status(identity: .init(device: 1, inode: 10, type: UInt16(S_IFREG),
+            birthSeconds: 1, birthNanoseconds: 0, generation: 1), links: 1)
+        return TagMutationEngine(policy: TagMetadataReadPolicy(location: { _ in
+            if self.state.withLock({ $0.pauseMutation }) { await self.mutation.pause() }
+            return .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false)
+        }, physicalURL: { $0 }, tagNames: { _ in
+            Issue.record("Tag actions must use descriptor preparation")
+            throw TagMutationFailure.unavailableMetadata
+        }), io: TagMutationIO(open: { url in
+            self.state.withLock { state in
+                let fd = state.nextFD
+                state.nextFD += 1
+                state.descriptors[fd] = url
+                return fd
+            }
+        }, close: { fd in self.state.withLock { _ = $0.descriptors.removeValue(forKey: fd) } },
+        status: { _ in status }, pathStatus: { _ in status }, read: { fd in
+            self.state.withLock { $0.raw[$0.descriptors[fd]!] ?? .absent }
+        }, write: { fd, _, raw in
+            self.state.withLock { state in
+                let url = state.descriptors[fd]!
+                state.raw[url] = raw
+                state.writes.append(url)
+            }
+        }), recognizedRoots: [])
+    }
+
+    func strings(_ url: URL) throws -> [String] {
+        guard case .present(let data) = state.withLock({ $0.raw[url] ?? .absent }) else { return [] }
+        return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String])
+    }
+
+    func seed(_ url: URL) throws {
+        let raw = FileTags.RawAttribute.present(try PropertyListSerialization.data(
+            fromPropertyList: ["Retained\n4", "Keep\n2"], format: .binary, options: 0))
+        state.withLock { $0.raw[url] = raw }
+    }
+}
 
 @MainActor
 private final class ListingCancellationFixture {
@@ -9,6 +85,7 @@ private final class ListingCancellationFixture {
     let defaults: UserDefaults
     let application: ExplorerApp
     let reader = ControlledWidthListing()
+    let tags = RetainedTagMemory()
     private(set) var reads = 0
     private let suite: String
     private let previousDelegate: (any NSApplicationDelegate)?
@@ -37,25 +114,43 @@ private final class ListingCancellationFixture {
             UserDefaults.standard.set(value, forKey: key)
             defaults.set(value, forKey: key)
         }
-        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")))
+        let tags = tags
+        let engine = tags.engine
+        application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json"), tagEngine: engine),
+            tagEngine: engine, prepareTagEdit: { urls, roots, exclusions in
+                tags.state.withLock { $0.preparations += 1 }
+                let scope = try await engine.captureScope(roots: roots, excludedRoots: exclusions)
+                var snapshots: [FileTags.Snapshot] = []
+                for url in urls { snapshots.append(try await engine.snapshot(url, in: scope)) }
+                if tags.state.withLock({ $0.pausePreparation }) { await tags.preparation.pause() }
+                return TagEditSession(scope: scope, snapshots: snapshots)
+            })
         NSApp.delegate = application
-        if primary {
-            let controller = ExplorerWindow(layoutDefaults: defaults, gitReader: { _ in nil }, standardLocations: { [] })
-            self.controller = controller
-            controller.window?.isReleasedWhenClosed = false
-            controller.readDirectory = operation
-            controller.address.readFolders = { _, _ in [] }
-            application.controllers = [controller]
-        } else {
-            let pane = CompanionPane(standardLocations: { [] })
+        let queryFactory: ScopedTagSearchController.QueryFactory = {
+            TagMetadataQuery(source: UnavailableWidthTagSource(), policy: TagMetadataReadPolicy(
+                location: { _ in .init(isDirectory: true, isLocalVolume: true, isUbiquitous: false, isSymbolicLink: false) },
+                physicalURL: { $0 }, tagNames: { _ in [] }))
+        }
+        let controller = ExplorerWindow(layoutDefaults: defaults, gitReader: { _ in nil },
+            commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }, debounce: {}) },
+            standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+        self.controller = controller
+        controller.window?.isReleasedWhenClosed = false
+        controller.readDirectory = operation
+        controller.address.readFolders = { _, _ in [] }
+        controller.fileCommandSheet = { [weak self] _, _, completion in
+            self?.errors += 1
+            completion(.alertFirstButtonReturn)
+        }
+        application.controllers = [controller]
+        if !primary {
+            controller.openCompanion(.home, readDirectory: operation)
+            let pane = try #require(controller.companion)
             self.pane = pane
-            pane.readDirectory = operation
             pane.address.readFolders = { _, _ in [] }
-            pane.gitReader = { _ in nil }
-            pane.isDetailsTagOwnerCurrent = { true }
-            pane.columnSettings = { [defaults] in ExplorerSettingsValues(defaults: defaults) }
             pane.reportError = { [weak self] _ in self?.errors += 1 }
         }
+        controller.secondaryIsActive = !primary
     }
 
     private var operation: DirectoryReadOperation {
@@ -90,6 +185,51 @@ private final class ListingCancellationFixture {
         return try capture()
     }
 
+    func cell() throws -> DetailsTagCell {
+        controller?.window?.contentView?.layoutSubtreeIfNeeded()
+        let table = browser.table
+        let column = try #require(table.tableColumns.firstIndex { $0.identifier.rawValue == "tags" })
+        table.scrollRowToVisible(0)
+        table.layoutSubtreeIfNeeded()
+        let cell = try #require(table.view(atColumn: column, row: 0, makeIfNecessary: true) as? DetailsTagCell)
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.window === controller?.window)
+        #expect(table.row(for: cell) == 0)
+        return cell
+    }
+
+    func buttons(_ cell: DetailsTagCell) throws -> (activate: NSButton, remove: NSButton) {
+        let activate = try #require(cell.subviews.first as? NSButton)
+        activate.layoutSubtreeIfNeeded()
+        let remove = try #require(activate.subviews.compactMap { $0 as? NSButton }.first)
+        return (activate, remove)
+    }
+
+    func deliver(_ button: NSButton) throws {
+        let action = try #require(button.action)
+        #expect(button.sendAction(action, to: button.target))
+    }
+
+    func terminate(_ task: Task<Void, Never>, _ request: ControlledWidthListing.Request, outcome: Int) async {
+        if outcome < 3 { task.cancel() }
+        switch outcome {
+        case 1, 5: request.finish()
+        case 2, 4: request.finish(POSIXError(.EIO))
+        default: request.finish(CancellationError())
+        }
+        await task.value
+    }
+
+    func completeActionRefresh() async throws {
+        try #require(browser.detailsTagActionEpoch == nil)
+        let request = await reader.next()
+        let task = try capture()
+        await request.deliver(browser.entries, finished: true)
+        request.finish()
+        await task.value
+        await controller?.drainTagPreparation()
+    }
+
     func metadataActivationAvailable() -> Bool {
         let capture = browser.captureDetailsTagActivation
         var admitted = false
@@ -115,7 +255,7 @@ private final class ListingCancellationFixture {
         return FileEntry(url: url, id: url.path, name: name, isDirectory: false, isPackage: false,
                          isSymbolicLink: false, isPlaceholder: false, size: 12,
                          modified: Date(timeIntervalSince1970: 100), created: Date(timeIntervalSince1970: 50),
-                         kind: "Text", typeIdentifier: "public.plain-text", tags: [])
+                         kind: "Text", typeIdentifier: "public.plain-text", tags: [FileTag("Retained", color: 4)])
     }
 
     func accept(_ folder: URL) async throws {
@@ -125,6 +265,9 @@ private final class ListingCancellationFixture {
         request.finish()
         await task.value
         await (pane?.gitTask ?? controller?.gitTask)?.value
+        try tags.seed(folder.appendingPathComponent("retained.txt"))
+        browser.editDetailsColumn(.tags, visible: true)
+        browser.acceptDetailsWidths(["tags": 600])
         browser.select(urls: [folder.appendingPathComponent("retained.txt")])
         browser.iconSize = 80
         browser.groupDirection = .ascending
@@ -142,13 +285,36 @@ private final class ListingCancellationFixture {
         NSApp.delegate = application
         tasks += [pane?.task, controller?.listingTask, pane?.gitTask, controller?.gitTask].compactMap { $0 }
         tasks += Array(address.folderTasks.values)
+        let panes = [pane, controller?.companion].compactMap { $0 }
+        for pane in panes {
+            tasks += [pane.task, pane.gitTask, pane.browser.detailsFitTask, pane.browser.automaticDetailsFitTask].compactMap { $0 }
+            tasks += Array(pane.address.folderTasks.values)
+        }
+        let searches = [controller?.scopedTagSearch].compactMap { $0 } + panes.map(\.scopedTagSearch)
+        let queries = searches.compactMap(\.queryTask)
+        tasks += searches.compactMap(\.deliveryTask)
+        tasks += [browser.detailsFitTask, browser.automaticDetailsFitTask].compactMap { $0 }
+        controller?.cancelTagPreparation()
+        application.operationTask?.cancel()
         stop()
-        pane?.closePane()
+        for pane in panes { pane.closePane() }
         address.cancelPendingWork()
         controller?.headerTabs.stopTracking()
         for task in tasks { task.cancel() }
         reader.cancelAll()
+        await tags.preparation.release()
+        await tags.mutation.release()
         for task in tasks { await task.value }
+        await application.operationTask?.value
+        await controller?.drainTagPreparation()
+        await controller?.browser.gitCommitDetails.shutdown()
+        for pane in panes {
+            await pane.drainGitStatus()
+            await pane.browser.gitCommitDetails.shutdown()
+        }
+        if controller?.companion != nil { controller?.toggleDualPane(nil) }
+        for query in queries { _ = await query.result }
+        #expect(tags.state.withLock { $0.descriptors.isEmpty })
         if let controller {
             for sheet in controller.window?.sheets ?? [] { controller.window?.endSheet(sheet) }
             controller.window?.delegate = nil
@@ -224,6 +390,274 @@ private func withListingCancellationFixture(primary: Bool,
 extension AppKitWindowTests {
     @Suite(.timeLimit(.minutes(1))) @MainActor
     struct ListingCancellationRecoveryTests {
+        @Test(arguments: [true, false], Array(0..<20))
+        func recoveredNativeActionsUseNewEpochWithoutReplacingRows(primary: Bool, scenario: Int) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let oldCell = try fixture.cell()
+                let old = try fixture.buttons(oldCell)
+                let oldOrigin = try #require(owner.captureTagEditOrigin())
+                let oldEpoch = try #require(fixture.browser.detailsTagActionEpoch)
+                let retained = CancellationRetainedState(fixture)
+                var selections = 0
+                let selectionChanged = fixture.browser.selectionChanged
+                fixture.browser.selectionChanged = { entries in selections += 1; selectionChanged?(entries) }
+                let task = try fixture.navigate(fixture.root.appendingPathComponent("pending"))
+                let request = await fixture.reader.next()
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(owner.captureTagEditOrigin() == nil)
+                try fixture.deliver(old.activate)
+                try fixture.deliver(old.remove)
+                let pendingAdd = NSMenuItem()
+                pendingAdd.representedObject = FileTag("Pending")
+                owner.toggleTag(pendingAdd)
+                owner.editTags(nil)
+                #expect(fixture.tags.state.withLock { $0.preparations } == 0)
+                await fixture.terminate(task, request, outcome: scenario / 4)
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.reads == 2 && selections == 0)
+                #expect(fixture.browser.detailsTagActionEpoch != nil)
+                #expect(fixture.browser.detailsTagActionEpoch != oldEpoch)
+                #expect(!oldOrigin.isCurrent())
+                let freshOrigin = try #require(owner.captureTagEditOrigin())
+                #expect(freshOrigin.isCurrent())
+                let freshCell = try fixture.cell()
+                #expect(freshCell === oldCell)
+                let fresh = try fixture.buttons(freshCell)
+                #expect(fresh.activate !== old.activate && fresh.remove !== old.remove)
+                try fixture.deliver(old.activate)
+                try fixture.deliver(old.remove)
+                #expect(fixture.history.location == .folder(fixture.root))
+                #expect(fixture.tags.state.withLock { $0.preparations } == 0)
+                #expect(fixture.reads == 2)
+                switch scenario % 4 {
+                case 0:
+                    try fixture.deliver(fresh.activate)
+                    let scope = try ScopedTagLocation(tag: "Retained", roots: [fixture.root])
+                    #expect(fixture.history.location == .scopedTag(scope))
+                    #expect(fixture.reads == 2)
+                case 1:
+                    let menu = NSMenuItem()
+                    menu.representedObject = FileTag("Added", color: 6)
+                    owner.toggleTag(menu)
+                    await owner.drainTagPreparation()
+                    await fixture.application.operationTask?.value
+                    try #require(fixture.tags.state.withLock { $0.writes } == retained.selection)
+                    #expect(try fixture.tags.strings(retained.selection[0]).contains("Added\n6"))
+                    try await fixture.completeActionRefresh()
+                case 2:
+                    var editorPresented = false
+                    owner.fileCommandSheet = { alert, _, completion in
+                        if let field = alert.accessoryView as? NSTokenField {
+                            editorPresented = true
+                            field.objectValue = ["Retained", "Keep", "Edited"]
+                        }
+                        completion(.alertFirstButtonReturn)
+                    }
+                    owner.editTags(nil)
+                    await owner.drainTagPreparation()
+                    await fixture.application.operationTask?.value
+                    #expect(editorPresented)
+                    try #require(fixture.tags.state.withLock { $0.writes } == retained.selection)
+                    #expect(try fixture.tags.strings(retained.selection[0]).contains("Edited\n0"))
+                    try await fixture.completeActionRefresh()
+                default:
+                    try fixture.deliver(fresh.remove)
+                    let preparation = try #require(owner.tagPreparationTasks.values.first)
+                    await preparation.value
+                    await fixture.application.operationTask?.value
+                    try #require(fixture.tags.state.withLock { $0.writes } == retained.selection)
+                    #expect(try fixture.tags.strings(retained.selection[0]) == ["Keep\n2"])
+                    try await fixture.completeActionRefresh()
+                    #expect(fixture.browser.status.stringValue == "Tag removed.")
+                }
+            }
+        }
+
+        @Test(arguments: [true, false], ["home", "scoped", "closed", "replaced", "acceptedVolume", "pendingVolume"])
+        func invalidatedOwnerCannotRecoverFromLateTerminal(primary: Bool, invalidation: String) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let controls = try fixture.buttons(fixture.cell())
+                let origin = try #require(owner.captureTagEditOrigin())
+                let destination = fixture.root.appendingPathComponent("pending", isDirectory: true)
+                let task = try fixture.navigate(destination)
+                let request = await fixture.reader.next()
+                switch invalidation {
+                case "home":
+                    if let pane = fixture.pane { pane.navigate(.home) } else { owner.showHome() }
+                case "scoped":
+                    let scope = try ScopedTagLocation(tag: "Retained", roots: [fixture.root])
+                    if let pane = fixture.pane { pane.navigate(.scopedTag(scope)) } else { owner.navigate(.scopedTag(scope)) }
+                case "closed": owner.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+                case "replaced":
+                    if primary { owner.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+                    else {
+                        owner.openCompanion(.home)
+                        owner.companion?.address.readFolders = { _, _ in [] }
+                    }
+                case "acceptedVolume": owner.releaseVolume(fixture.root)
+                case "pendingVolume": owner.releaseVolume(destination)
+                default: Issue.record("Unknown owner invalidation")
+                }
+                let retained = CancellationRetainedState(fixture)
+                let status = fixture.browser.status.stringValue
+                await request.deliver([fixture.entry(destination, "late.txt")], finished: true)
+                await fixture.terminate(task, request, outcome: 4)
+                try fixture.deliver(controls.activate)
+                try fixture.deliver(controls.remove)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(!origin.isCurrent())
+                #expect(CancellationRetainedState(fixture) == retained)
+                #expect(fixture.browser.status.stringValue == status)
+                #expect(fixture.tags.state.withLock { $0.preparations == 0 && $0.writes.isEmpty })
+                #expect(fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false])
+        func admittedMutationRetainsReceiptWhileRecoverySuppressesOldOutcome(primary: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let url = try #require(fixture.browser.selected.first?.url)
+                let origin = try #require(owner.captureTagEditOrigin())
+                var admitted = false
+                owner.prepareTags(origin: origin) { result in
+                    guard case .success(let session) = result else { Issue.record("Preparation failed"); return }
+                    fixture.tags.state.withLock { $0.pauseMutation = true }
+                    admitted = fixture.application.applyTagEdit(session, changes: session.toggling(FileTag("Added"))) { message in
+                        owner.deliverTagOutcome(message, origin: origin)
+                    }
+                }
+                await owner.drainTagPreparation()
+                await fixture.tags.mutation.wait()
+                #expect(admitted)
+                let task = try fixture.navigate(fixture.root.appendingPathComponent("pending"))
+                let request = await fixture.reader.next()
+                await fixture.terminate(task, request, outcome: 0)
+                let status = fixture.browser.status.stringValue
+                await fixture.tags.mutation.release()
+                await fixture.application.operationTask?.value
+                #expect(fixture.tags.state.withLock { $0.writes } == [url])
+                #expect(fixture.application.undoStack.last?.first?.tagReceipt?.verified == true)
+                #expect(fixture.application.undoStack.last?.first?.tagReceipt?.snapshot.logicalURL == url)
+                #expect(fixture.browser.status.stringValue == status && fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false], ["rows", "selection", "snapshotless"])
+        func recoveryRequiresUnchangedAcceptedState(primary: Bool, invalidation: String) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let task = try fixture.navigate(fixture.root.appendingPathComponent("pending"))
+                let request = await fixture.reader.next()
+                if invalidation == "rows" { fixture.browser.entries = fixture.browser.entries }
+                if invalidation == "selection" { fixture.browser.select(urls: []) }
+                await fixture.terminate(task, request, outcome: invalidation == "snapshotless" ? 5 : 0)
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(fixture.controller?.captureTagEditOrigin() == nil)
+                #expect(!fixture.metadataActivationAvailable())
+                #expect(fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false], ["binding", "row", "tag", "selection", "owner"])
+        func pausedRemovalCannotReviveAfterRecovery(primary: Bool, invalidation: String) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let cell = try fixture.cell()
+                fixture.tags.state.withLock { $0.pausePreparation = true }
+                try fixture.deliver(fixture.buttons(cell).remove)
+                try #require(!owner.tagPreparationTasks.isEmpty)
+                await fixture.tags.preparation.wait()
+                switch invalidation {
+                case "binding": cell.configure(tags: [FileTag("Retained", color: 4)], font: .systemFont(ofSize: 13), rowHeight: 30)
+                case "row": cell.removeFromSuperview()
+                case "tag": cell.configure(tags: [FileTag("Changed")], font: .systemFont(ofSize: 13), rowHeight: 30)
+                case "selection": fixture.browser.select(urls: [])
+                case "owner":
+                    if let pane = fixture.pane { pane.stop() } else { fixture.browser.suspendFolderSurface() }
+                default: Issue.record("Unknown invalidation")
+                }
+                let task = try fixture.navigate(fixture.root.appendingPathComponent("pending"))
+                let request = await fixture.reader.next()
+                await fixture.terminate(task, request, outcome: 4)
+                let status = fixture.browser.status.stringValue
+                await fixture.tags.preparation.release()
+                await owner.drainTagPreparation()
+                #expect(fixture.tags.state.withLock { $0.writes.isEmpty })
+                #expect(fixture.application.operationTask == nil)
+                #expect(fixture.browser.status.stringValue == status)
+                #expect(fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false], Array(0..<10))
+        func editorAndPreparationOriginsStayStaleAfterRecovery(primary: Bool, scenario: Int) async throws {
+            let sheet = scenario < 5
+            let invalidation = ["binding", "row", "tag", "selection", "owner"][scenario % 5]
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                let cell = try fixture.cell()
+                var completion: (@MainActor (NSApplication.ModalResponse) -> Void)?
+                var sheets = 0
+                owner.fileCommandSheet = { alert, _, callback in
+                    if alert.accessoryView is NSTokenField {
+                        sheets += 1
+                        completion = callback
+                    } else { callback(.alertFirstButtonReturn) }
+                }
+                if !sheet { fixture.tags.state.withLock { $0.pausePreparation = true } }
+                owner.editTags(nil)
+                try #require(!owner.tagPreparationTasks.isEmpty)
+                if sheet { await owner.drainTagPreparation(); #expect(sheets == 1) }
+                else { await fixture.tags.preparation.wait() }
+                switch invalidation {
+                case "binding": cell.configure(tags: [FileTag("Retained", color: 4)], font: .systemFont(ofSize: 13), rowHeight: 30)
+                case "row": cell.removeFromSuperview()
+                case "tag": cell.configure(tags: [FileTag("Changed")], font: .systemFont(ofSize: 13), rowHeight: 30)
+                case "selection": fixture.browser.select(urls: [])
+                case "owner":
+                    if let pane = fixture.pane { pane.stop() } else { fixture.browser.suspendFolderSurface() }
+                default: Issue.record("Unknown invalidation")
+                }
+                let task = try fixture.navigate(fixture.root.appendingPathComponent("pending"))
+                let request = await fixture.reader.next()
+                await fixture.terminate(task, request, outcome: 4)
+                let status = fixture.browser.status.stringValue
+                if sheet { completion?(.alertFirstButtonReturn) }
+                else { await fixture.tags.preparation.release(); await owner.drainTagPreparation() }
+                #expect(sheets == (sheet ? 1 : 0))
+                #expect(fixture.tags.state.withLock { $0.writes.isEmpty })
+                #expect(fixture.application.operationTask == nil)
+                #expect(fixture.browser.status.stringValue == status && fixture.reads == 2)
+            }
+        }
+
+        @Test(arguments: [true, false])
+        func removalStatusRequiresAcceptanceOfItsRequestedRefresh(primary: Bool) async throws {
+            try await withListingCancellationFixture(primary: primary) { fixture in
+                try await fixture.accept(fixture.root)
+                let owner = try #require(fixture.controller)
+                try fixture.deliver(fixture.buttons(fixture.cell()).remove)
+                let preparation = try #require(owner.tagPreparationTasks.values.first)
+                await preparation.value
+                await fixture.application.operationTask?.value
+                let request = await fixture.reader.next()
+                let task = try fixture.capture()
+                await fixture.terminate(task, request, outcome: 0)
+                await owner.drainTagPreparation()
+                #expect(fixture.browser.detailsTagActionEpoch != nil)
+                #expect(fixture.browser.status.stringValue != "Tag removed.")
+                #expect(fixture.reads == 2)
+            }
+        }
+
         @Test(arguments: [true, false], [0, 1, 2, 3])
         func cancellationBeforeAcceptanceRetainsStateAndRecoversWatcher(primary: Bool, outcome: Int) async throws {
             try await withListingCancellationFixture(primary: primary) { fixture in
@@ -248,7 +682,7 @@ extension AppKitWindowTests {
                 #expect(!fixture.browser.status.stringValue.lowercased().contains("loading"))
                 #expect(fixture.browser.status.stringValue.contains("cancelled"))
                 #expect(fixture.reads == 2)
-                #expect(!fixture.metadataActivationAvailable())
+                #expect(fixture.metadataActivationAvailable())
                 #expect(fixture.errors == 0)
                 #expect(fixture.controller?.window?.attachedSheet == nil)
                 let recovered = try #require(fixture.watcher)
@@ -284,6 +718,7 @@ extension AppKitWindowTests {
                 let task = try fixture.navigate(destination)
                 let request = await fixture.reader.next()
                 await request.deliver([fixture.entry(destination, "partial.txt")])
+                let acceptedEpoch = try #require(fixture.browser.detailsTagActionEpoch)
                 let accepted = CancellationRetainedState(fixture)
                 task.cancel()
                 await request.deliver([fixture.entry(destination, "late.txt")], finished: true)
@@ -293,6 +728,7 @@ extension AppKitWindowTests {
                 default: request.finish(POSIXError(.EIO))
                 }
                 await task.value
+                #expect(fixture.browser.detailsTagActionEpoch == acceptedEpoch)
                 #expect(CancellationRetainedState(fixture) == accepted)
                 #expect(fixture.history.current == destination)
                 #expect(fixture.browser.status.stringValue.contains("partial results"))
@@ -322,6 +758,8 @@ extension AppKitWindowTests {
         func supersededCancellationCannotFinishReplacement(primary: Bool, outcome: Int) async throws {
             try await withListingCancellationFixture(primary: primary) { fixture in
                 try await fixture.accept(fixture.root)
+                let controls = try fixture.buttons(fixture.cell())
+                let origin = try #require(fixture.controller?.captureTagEditOrigin())
                 let oldTask = try fixture.navigate(fixture.root.appendingPathComponent("old"))
                 let old = await fixture.reader.next()
                 let replacementTask = try fixture.navigate(fixture.root.appendingPathComponent("replacement"))
@@ -335,6 +773,11 @@ extension AppKitWindowTests {
                 default: old.finish(POSIXError(.EIO))
                 }
                 await oldTask.value
+                try fixture.deliver(controls.activate)
+                try fixture.deliver(controls.remove)
+                #expect(!origin.isCurrent())
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
+                #expect(fixture.tags.state.withLock { $0.preparations == 0 })
                 #expect(CancellationRetainedState(fixture) == pending)
                 #expect(fixture.browser.status.stringValue == status)
                 #expect(status.lowercased().contains("loading"))
@@ -360,6 +803,7 @@ extension AppKitWindowTests {
                 task.cancel()
                 request.finish()
                 await task.value
+                #expect(fixture.browser.detailsTagActionEpoch == nil)
                 #expect(CancellationRetainedState(fixture) == retained)
                 #expect(fixture.history.location == .home)
                 #expect(fixture.watcher == nil)

@@ -570,6 +570,36 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var captureDetailsTagActivation: ((URL, UUID) -> ((FileTag) -> Void)?)?
     var captureDetailsTagRemoval: ((URL, UUID) -> ((DetailsTagRemovalRequest) -> Void)?)?
     private var detailsTagEntriesIdentity = UUID()
+    // Retained rows can regain fresh actions without becoming a new accepted listing.
+    private(set) var detailsTagActionEpoch: UUID?
+
+    func revokeDetailsTagActions() { detailsTagActionEpoch = nil }
+
+    func acceptDetailsTagActions() { detailsTagActionEpoch = UUID() }
+
+    func retainedDetailsTagRowsAreCurrent(listing: UUID?) -> @MainActor () -> Bool {
+        let identity = detailsTagEntriesIdentity
+        let selection = selected
+        let folder = acceptedColumnFolder
+        return { [weak self] in
+            guard let self else { return false }
+            return self.detailsTagEntriesIdentity == identity && self.selected == selection &&
+                self.commitListingToken == listing && self.acceptedColumnFolder == folder &&
+                self.directoryURL?.standardizedFileURL == folder &&
+                !self.isSuspended && !self.showingHome && !self.acceptedSearchResults
+        }
+    }
+
+    func rebindVisibleDetailsTagActions() {
+        guard let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "tags" }) else { return }
+        let visible = table.rows(in: table.visibleRect)
+        guard visible.location != NSNotFound, visible.length > 0 else { return }
+        for row in visible.location..<NSMaxRange(visible) where entries.indices.contains(row) {
+            if let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? DetailsTagCell {
+                bindDetailsTagCell(cell, row: row)
+            }
+        }
+    }
     private var detailsTagRemovalRefresh: (listing: UUID, selection: [FileEntry])?
     private var presentedListingContext: (folder: URL, options: BrowseOptions, token: UUID)?
     private(set) var isDeliveringListingRefresh = false
@@ -1547,6 +1577,45 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         cell.isCutSource = cutSourceURLs.contains(entries[row].url.standardizedFileURL)
     }
 
+    private func bindDetailsTagCell(_ cell: DetailsTagCell, row: Int) {
+        let entry = entries[row]
+        let presentation = detailsPresentation()
+        cell.configure(tags: entry.tags, font: presentation.font, rowHeight: presentation.rowHeight)
+        if !showingHome, !isSuspended, !acceptedSearchResults,
+           let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
+           let epoch = detailsTagActionEpoch, let token = commitListingToken, let activate = captureDetailsTagActivation?(folder, token) {
+            let identity = detailsTagEntriesIdentity
+            cell.bindActivation { [weak self, weak cell] tag in
+                guard let self, let cell, cell.isDescendant(of: self.table),
+                      !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
+                      self.detailsTagActionEpoch == epoch, self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
+                      self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
+                      self.entries.indices.contains(row), self.entries[row] == entry,
+                      entry.tags.contains(tag) else { return }
+                activate(tag)
+            }
+        }
+        if !showingHome, !isSuspended, !acceptedSearchResults,
+           let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
+           let epoch = detailsTagActionEpoch, let token = commitListingToken, let remove = captureDetailsTagRemoval?(folder, token) {
+            let identity = detailsTagEntriesIdentity
+            cell.bindRemoval(fileName: entry.name) { [weak self, weak cell] tag, bindingIsCurrent in
+                let isCurrent: @MainActor () -> Bool = { [weak self, weak cell] in
+                    guard let self, let cell, bindingIsCurrent(), cell.isDescendant(of: self.table),
+                          cell.window != nil, self.table.row(for: cell) == row,
+                          !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
+                          self.detailsTagActionEpoch == epoch, self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
+                          self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
+                          self.entries.indices.contains(row), self.entries[row] == entry,
+                          entry.tags.contains(tag) else { return false }
+                    return true
+                }
+                guard isCurrent() else { return }
+                remove(DetailsTagRemovalRequest(entry: entry, tag: tag, isCurrent: isCurrent))
+            }
+        }
+    }
+
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         // Column visibility changes can request an orphaned row during snapshot replacement.
         guard entries.indices.contains(row) else { return nil }
@@ -1555,40 +1624,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let presentation = detailsPresentation()
         if field == "tags" {
             let cell = DetailsTagCell()
-            cell.configure(tags: entry.tags, font: presentation.font, rowHeight: presentation.rowHeight)
-            if !showingHome, !isSuspended, !acceptedSearchResults,
-               let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
-               let token = commitListingToken, let activate = captureDetailsTagActivation?(folder, token) {
-                let identity = detailsTagEntriesIdentity
-                cell.bindActivation { [weak self, weak cell] tag in
-                    guard let self, let cell, cell.isDescendant(of: self.table),
-                          !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
-                          self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
-                          self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
-                          self.entries.indices.contains(row), self.entries[row] == entry,
-                          entry.tags.contains(tag) else { return }
-                    activate(tag)
-                }
-            }
-            if !showingHome, !isSuspended, !acceptedSearchResults,
-               let folder = acceptedColumnFolder, folder == directoryURL?.standardizedFileURL,
-               let token = commitListingToken, let remove = captureDetailsTagRemoval?(folder, token) {
-                let identity = detailsTagEntriesIdentity
-                cell.bindRemoval(fileName: entry.name) { [weak self, weak cell] tag, bindingIsCurrent in
-                    let isCurrent: @MainActor () -> Bool = { [weak self, weak cell] in
-                        guard let self, let cell, bindingIsCurrent(), cell.isDescendant(of: self.table),
-                              cell.window != nil, self.table.row(for: cell) == row,
-                              !self.isSuspended, !self.showingHome, !self.acceptedSearchResults,
-                              self.detailsTagEntriesIdentity == identity, self.commitListingToken == token,
-                              self.acceptedColumnFolder == folder, self.directoryURL?.standardizedFileURL == folder,
-                              self.entries.indices.contains(row), self.entries[row] == entry,
-                              entry.tags.contains(tag) else { return false }
-                        return true
-                    }
-                    guard isCurrent() else { return }
-                    remove(DetailsTagRemovalRequest(entry: entry, tag: tag, isCurrent: isCurrent))
-                }
-            }
+            bindDetailsTagCell(cell, row: row)
             return cell
         }
         let text = presentation.text(entry, column: DetailsSizingColumn(rawValue: field)!)
