@@ -3,7 +3,7 @@ import CoreFoundation
 import ExplorerCore
 
 enum DetailsSizingColumn: String, CaseIterable {
-    case name, modified, created, kind, size, tags, git, path
+    case name, modified, created, kind, size, tags, git, path, gitAuthorDetails
 
     static let defaultsKey = "defaultDetailsColumnWidths"
 
@@ -17,7 +17,7 @@ enum DetailsSizingColumn: String, CaseIterable {
         case .kind, .git: 110
         case .size: 70
         case .tags: 100
-        case .path: 200
+        case .path, .gitAuthorDetails: 200
         }
     }
 
@@ -60,6 +60,7 @@ struct DetailsCellPresentation {
     let hidesExtensions: Bool
     let dateFormatter: DateFormatter
     let gitStatuses: [String: String]
+    var gitAuthors: [Data: String] = [:]
     let iconSize: CGFloat
     let rowHeight: CGFloat
 
@@ -71,6 +72,7 @@ struct DetailsCellPresentation {
         case .created: return dateFormatter.string(from: entry.created)
         case .kind: return entry.kind
         case .tags: return entry.tags.map(\.name).joined(separator: ", ")
+        case .gitAuthorDetails: return gitAuthors[GitAuthorDetails.key(entry.url)] ?? ""
         case .git: return gitStatuses[entry.url.path] ?? ""
         case .size: return entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
         }

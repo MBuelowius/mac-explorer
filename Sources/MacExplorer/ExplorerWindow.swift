@@ -9,7 +9,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     NSSearchFieldDelegate, NSMenuItemValidation,
     @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     let address = AddressBar(frame: .zero)
-    let browser = FileBrowser()
+    let browser: FileBrowser
     let scopedTagSearch: ScopedTagSearchController
     private let primaryContent = NSViewController()
     private let scopedTagQueryFactory: ScopedTagSearchController.QueryFactory
@@ -101,11 +101,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var skipped = 0
     private var loading = false
     private var pendingLocation: URL?
+    private let authorFactory: GitAuthorDetails.Factory
     private let layoutDefaults: UserDefaults
     var application: ExplorerApp { NSApp.delegate as! ExplorerApp }
     var saved: SavedTab { SavedTab(path: history.location.scopedTag == nil ? (history.current ?? pendingLocation)?.path : nil, options: options, icons: browser.icons, group: group, companionPath: companion?.location?.path, viewMode: browser.viewMode.rawValue, iconGrouping: browser.iconGrouping.rawValue, iconSize: Double(browser.iconSize), companionViewMode: companion?.browser.viewMode.rawValue, companionOptions: companion?.options, companionIconSize: companion.map { Double($0.browser.iconSize) }, companionIconGrouping: companion?.browser.iconGrouping.rawValue, groupDirection: browser.groupDirection.rawValue, companionGroupDirection: companion?.browser.groupDirection.rawValue, paneVertical: paneSplit.splitView.isVertical, windowFrame: (window as? FilesWindow).map { NSStringFromRect($0.restorationFrame) }, groupDateUnit: browser.groupDateUnit.rawValue, companionGroupDateUnit: companion?.browser.groupDateUnit.rawValue, scopedTag: history.location.scopedTag, companionScopedTag: companion?.route.scopedTag, companionIsHome: companion?.route == .home ? true : nil) }
 
     init(saved: SavedTab? = nil, layoutDefaults: UserDefaults = .standard,
+         authorFactory: @escaping GitAuthorDetails.Factory = { GitAuthorDetails.make() },
          standardLocations: @escaping @MainActor () -> [(String, URL)] = { HomeLocations.standard },
          scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
          scopedTagDirectoryPicker: @escaping ScopedTagSearchController.DirectoryPicker = ScopedTagSearchController.pickDirectories,
@@ -113,6 +115,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
          readDirectory: @escaping DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
              try await reader.read(url, options: options, receive: receive)
          }) {
+        self.authorFactory = authorFactory
+        browser = FileBrowser(authorFactory: authorFactory)
         self.layoutDefaults = layoutDefaults
         self.readDirectory = readDirectory
         self.standardLocations = standardLocations
@@ -614,7 +618,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         if snapshot.finished { self.applyAdaptiveLayout(to: self.browser, entries: snapshot.entries, folder: url) }
                         let text = snapshot.entries.isEmpty && snapshot.finished ? (requested.query.isEmpty && requested.kind == .all && requested.modifiedWithinDays == nil && requested.tag == nil ? "This folder is empty.\nUse New to create a file or folder." : "No matches in this folder.\nClear or change your search filters.") : ""
                         self.browser.acceptAutomaticDetailsFitListing()
-                        self.browser.display(snapshot.entries, message: text, directory: url)
+                        self.browser.display(snapshot.entries, message: text, directory: url, listingToken: token, authorSearch: !requested.query.isEmpty || requested.recursive)
                         FolderAppearance.apply(to: self.browser, folder: url)
                         if snapshot.finished { self.application.rememberTags(snapshot.entries.flatMap(\.tags)) }
                         if snapshot.finished, !self.selectAfterListing.isEmpty {
@@ -628,9 +632,14 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                         self.application.saveSession()
                     }
                 }
-            } catch is CancellationError { return }
+            } catch is CancellationError {
+                guard let self, self.generation == token, !self.isClosed else { return }
+                self.browser.resumeAcceptedAuthorPresentation()
+                return
+            }
             catch {
-                guard let self, self.generation == token, !Task.isCancelled else { return }
+                guard let self, self.generation == token, !self.isClosed, !Task.isCancelled else { return }
+                self.browser.resumeAcceptedAuthorPresentation()
                 self.loading = false
                 if let retained = self.history.current,
                    self.watcher == nil || self.watcherLocation != retained.standardizedFileURL {
@@ -801,6 +810,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             scopedTagSearch.unavailable(scope, reason: reason)
         }
         if history.current?.isWithin(url) == true || pendingLocation?.isWithin(url) == true {
+            browser.stopAuthorDetails()
             browser.revokeAutomaticDetailsFitListing()
             listingTask?.cancel()
             searchTask?.cancel()
@@ -859,6 +869,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
 
     func beginListingRequest(for url: URL) -> UUID {
+        browser.beginAuthorNavigation()
         browser.revokeAutomaticDetailsFitListing()
         if watcherLocation != url.standardizedFileURL {
             watcherGeneration = UUID()
@@ -977,17 +988,16 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     func detailsColumnMenu(for pane: CompanionPane? = nil) -> NSMenu? {
         let owner = pane?.browser ?? browser
         guard let context = detailsColumnContext(for: pane), let folder = owner.acceptedColumnFolder else { return nil }
-        let visibility = owner.desiredDetailsColumns
-        let widths = owner.desiredDetailsWidths
-        let pathAvailable = owner.pathColumnAvailable
         return owner.makeDetailsColumnMenu(isCurrent: context.isCurrent, change: { [weak self, weak owner] id, visible in
-            guard let self, let owner else { return }
+            guard let self, let owner, context.isCurrent(),
+                  id != .gitAuthorDetails || owner.authorColumnAvailable else { return }
             owner.editDetailsColumn(id, visible: visible)
             ExplorerSettingsValues(defaults: self.layoutDefaults).saveDetailsColumns(owner.desiredDetailsColumns, folder: folder)
-        }, setDefault: { [weak self] in
-            guard let self, context.isCurrent() else { return }
+        }, setDefault: { [weak self, weak owner] in
+            guard let self, let owner, context.isCurrent() else { return }
             let values = ExplorerSettingsValues(defaults: self.layoutDefaults)
-            let changedKeys = values.promoteDetailsDefaults(visibility: visibility, widths: widths, pathAvailable: pathAvailable)
+            let changedKeys = values.promoteDetailsDefaults(visibility: owner.desiredDetailsColumns, widths: owner.desiredDetailsWidths,
+                pathAvailable: owner.pathColumnAvailable, authorAvailable: owner.authorColumnAvailable)
             for key in changedKeys { self.application.applySettings(values, changedKey: key) }
         })
     }
@@ -1129,7 +1139,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             companion.closePane()
             if let item = paneSplit.splitViewItems.last { paneSplit.removeSplitViewItem(item) }
         }
-        let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch)
+        let pane = CompanionPane(queryFactory: scopedTagQueryFactory, standardLocations: standardLocations, finderDispatch: finderDispatch, authorFactory: authorFactory)
         if let readDirectory { pane.readDirectory = readDirectory }
         pane.columnSettings = { [weak self] in ExplorerSettingsValues(defaults: self?.layoutDefaults ?? .standard) }
         pane.browser.updateInheritedDetailsColumns(ExplorerSettingsValues(defaults: layoutDefaults).defaultDetailsColumns)
@@ -1774,6 +1784,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard !isClosed else { return }
         browser.revokeAutomaticDetailsFitListing()
         isClosed = true
+        browser.stopAuthorDetails()
         navigationIdentity = UUID()
         scopedTagSearch.stop()
         clearFilePresentation()

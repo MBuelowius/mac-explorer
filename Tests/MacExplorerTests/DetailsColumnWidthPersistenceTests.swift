@@ -130,7 +130,7 @@ final class DetailsWidthFixture {
         previousDelegate = nativeApplication.delegate
         previousAppearance = nativeApplication.appearance
         windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
-        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git"].map { "column.\($0)" }
+        let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails"].map { "column.\($0)" }
         preferences = (Array(isolated.keys) + columnKeys).map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in columnKeys { UserDefaults.standard.removeObject(forKey: key) }
         for (key, value) in isolated {
@@ -213,6 +213,10 @@ final class DetailsWidthFixture {
         for task in tasks { task.cancel() }
         for query in queries { query.cancel() }
         for task in tasks { await task.value }
+        for controller in windows {
+            await controller.browser.gitAuthorDetails.shutdown()
+            await controller.companion?.browser.gitAuthorDetails.shutdown()
+        }
         for query in queries { _ = await query.result }
         application.controllers = []
         do { try FileManager.default.removeItem(at: root) }

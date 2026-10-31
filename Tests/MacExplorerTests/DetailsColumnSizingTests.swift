@@ -7,8 +7,8 @@ extension AppKitWindowTests {
 @Suite @MainActor
 struct DetailsColumnSizingTests {
     @Test func numericValidationInheritanceAndNativeLimits() {
-        #expect(DetailsSizingColumn.allCases.count == 8)
-        #expect(DetailsColumn.allCases.count == 7)
+        #expect(DetailsSizingColumn.allCases.count == 9)
+        #expect(DetailsColumn.allCases.count == 8)
         #expect(DetailsColumn(rawValue: "name") == nil)
         let invalid: [String: Any] = ["name": true, "modified": "200", "created": Double.nan,
                                       "kind": Double.infinity, "size": 0, "tags": -4, "unknown": 300]
@@ -17,7 +17,7 @@ struct DetailsColumnSizingTests {
         #expect(DetailsSizingColumn.decode(["name": 1, "modified": 900, "created": 125.5]) ==
                 ["name": 150, "modified": 800, "created": 125.5])
         #expect(DetailsSizingColumn.defaults == ["name": 250, "modified": 140, "created": 140,
-                                               "kind": 110, "size": 70, "tags": 100, "git": 110, "path": 200])
+                                               "kind": 110, "size": 70, "tags": 100, "git": 110, "path": 200, "gitAuthorDetails": 200])
         for id in DetailsSizingColumn.allCases {
             #expect(id.validated(.infinity) == nil)
             #expect(id.validated(.nan) == nil)
