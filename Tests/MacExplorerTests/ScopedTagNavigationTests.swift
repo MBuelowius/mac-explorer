@@ -877,6 +877,177 @@ struct ScopedTagNavigationTests {
         }
     }
 
+    @Test(arguments: [false, true], ["empty", "file", "folder", "multiple"])
+    func terminalLaunchUsesCapturedFolderWithoutRecordingRecent(_ secondary: Bool, _ selection: String) async throws {
+        for failed in [false, true] {
+            try await withScopedNavigationFixture { fixture in
+                let window = fixture.window()
+                await fixture.folderPanes(window)
+                window.secondaryIsActive = secondary
+                let commandFolder = try #require(window.commandLocation)
+                let folder: URL
+                switch selection {
+                case "empty":
+                    window.commandBrowser.select(urls: [])
+                    folder = commandFolder
+                case "folder":
+                    let entries = try fixture.pickerSelection(window, types: ["public.folder"], directory: true)
+                    folder = entries[0].url
+                    #expect(entries[0].canBrowse)
+                case "multiple":
+                    _ = try fixture.pickerSelection(window, types: ["public.folder", "public.folder"], directory: true)
+                    folder = commandFolder
+                default:
+                    folder = secondary ? fixture.folder : fixture.otherFolder
+                    let url = folder.appendingPathComponent("one.txt")
+                    let entry = FileEntry(url: url, id: url.path, name: url.lastPathComponent, isDirectory: false,
+                        isPackage: false, isSymbolicLink: false, isPlaceholder: false, size: 1,
+                        modified: .distantPast, created: .distantPast, kind: "Fixture file",
+                        typeIdentifier: "public.plain-text", tags: [])
+                    window.commandBrowser.display([entry], directory: commandFolder)
+                    window.commandBrowser.select(urls: [url])
+                    #expect(!entry.canBrowse)
+                    #expect(folder != commandFolder && folder == entry.url.deletingLastPathComponent())
+                }
+                fixture.application.recordRecent(fixture.root.appendingPathComponent("existing-recent.txt"))
+                let recent = fixture.application.recent
+                let picker = fixture.applicationPicker(window)
+                let nativeWindow = try #require(window.window)
+                let item = NSMenuItem(title: "Captured terminal", action: nil, keyEquivalent: "")
+                item.representedObject = picker.application
+                window.openInTerminalApp(item)
+                #expect(picker.launches.count == 1 && picker.pickerCalls == 0 && picker.defaults.isEmpty)
+                let launch = try #require(picker.launches.first)
+                #expect(launch.urls == [folder] && launch.application == picker.application)
+                window.commandBrowser.select(urls: [])
+                let error = NSError(domain: "TerminalDispatchFixture", code: 1)
+                try picker.finishLaunch(failed ? error : nil)
+                #expect(picker.errorSheets.count == (failed ? 1 : 0) && picker.errorAppModals.isEmpty)
+                if failed {
+                    let sheet = try #require(picker.errorSheets.first)
+                    #expect(sheet.error === error && sheet.window === nativeWindow)
+                }
+                #expect(picker.launches.count == 1 && !picker.hasPendingCompletion)
+                #expect(fixture.application.recent == recent && fixture.application.records.isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true], ["folder", "home", "scope", "pane", "window", "paneClose"])
+    func admittedTerminalCompletionKeepsOriginalLiveWindow(_ secondary: Bool, _ change: String) async throws {
+        for failed in [false, true] {
+            try await withScopedNavigationFixture { fixture in
+                let window = fixture.window()
+                await fixture.folderPanes(window)
+                window.secondaryIsActive = secondary
+                let folder = try #require(window.commandLocation)
+                let nativeWindow = try #require(window.window)
+                fixture.application.recordRecent(fixture.root.appendingPathComponent("existing-recent.txt"))
+                let recent = fixture.application.recent
+                let picker = fixture.applicationPicker(window)
+                let item = NSMenuItem(title: "Captured terminal", action: nil, keyEquivalent: "")
+                item.representedObject = picker.application
+                window.openInTerminalApp(item)
+                #expect(picker.launches.count == 1)
+                let launch = try #require(picker.launches.first)
+                #expect(launch.urls == [folder] && launch.application == picker.application)
+                window.fileApplicationErrorSheet = { _, _ in Issue.record("Terminal error must use the sheet sink captured before dispatch") }
+                window.fileApplicationErrorAppModal = { _ in Issue.record("Terminal error must use the modal sink captured before dispatch") }
+                try await fixture.changeLiveApplicationContext(window, secondary: secondary, change: change)
+                var otherPicker: ApplicationPickerDispatchProbe?
+                if change == "window" {
+                    let other = try #require(fixture.application.controllers.last)
+                    #expect(other !== window)
+                    otherPicker = fixture.applicationPicker(other)
+                }
+                window.commandBrowser.select(urls: [])
+                let error = NSError(domain: "TerminalDispatchFixture", code: 2)
+                try picker.finishLaunch(failed ? error : nil)
+                #expect(picker.errorSheets.count == (failed ? 1 : 0) && picker.errorAppModals.isEmpty)
+                if failed {
+                    let sheet = try #require(picker.errorSheets.first)
+                    #expect(sheet.error === error && sheet.window === nativeWindow)
+                }
+                #expect(nativeWindow.attachedSheet == nil)
+                if let otherPicker {
+                    #expect(otherPicker.errorSheets.isEmpty && otherPicker.errorAppModals.isEmpty)
+                    #expect(otherPicker.launches.isEmpty && otherPicker.pickerCalls == 0 && otherPicker.defaults.isEmpty)
+                    #expect(!otherPicker.hasPendingCompletion)
+                }
+                #expect(picker.launches.count == 1 && picker.pickerCalls == 0 && picker.defaults.isEmpty)
+                #expect(picker.launches.first?.urls == [folder] && picker.launches.first?.application == picker.application)
+                #expect(fixture.application.recent == recent && fixture.application.records.isEmpty)
+                #expect(!picker.hasPendingCompletion)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func admittedTerminalCompletionAfterWholeWindowClose(_ secondary: Bool, _ failed: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let folder = try #require(window.commandLocation)
+            let nativeWindow = try #require(window.window)
+            fixture.application.recordRecent(fixture.root.appendingPathComponent("existing-recent.txt"))
+            let recent = fixture.application.recent
+            let picker = fixture.applicationPicker(window)
+            let item = NSMenuItem(title: "Captured terminal", action: nil, keyEquivalent: "")
+            item.representedObject = picker.application
+            window.openInTerminalApp(item)
+            #expect(picker.launches.count == 1)
+            let launch = try #require(picker.launches.first)
+            #expect(launch.urls == [folder] && launch.application == picker.application)
+            window.fileApplicationErrorSheet = { _, _ in Issue.record("Closed terminal owner must use the captured sinks") }
+            window.fileApplicationErrorAppModal = { _ in Issue.record("Closed terminal owner must use the captured sinks") }
+            let other = fixture.window()
+            let otherPicker = fixture.applicationPicker(other)
+            fixture.retainWork(window)
+            window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            window.close()
+            #expect(window.isClosed && !other.isClosed && fixture.application.active === other)
+            let error = NSError(domain: "TerminalDispatchFixture", code: 3)
+            try picker.finishLaunch(failed ? error : nil)
+            #expect(picker.errorSheets.isEmpty && picker.errorAppModals.count == (failed ? 1 : 0))
+            if failed { #expect(picker.errorAppModals.first === error) }
+            #expect(nativeWindow.attachedSheet == nil && other.window?.attachedSheet == nil)
+            #expect(otherPicker.errorSheets.isEmpty && otherPicker.errorAppModals.isEmpty)
+            #expect(picker.launches.count == 1 && picker.pickerCalls == 0 && picker.defaults.isEmpty)
+            #expect(otherPicker.launches.isEmpty && otherPicker.pickerCalls == 0 && otherPicker.defaults.isEmpty)
+            #expect(fixture.application.recent == recent && fixture.application.records.isEmpty)
+            #expect(!picker.hasPendingCompletion && !otherPicker.hasPendingCompletion)
+        }
+    }
+
+    @Test(arguments: [false, true], ["home", "scope", "closed"])
+    func terminalDirectHandlersRejectMissingFolderAndVirtualOrClosedOwners(_ secondary: Bool, _ context: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let picker = fixture.applicationPicker(window)
+            if context == "closed" {
+                fixture.retainWork(window)
+                window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+                window.close()
+                #expect(window.isClosed)
+            } else {
+                try await fixture.changePickerContext(window, secondary: secondary, change: context)
+                if context == "home" { #expect(window.commandLocation == nil && window.commandSelection.isEmpty) }
+                else { #expect(!window.fileCommandsAllowed) }
+            }
+            let recent = fixture.application.recent
+            let item = NSMenuItem(title: "Captured terminal", action: nil, keyEquivalent: "")
+            item.representedObject = picker.application
+            window.openInTerminalApp(item)
+            window.openTerminalApplication(picker.application)
+            #expect(picker.launches.isEmpty && picker.pickerCalls == 0 && picker.defaults.isEmpty)
+            #expect(picker.errorSheets.isEmpty && picker.errorAppModals.isEmpty && !picker.hasPendingCompletion)
+            #expect(fixture.application.recent == recent && fixture.application.records.isEmpty)
+        }
+    }
+
     @Test(arguments: [false, true])
     func applicationPickerOffLaunchesCapturedSelectionOnce(_ secondary: Bool) async throws {
         try await withScopedNavigationFixture { fixture in

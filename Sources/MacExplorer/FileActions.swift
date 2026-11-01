@@ -155,8 +155,14 @@ extension ExplorerWindow {
         guard fileCommandsAllowed else { return }
         let entry = commandSelection.count == 1 ? commandSelection[0] : nil
         guard let folder = entry.map({ $0.canBrowse ? $0.url : $0.url.deletingLastPathComponent() }) ?? commandLocation else { return }
-        NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
-            if let error { Task { @MainActor in self?.showError(error) } }
+        let originalWindow = window
+        let errorSheet = fileApplicationErrorSheet
+        let errorAppModal = fileApplicationErrorAppModal
+        fileApplicationOpen([folder], app) { [weak self] error in
+            if let error {
+                ExplorerWindow.routeFileApplicationError(error, owner: self, capturedWindow: originalWindow,
+                    sheet: errorSheet, appModal: errorAppModal)
+            }
         }
     }
 
