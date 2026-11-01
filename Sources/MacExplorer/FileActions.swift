@@ -98,11 +98,9 @@ extension ExplorerWindow {
     @objc func openInApplication(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; launchFiles(commandSelection.map(\.url), application: sender.representedObject as! URL, identity: commandIdentity) }
     private func launchFiles(_ urls: [URL], application: URL, identity: UUID) {
         guard isCurrentCommand(identity), !urls.isEmpty else { return }
-        NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init()) { [weak self] _, error in
-            Task { @MainActor in
-                if let error { self?.showError(error) }
-                else { for url in urls { self?.application.recordRecent(url) } }
-            }
+        fileApplicationOpen(urls, application) { [weak self] error in
+            if let error { self?.showError(error) }
+            else { for url in urls { self?.application.recordRecent(url) } }
         }
     }
     @objc func openWith(_ sender: Any?) {
@@ -112,20 +110,12 @@ extension ExplorerWindow {
         guard !entries.isEmpty else { return }
         let always = NSButton(checkboxWithTitle: "Always use this application for \(entries[0].kind) files", target: nil, action: nil)
         always.isEnabled = !entries[0].isDirectory && entries.allSatisfy { $0.typeIdentifier == entries[0].typeIdentifier }
-        fileApplicationPicker({
-            let panel = NSOpenPanel()
-            panel.directoryURL = URL(fileURLWithPath: "/Applications")
-            panel.allowedContentTypes = [.applicationBundle]
-            panel.prompt = "Open"
-            panel.title = "Choose an Application"
-            panel.accessoryView = always
-            return panel
-        }, window!) { [weak self] response, selectedApplication in
+        fileApplicationPicker(always, window!) { [weak self] response, selectedApplication in
             guard response == .OK, let app = selectedApplication, let self, self.isCurrentCommand(identity) else { return }
             let urls = entries.map(\.url)
             if always.state == .on {
-                NSWorkspace.shared.setDefaultApplication(at: app, toOpenContentTypeOfFileAt: urls[0]) { error in
-                    Task { @MainActor in if let error { self.showError(error) } else { self.launchFiles(urls, application: app, identity: identity) } }
+                self.fileApplicationSetDefault(app, urls[0]) { error in
+                    if let error { self.showError(error) } else { self.launchFiles(urls, application: app, identity: identity) }
                 }
             } else { self.launchFiles(urls, application: app, identity: identity) }
         }

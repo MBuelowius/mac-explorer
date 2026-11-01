@@ -20,10 +20,25 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             MainActor.assumeIsolated { completion(response) }
         }
     }
-    var fileApplicationPicker: (@MainActor () -> NSOpenPanel, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { makePanel, window, completion in
-        let panel = makePanel()
+    var fileApplicationPicker: (NSButton, NSWindow, @escaping @MainActor (NSApplication.ModalResponse, URL?) -> Void) -> Void = { always, window, completion in
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.prompt = "Open"
+        panel.title = "Choose an Application"
+        panel.accessoryView = always
         panel.beginSheetModal(for: window) { response in
             MainActor.assumeIsolated { completion(response, panel.url) }
+        }
+    }
+    var fileApplicationOpen: ([URL], URL, @escaping @MainActor @Sendable ((any Error)?) -> Void) -> Void = { urls, application, completion in
+        NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init()) { _, error in
+            Task { @MainActor in completion(error) }
+        }
+    }
+    var fileApplicationSetDefault: (URL, URL, @escaping @MainActor @Sendable ((any Error)?) -> Void) -> Void = { application, file, completion in
+        NSWorkspace.shared.setDefaultApplication(at: application, toOpenContentTypeOfFileAt: file) { error in
+            Task { @MainActor in completion(error) }
         }
     }
     private let finderDispatch: ([URL]) -> Void

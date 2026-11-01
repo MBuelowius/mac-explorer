@@ -102,6 +102,71 @@ private final class ScopedNavigationMetadata: Sendable {
 }
 
 @MainActor
+private final class ApplicationPickerDispatchProbe {
+    let application: URL
+    private(set) var checkbox: NSButton?
+    private(set) var parent: NSWindow?
+    private(set) var pickerCalls = 0
+    private(set) var launches: [(urls: [URL], application: URL)] = []
+    private(set) var defaults: [(application: URL, file: URL)] = []
+    private var pickerCompletion: (@MainActor (NSApplication.ModalResponse, URL?) -> Void)?
+    private var launchCompletion: (@MainActor @Sendable ((any Error)?) -> Void)?
+    private var defaultCompletion: (@MainActor @Sendable ((any Error)?) -> Void)?
+
+    init(window: ExplorerWindow, application: URL) {
+        self.application = application
+        window.fileApplicationPicker = { checkbox, parent, completion in
+            self.pickerCalls += 1
+            self.checkbox = checkbox
+            self.parent = parent
+            self.pickerCompletion = completion
+        }
+        window.fileApplicationOpen = { urls, application, completion in
+            self.launches.append((urls, application))
+            self.launchCompletion = completion
+        }
+        window.fileApplicationSetDefault = { application, file, completion in
+            self.defaults.append((application, file))
+            self.defaultCompletion = completion
+        }
+    }
+
+    func choose(_ response: NSApplication.ModalResponse = .OK, application: URL?) throws {
+        let completion = try #require(pickerCompletion)
+        pickerCompletion = nil
+        completion(response, application)
+    }
+
+    func finishDefault(_ error: (any Error)? = nil) throws {
+        let completion = try #require(defaultCompletion)
+        defaultCompletion = nil
+        completion(error)
+    }
+
+    func finishLaunch(_ error: (any Error)? = nil) throws {
+        let completion = try #require(launchCompletion)
+        launchCompletion = nil
+        completion(error)
+    }
+
+    func cancelPending() {
+        let picker = pickerCompletion
+        pickerCompletion = nil
+        picker?(.cancel, nil)
+        let setDefault = defaultCompletion
+        defaultCompletion = nil
+        setDefault?(CancellationError())
+        let launch = launchCompletion
+        launchCompletion = nil
+        launch?(CancellationError())
+    }
+
+    var hasPendingCompletion: Bool {
+        pickerCompletion != nil || defaultCompletion != nil || launchCompletion != nil
+    }
+}
+
+@MainActor
 private final class ScopedNavigationFixture {
     let application: ExplorerApp
     let root: URL
@@ -115,6 +180,7 @@ private final class ScopedNavigationFixture {
     var finderCalls: [[URL]] = []
     var pickerCompletions: [@MainActor ([URL]?) -> Void] = []
     var barriers: [ScopedNavigationBarrier] = []
+    private var applicationPickers: [ApplicationPickerDispatchProbe] = []
     private var retainedTasks: [Task<Void, Never>] = []
     private var retainedQueries: [Task<TagMetadataQuery.Result, any Error>] = []
     private let suite: String
@@ -246,6 +312,57 @@ private final class ScopedNavigationFixture {
         controller.secondaryIsActive = false
     }
 
+    func applicationPicker(_ controller: ExplorerWindow) -> ApplicationPickerDispatchProbe {
+        let probe = ApplicationPickerDispatchProbe(window: controller, application: root.appendingPathComponent("Captured.app"))
+        applicationPickers.append(probe)
+        return probe
+    }
+
+    func pickerSelection(_ controller: ExplorerWindow, types: [String], directory: Bool = false) throws -> [FileEntry] {
+        let folder = try #require(controller.commandLocation)
+        let entries = try types.enumerated().map { index, type in
+            let url = folder.appendingPathComponent("picker-\(index)", isDirectory: directory)
+            if directory { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) }
+            else { try Data([65]).write(to: url) }
+            return FileEntry(url: url, id: url.path, name: url.lastPathComponent, isDirectory: directory,
+                isPackage: false, isSymbolicLink: false, isPlaceholder: false, size: directory ? 0 : 1,
+                modified: .distantPast, created: .distantPast, kind: directory ? "Folder" : "Fixture file",
+                typeIdentifier: type, tags: [])
+        }
+        controller.commandBrowser.display(entries, directory: folder)
+        controller.commandBrowser.select(urls: entries.map(\.url))
+        return entries
+    }
+
+    func changePickerContext(_ controller: ExplorerWindow, secondary: Bool, change: String) async throws {
+        retainWork(controller)
+        switch change {
+        case "folder":
+            if secondary { controller.companion?.navigate(folder) }
+            else { controller.navigate(otherFolder) }
+        case "home":
+            if secondary { controller.companion?.navigate(.home) } else { controller.showHome() }
+        case "scope": openScope(controller, companion: secondary, scope: try scope())
+        case "pane": controller.secondaryIsActive = !secondary
+        case "replace":
+            if secondary {
+                let oldPane = try #require(controller.companion)
+                controller.openCompanion(otherFolder)
+                controller.companion?.address.readFolders = { _, _ in [] }
+                #expect(oldPane.isClosed && controller.companion !== oldPane)
+            } else {
+                controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+                let replacement = window()
+                await folderPanes(replacement)
+                #expect(replacement !== controller && controller.isClosed)
+            }
+        default:
+            if secondary { controller.companion?.closePane() }
+            else { controller.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+        }
+        retainWork(controller)
+    }
+
     func retainWork(_ controller: ExplorerWindow) {
         retainedTasks += [controller.listingTask, controller.gitTask, controller.companion?.gitTask, controller.companion?.task].compactMap { $0 }
         retainedTasks += Array(controller.address.folderTasks.values)
@@ -258,6 +375,7 @@ private final class ScopedNavigationFixture {
 
     func cleanup() async {
         NSApp.delegate = application
+        for picker in applicationPickers { picker.cancelPending() }
         if let task = application.operationTask { task.cancel(); await task.value }
         for barrier in barriers { await barrier.release() }
         for controller in windows {
@@ -694,12 +812,11 @@ struct ScopedTagNavigationTests {
             window.secondaryIsActive = secondary
             if command == "batch" { window.commandBrowser.select(urls: window.commandBrowser.entries.map(\.url)) }
             var completion: (@MainActor (NSApplication.ModalResponse) -> Void)?
-            var applicationCompletion: (@MainActor (NSApplication.ModalResponse, URL?) -> Void)?
+            let picker = fixture.applicationPicker(window)
             window.fileCommandSheet = { alert, _, done in
                 if let field = alert.accessoryView as? NSTextField { field.stringValue = "must-not-dispatch.txt" }
                 completion = done
             }
-            window.fileApplicationPicker = { _, _, done in applicationCompletion = done }
             let identity = window.commandIdentity
             switch command {
             case "rename": window.renameItem(nil)
@@ -712,7 +829,10 @@ struct ScopedTagNavigationTests {
             case "trash": window.trashItems(nil)
             default: window.openWith(nil)
             }
-            if command == "openWith" { _ = try #require(applicationCompletion) }
+            if command == "openWith" {
+                #expect(picker.pickerCalls == 1)
+                try #require(picker.hasPendingCompletion)
+            }
             else { _ = try #require(completion) }
             fixture.retainWork(window)
             let scope = try fixture.scope()
@@ -720,10 +840,164 @@ struct ScopedTagNavigationTests {
             fixture.retainWork(window)
             #expect(!window.isCurrentCommand(identity))
             completion?(.alertFirstButtonReturn)
-            applicationCompletion?(.OK, URL(fileURLWithPath: "/Applications/Captured.app"))
+            if command == "openWith" { try picker.choose(application: picker.application) }
+            #expect(picker.launches.isEmpty && picker.defaults.isEmpty && !picker.hasPendingCompletion)
             #expect(!fixture.application.isOperating && fixture.application.records.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: fixture.folder.appendingPathComponent("must-not-dispatch.txt").path))
             #expect(!FileManager.default.fileExists(atPath: fixture.otherFolder.appendingPathComponent("must-not-dispatch.txt").path))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func applicationPickerOffLaunchesCapturedSelectionOnce(_ secondary: Bool) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let entries = try fixture.pickerSelection(window, types: ["public.plain-text", "public.plain-text"])
+            let picker = fixture.applicationPicker(window)
+            window.openWith(nil)
+            let checkbox = try #require(picker.checkbox)
+            #expect(picker.pickerCalls == 1 && picker.parent === window.window)
+            #expect(checkbox.title == "Always use this application for \(entries[0].kind) files")
+            #expect(checkbox.isEnabled && checkbox.state == .off)
+            window.commandBrowser.select(urls: [])
+            try picker.choose(application: picker.application)
+            #expect(picker.launches.count == 1 && picker.defaults.isEmpty)
+            let launch = try #require(picker.launches.first)
+            #expect(launch.urls == entries.map(\.url) && launch.application == picker.application)
+            #expect(fixture.application.recent.isEmpty)
+            try picker.finishLaunch()
+            #expect(fixture.application.recent == Array(entries.map(\.url).reversed()))
+            #expect(picker.launches.count == 1 && !picker.hasPendingCompletion)
+        }
+    }
+
+    @Test(arguments: [false, true], ["cancel", "missingApplication"])
+    func applicationPickerCancellationAndMissingApplicationDispatchNothing(_ secondary: Bool, _ result: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let picker = fixture.applicationPicker(window)
+            window.openWith(nil)
+            #expect(picker.pickerCalls == 1)
+            let checkbox = try #require(picker.checkbox)
+            #expect(checkbox.isEnabled && checkbox.state == .off)
+            checkbox.state = .on
+            try picker.choose(result == "cancel" ? .cancel : .OK,
+                application: result == "cancel" ? picker.application : nil)
+            #expect(picker.launches.isEmpty && picker.defaults.isEmpty && !picker.hasPendingCompletion)
+            #expect(fixture.application.recent.isEmpty && fixture.application.records.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], ["folder", "home", "scope", "pane", "close", "replace"])
+    func staleApplicationPickerChoiceDispatchesNeitherLaunchNorDefault(_ secondary: Bool, _ change: String) async throws {
+        for alwaysOn in [false, true] {
+            try await withScopedNavigationFixture { fixture in
+                let window = fixture.window()
+                await fixture.folderPanes(window)
+                window.secondaryIsActive = secondary
+                let picker = fixture.applicationPicker(window)
+                window.openWith(nil)
+                let checkbox = try #require(picker.checkbox)
+                #expect(checkbox.isEnabled && checkbox.state == .off)
+                checkbox.state = alwaysOn ? .on : .off
+                let identity = window.commandIdentity
+                try await fixture.changePickerContext(window, secondary: secondary, change: change)
+                #expect(!window.isCurrentCommand(identity))
+                try picker.choose(application: picker.application)
+                #expect(picker.pickerCalls == 1 && picker.launches.isEmpty && picker.defaults.isEmpty)
+                #expect(!picker.hasPendingCompletion && fixture.application.recent.isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true], ["success", "defaultError", "launchError"])
+    func applicationPickerAlwaysWaitsForDefaultOutcome(_ secondary: Bool, _ outcome: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let entries = try fixture.pickerSelection(window, types: ["public.plain-text", "public.plain-text"])
+            let picker = fixture.applicationPicker(window)
+            window.openWith(nil)
+            let checkbox = try #require(picker.checkbox)
+            #expect(checkbox.isEnabled && checkbox.state == .off)
+            checkbox.state = .on
+            try picker.choose(application: picker.application)
+            #expect(picker.defaults.count == 1 && picker.launches.isEmpty)
+            let setDefault = try #require(picker.defaults.first)
+            #expect(setDefault.application == picker.application && setDefault.file == entries[0].url)
+            #expect(fixture.application.recent.isEmpty && window.window?.attachedSheet == nil)
+            let error = NSError(domain: "ApplicationPickerFixture", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Fixture application dispatch failed"])
+            try picker.finishDefault(outcome == "defaultError" ? error : nil)
+            if outcome == "defaultError" {
+                #expect(picker.launches.isEmpty && fixture.application.recent.isEmpty)
+            } else {
+                #expect(picker.launches.count == 1)
+                let launch = try #require(picker.launches.first)
+                #expect(launch.urls == entries.map(\.url) && launch.application == picker.application)
+                try picker.finishLaunch(outcome == "launchError" ? error : nil)
+                #expect(fixture.application.recent == (outcome == "success" ? Array(entries.map(\.url).reversed()) : []))
+            }
+            if outcome == "success" { #expect(window.window?.attachedSheet == nil) }
+            else {
+                let sheet = try #require(window.window?.attachedSheet)
+                #expect(Self.textFields(in: sheet.contentView!).map(\.stringValue).contains(error.localizedDescription))
+                window.window?.endSheet(sheet, returnCode: .cancel)
+            }
+            #expect(picker.pickerCalls == 1 && picker.defaults.count == 1 && !picker.hasPendingCompletion)
+        }
+    }
+
+    @Test(arguments: [false, true], ["folder", "home", "scope", "pane", "close", "replace"])
+    func admittedDefaultChangeCannotLaunchAfterContextChanges(_ secondary: Bool, _ change: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let capturedURLs = window.commandSelection.map(\.url)
+            let picker = fixture.applicationPicker(window)
+            window.openWith(nil)
+            let checkbox = try #require(picker.checkbox)
+            #expect(checkbox.isEnabled && checkbox.state == .off)
+            checkbox.state = .on
+            try picker.choose(application: picker.application)
+            #expect(picker.defaults.count == 1 && picker.launches.isEmpty)
+            let setDefault = try #require(picker.defaults.first)
+            #expect(setDefault.application == picker.application && setDefault.file == capturedURLs[0])
+            let identity = window.commandIdentity
+            try await fixture.changePickerContext(window, secondary: secondary, change: change)
+            #expect(!window.isCurrentCommand(identity))
+            try picker.finishDefault()
+            #expect(picker.defaults.count == 1 && picker.launches.isEmpty && !picker.hasPendingCompletion)
+            #expect(fixture.application.recent.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], ["directory", "mixedTypes"])
+    func applicationPickerDisabledAlwaysRemainsOffAndLaunchesNormally(_ secondary: Bool, _ selection: String) async throws {
+        try await withScopedNavigationFixture { fixture in
+            let window = fixture.window()
+            await fixture.folderPanes(window)
+            window.secondaryIsActive = secondary
+            let entries = try fixture.pickerSelection(window,
+                types: selection == "directory" ? ["public.folder"] : ["public.plain-text", "public.png"],
+                directory: selection == "directory")
+            let picker = fixture.applicationPicker(window)
+            window.openWith(nil)
+            let checkbox = try #require(picker.checkbox)
+            #expect(checkbox.title == "Always use this application for \(entries[0].kind) files")
+            #expect(!checkbox.isEnabled && checkbox.state == .off)
+            try picker.choose(application: picker.application)
+            #expect(picker.pickerCalls == 1 && picker.defaults.isEmpty && picker.launches.count == 1)
+            let launch = try #require(picker.launches.first)
+            #expect(launch.urls == entries.map(\.url) && launch.application == picker.application)
+            try picker.finishLaunch()
+            #expect(!picker.hasPendingCompletion)
         }
     }
 
