@@ -98,8 +98,14 @@ extension ExplorerWindow {
     @objc func openInApplication(_ sender: NSMenuItem) { guard fileCommandsAllowed else { return }; launchFiles(commandSelection.map(\.url), application: sender.representedObject as! URL, identity: commandIdentity) }
     private func launchFiles(_ urls: [URL], application: URL, identity: UUID) {
         guard isCurrentCommand(identity), !urls.isEmpty else { return }
+        let originalWindow = window
+        let errorSheet = fileApplicationErrorSheet
+        let errorAppModal = fileApplicationErrorAppModal
         fileApplicationOpen(urls, application) { [weak self] error in
-            if let error { self?.showError(error) }
+            if let error {
+                ExplorerWindow.routeFileApplicationError(error, owner: self, capturedWindow: originalWindow,
+                    sheet: errorSheet, appModal: errorAppModal)
+            }
             else { for url in urls { self?.application.recordRecent(url) } }
         }
     }
@@ -110,12 +116,18 @@ extension ExplorerWindow {
         guard !entries.isEmpty else { return }
         let always = NSButton(checkboxWithTitle: "Always use this application for \(entries[0].kind) files", target: nil, action: nil)
         always.isEnabled = !entries[0].isDirectory && entries.allSatisfy { $0.typeIdentifier == entries[0].typeIdentifier }
+        let originalWindow = window
+        let errorSheet = fileApplicationErrorSheet
+        let errorAppModal = fileApplicationErrorAppModal
         fileApplicationPicker(always, window!) { [weak self] response, selectedApplication in
             guard response == .OK, let app = selectedApplication, let self, self.isCurrentCommand(identity) else { return }
             let urls = entries.map(\.url)
             if always.state == .on {
                 self.fileApplicationSetDefault(app, urls[0]) { error in
-                    if let error { self.showError(error) } else { self.launchFiles(urls, application: app, identity: identity) }
+                    if let error {
+                        ExplorerWindow.routeFileApplicationError(error, owner: self, capturedWindow: originalWindow,
+                            sheet: errorSheet, appModal: errorAppModal)
+                    } else { self.launchFiles(urls, application: app, identity: identity) }
                 }
             } else { self.launchFiles(urls, application: app, identity: identity) }
         }

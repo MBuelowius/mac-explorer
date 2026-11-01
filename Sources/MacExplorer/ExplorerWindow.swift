@@ -41,6 +41,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             Task { @MainActor in completion(error) }
         }
     }
+    var fileApplicationErrorSheet: @MainActor @Sendable (Error, NSWindow) -> Void = { error, window in
+        NSAlert(error: error).beginSheetModal(for: window)
+    }
+    var fileApplicationErrorAppModal: @MainActor @Sendable (Error) -> Void = { error in
+        _ = NSAlert(error: error).runModal()
+    }
+
+    static func routeFileApplicationError(_ error: Error, owner: ExplorerWindow?, capturedWindow: NSWindow?,
+        sheet: @MainActor @Sendable (Error, NSWindow) -> Void,
+        appModal: @MainActor @Sendable (Error) -> Void) {
+        if owner?.isClosed == false, let capturedWindow {
+            sheet(error, capturedWindow)
+        } else {
+            appModal(error)
+        }
+    }
+
     private let finderDispatch: ([URL]) -> Void
     private(set) var navigationIdentity = UUID()
     private(set) var isClosed = false
