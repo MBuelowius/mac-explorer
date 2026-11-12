@@ -601,7 +601,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.home.navigate = { [weak self] url in self?.secondaryIsActive = false; self?.navigate(url) }
         browser.home.openDestination = { [weak self] url, destination in self?.openHomeLocation(url, destination: destination) }
         browser.selectionChanged = { [weak self] selected in
-            guard let self else { return }
+            guard let self, !self.isClosed else { return }
             let wasDelivering = self.isDeliveringPrimarySelection
             self.isDeliveringPrimarySelection = true
             defer { self.isDeliveringPrimarySelection = wasDelivering }
