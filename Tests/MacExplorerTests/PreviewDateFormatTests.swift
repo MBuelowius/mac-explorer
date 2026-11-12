@@ -223,6 +223,8 @@ extension AppKitWindowTests.PreviewDateFormatTests {
             NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
             pane.synchronizeDateClock()
             #expect(!pane.dateClockIsRunning && probe.counts == cleared)
+            pane.viewDidAppear()
+            #expect(!pane.dateClockIsRunning)
             pane.updateSelection([first])
             #expect(pane.dateClockIsRunning)
             pane.viewDidDisappear()
@@ -306,7 +308,7 @@ extension AppKitWindowTests.PreviewDateFormatTests {
             let gallery = try #require(previewDateDescendants(browser.view).compactMap { $0 as? FileGalleryPreview }.first)
             let probe = PreviewDateProbe()
             probe.install(gallery)
-            browser.entries = entries
+            browser.display(entries, directory: fixture.root)
             let window = PreviewDateVisibilityWindow(contentViewController: browser)
             window.isReleasedWhenClosed = false
             defer { browser.suspendFolderSurface(); window.contentViewController = nil; window.close() }
