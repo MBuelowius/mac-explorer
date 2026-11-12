@@ -17,7 +17,9 @@ final class FilePreviewPane: NSViewController {
     private let content = NSView()
     private let consent = NSButton(title: "Download and Preview", target: nil, action: nil)
     private let properties = NSButton(title: "Show Properties", target: nil, action: nil)
-    private var preview: QLPreviewView?
+    var availability: (URL) throws -> QuickLookPreviewContent.Availability = { try QuickLookPreviewContent.availability(for: $0) }
+    var makeContent: (URL) -> QuickLookPreviewContent? = { QuickLookPreviewContent.native($0) }
+    private var preview: QuickLookPreviewContent?
     private var entry: FileEntry?
     private var consentURL: URL?
     private var propertiesWindow: FilePropertiesWindowController?
@@ -106,11 +108,10 @@ final class FilePreviewPane: NSViewController {
         }
         consent.isHidden = true
         guard view.window != nil else { message.stringValue = "Preview appears when this pane is visible."; return }
-        guard let preview = QLPreviewView(frame: .zero, style: .normal) else {
+        guard let session = makeContent(entry.url) else {
             message.stringValue = "Quick Look is unavailable for this item."; return
         }
-        preview.autostarts = false
-        preview.shouldCloseWithWindow = false
+        let preview = session.view
         preview.translatesAutoresizingMaskIntoConstraints = false
         content.isHidden = false
         content.addSubview(preview)
@@ -118,8 +119,7 @@ final class FilePreviewPane: NSViewController {
             preview.leadingAnchor.constraint(equalTo: content.leadingAnchor), preview.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             preview.topAnchor.constraint(equalTo: content.topAnchor), preview.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         ])
-        preview.previewItem = entry.url as NSURL
-        self.preview = preview
+        self.preview = session
         message.stringValue = ""
         message.isHidden = true
     }
@@ -141,9 +141,7 @@ final class FilePreviewPane: NSViewController {
         guard let preview else { return }
         self.preview = nil
         // This pane owns teardown; window closure must not close Quick Look twice.
-        preview.previewItem = nil
         preview.close()
-        preview.removeFromSuperview()
     }
     override func viewDidAppear() { super.viewDidAppear(); renderPreview() }
     override func viewDidDisappear() { super.viewDidDisappear(); clearPreview(); consentURL = nil }

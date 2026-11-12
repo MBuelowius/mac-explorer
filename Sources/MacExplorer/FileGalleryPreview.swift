@@ -4,7 +4,10 @@ import Quartz
 
 @MainActor
 final class FileGalleryPreview: NSView {
-    private var preview: QLPreviewView?
+    var availability: (URL) throws -> QuickLookPreviewContent.Availability = { try QuickLookPreviewContent.availability(for: $0) }
+    var makeContent: (URL) -> QuickLookPreviewContent? = { QuickLookPreviewContent.native($0, clearsItemOnClose: false) }
+    var iconForFile: (String) -> NSImage? = { NSWorkspace.shared.icon(forFile: $0) }
+    private var preview: QuickLookPreviewContent?
     private let icon = NSImageView()
     private let title = NSTextField(wrappingLabelWithString: "Select a file to preview")
     private let information = NSTextField(wrappingLabelWithString: "")
@@ -79,13 +82,12 @@ final class FileGalleryPreview: NSView {
         clearPreview()
         toolTip = entry.url.path
         representedEntry = entry
-        icon.image = NSWorkspace.shared.icon(forFile: entry.url.path)
+        icon.image = iconForFile(entry.url.path)
         // Avoid triggering cloud downloads merely by moving the selection.
         guard window != nil, !entry.canBrowse, !entry.isPlaceholder else { return }
-        let preview = QLPreviewView(frame: .zero, style: .normal)!
+        guard let session = makeContent(entry.url) else { return }
+        let preview = session.view
         preview.translatesAutoresizingMaskIntoConstraints = false
-        preview.autostarts = false
-        preview.shouldCloseWithWindow = false
         content.addSubview(preview)
         NSLayoutConstraint.activate([
             preview.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -93,15 +95,13 @@ final class FileGalleryPreview: NSView {
             preview.topAnchor.constraint(equalTo: content.topAnchor),
             preview.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         ])
-        preview.previewItem = entry.url as NSURL
-        self.preview = preview
+        self.preview = session
     }
 
     func clearPreview() {
         let previous = preview
         preview = nil
         previous?.close()
-        previous?.removeFromSuperview()
         representedEntry = nil
         toolTip = nil
     }
