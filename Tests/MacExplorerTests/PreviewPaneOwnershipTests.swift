@@ -144,6 +144,12 @@ private final class PreviewOwnershipProbe {
 }
 
 @MainActor
+private final class PreviewOwnershipResponderWindow: NSWindow {
+    var responderForSelection: NSResponder?
+    override var firstResponder: NSResponder? { responderForSelection }
+}
+
+@MainActor
 private func previewOwnershipConsent(_ view: NSView) -> NSButton? {
     for child in view.subviews {
         if let button = child as? NSButton, button.title == "Download and Preview" { return button }
@@ -190,6 +196,61 @@ private func withPreviewOwnershipFixture(
 }
 
 extension AppKitWindowTests.PreviewPaneOwnershipTests {
+    @Test func selectionDrivenActivationCreatesOnePreviewInEachDirection() async throws {
+        for initiallyCompanion in [false, true] {
+            try await withPreviewOwnershipFixture { fixture, owner, companion, probe in
+                let primary = previewOwnershipEntry("Primary.txt", kind: "Primary kind", root: fixture.root)
+                let secondary = previewOwnershipEntry("Companion.txt", kind: "Companion kind", root: fixture.root)
+                owner.browser.display([primary], directory: fixture.root)
+                companion.browser.display([secondary], directory: fixture.root)
+                owner.browser.select(urls: [primary.url])
+                companion.browser.select(urls: [secondary.url])
+                let search = try #require(owner.search.searchField as? PaneSearchField)
+                if initiallyCompanion { companion.activate?() } else { search.activate?() }
+
+                let originalWindow = try #require(owner.window)
+                let shell = try #require(originalWindow.contentViewController)
+                let window = PreviewOwnershipResponderWindow(contentRect: originalWindow.contentLayoutRect,
+                    styleMask: [.borderless], backing: .buffered, defer: true)
+                window.isReleasedWhenClosed = false
+                originalWindow.contentViewController = nil
+                window.contentViewController = shell
+                owner.window = window
+                defer {
+                    owner.filePreview.clearPreview()
+                    window.contentViewController = nil
+                    window.contentView = nil
+                    owner.window = originalWindow
+                    originalWindow.contentViewController = shell
+                    window.close()
+                    owner.filePreview.clearPreview()
+                }
+                let target = initiallyCompanion ? owner.browser : companion.browser
+                window.responderForSelection = target.table
+                try #require(target.view.window === window)
+                fixture.defaults.set(true, forKey: "showPreviewPane")
+                owner.applyPresentationSettings(ExplorerSettingsValues(defaults: fixture.defaults), changedKey: "showPreviewPane")
+                let initial = initiallyCompanion ? secondary : primary
+                try #require(probe.loads.last == initial.url)
+                let baseline = probe.counts
+                let histories = [owner.history, companion.history]
+                let directories = [owner.browser.acceptedColumnFolder, companion.browser.acceptedColumnFolder]
+                let expected = initiallyCompanion ? primary : secondary
+
+                target.select(urls: [expected.url])
+
+                #expect(owner.secondaryIsActive == !initiallyCompanion)
+                #expect(owner.commandSelection == [expected] && owner.inspector.entries == [expected])
+                #expect(previewOwnershipLabels(owner.filePreview.view).contains(expected.name))
+                #expect(probe.counts == baseline.enumerated().map { $0.element + 1 })
+                #expect(probe.reads.last == expected.url && probe.loads.last == expected.url)
+                #expect([owner.browser.selected, companion.browser.selected] == [[primary], [secondary]])
+                #expect([owner.history, companion.history] == histories)
+                #expect([owner.browser.acceptedColumnFolder, companion.browser.acceptedColumnFolder] == directories)
+            }
+        }
+    }
+
     @Test func repeatedActivationIsIdleAndCollapsedChangesWaitForExpansion() async throws {
         try await withPreviewOwnershipFixture { fixture, owner, companion, probe in
             let search = try #require(owner.search.searchField as? PaneSearchField)
