@@ -103,7 +103,7 @@ final class DetailsWidthFixture {
     private let suite: String
     private let previousDelegate: (any NSApplicationDelegate)?
     private let previousAppearance: NSAppearance?
-    private let windowAppearances: [(NSWindow, NSAppearance?)]
+    private let windowAppearances: [WindowAppearanceSnapshot]
     private let preferences: [(String, Any?)]
     private var tasks: [Task<Void, Never>] = []
     private var queries: [Task<TagMetadataQuery.Result, any Error>] = []
@@ -133,7 +133,7 @@ final class DetailsWidthFixture {
         let nativeApplication = NSApplication.shared
         previousDelegate = nativeApplication.delegate
         previousAppearance = nativeApplication.appearance
-        windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
+        windowAppearances = nativeApplication.windows.map { WindowAppearanceSnapshot(window: $0, appearance: $0.appearance) }
         let columnKeys = ["name", "modified", "created", "kind", "size", "tags", "git", "gitAuthorDetails", "gitDateDetails", "gitMessageDetails", "gitSHADetails"].map { "column.\($0)" }
         preferences = (Array(isolated.keys) + columnKeys + [DateTimeFormat.preferenceKey]).map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in columnKeys + [DateTimeFormat.preferenceKey] { UserDefaults.standard.removeObject(forKey: key) }
@@ -250,7 +250,7 @@ final class DetailsWidthFixture {
         do { try FileManager.default.removeItem(at: root) }
         catch { Issue.record(error) }
         NSApp.appearance = previousAppearance
-        for (window, appearance) in windowAppearances { window.appearance = appearance }
+        for snapshot in windowAppearances { snapshot.window?.appearance = snapshot.appearance }
         for (key, value) in preferences { UserDefaults.standard.set(value, forKey: key) }
         defaults.removePersistentDomain(forName: suite)
         NSApp.delegate = previousDelegate

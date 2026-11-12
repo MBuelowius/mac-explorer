@@ -1,5 +1,12 @@
+import AppKit
 import Foundation
 import Testing
+
+@MainActor
+struct WindowAppearanceSnapshot {
+    weak var window: NSWindow?
+    let appearance: NSAppearance?
+}
 
 // Synchronous and asynchronous fixtures share the process delegate and standard preferences.
 @Suite(.serialized) @MainActor

@@ -19,13 +19,13 @@ struct StartupAppearanceTests {
         let nativeApplication = NSApplication.shared
         let previousDelegate = nativeApplication.delegate
         let previousAppearance = nativeApplication.appearance
-        let windowAppearances = nativeApplication.windows.map { ($0, $0.appearance) }
+        let windowAppearances = nativeApplication.windows.map { WindowAppearanceSnapshot(window: $0, appearance: $0.appearance) }
         let defaults = UserDefaults.standard
         let previousTheme = defaults.object(forKey: "explorerTheme")
         let application = ExplorerApp(operations: FileOperations(journal: root.appendingPathComponent("operations.json")))
         defer {
             nativeApplication.appearance = previousAppearance
-            for (window, appearance) in windowAppearances { window.appearance = appearance }
+            for snapshot in windowAppearances { snapshot.window?.appearance = snapshot.appearance }
             defaults.set(previousTheme, forKey: "explorerTheme")
             nativeApplication.delegate = previousDelegate
             withExtendedLifetime(application) {}
