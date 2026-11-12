@@ -86,7 +86,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 sidebar.cancelPendingNavigation()
                 synchronizeSidebarSelection()
                 if commandRoute.scopedTag != nil { clearFilePresentation() }
-                else { synchronizeInspectorSelection() }
+                else {
+                    synchronizeInspectorSelection()
+                    if !isClosed, !previewPaneItem.isCollapsed { filePreview.updateSelection(commandSelection) }
+                }
             }
         }
     }
