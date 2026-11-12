@@ -89,6 +89,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 if commandRoute.scopedTag != nil { clearFilePresentation() }
                 else {
                     synchronizeInspectorSelection()
+                    // Selection callbacks finish their own Preview update after activation.
                     if !isClosed, !previewPaneItem.isCollapsed, !isDeliveringPrimarySelection,
                        companion?.isDeliveringSelection != true { filePreview.updateSelection(commandSelection) }
                 }

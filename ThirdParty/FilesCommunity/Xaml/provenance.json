@@ -775,6 +775,33 @@
         "Sources/MacExplorer/ExplorerWindow.swift"
       ],
       "adaptation": "The pinned Info Pane XAML binds cached FileProperty.ValueText. FileProperty selects DateTimeOffsetToStringConverter for captured date values, and that converter delegates to the selected formatter's ToLongLabel. InfoPaneViewModel.UpdateDateDisplay reprojects cached date properties without reloading preview content. The handwritten native Preview pane now uses the existing DateLabelSnapshot long projection for Created and Modified; Gallery uses its compact short projection as a native summary adaptation. Existing Foundation locale behavior, local POSIX Universal format, Application relative labels and blank invalid sentinels remain shared formatter policy. Initial settings and explicit format changes propagate through the existing window and browser owners. Non-date metadata and cloud, error and consent presentation remain cached; date changes do not call selection, availability, icon, content factory or close paths. Gallery receives the browser's immutable date snapshot and shares its existing eligible clock instead of owning another timer. Selection resynchronizes Gallery clock eligibility; existing Details fitting and settings behavior is retained. Preview owns a generation-guarded Application-format clock with appearance, visibility, tab, collapse, clear and permanent-close gates. Ordinary disappearance suspends its date presentation; explicit clear remains distinct so later appearance callbacks cannot restart the cleared clock without a new selection. Existing Quick Look appearance and teardown behavior remains separate from date-only projection. Nominal timer intervals are not hard delivery or latency guarantees. Owned tests use fake preview sessions and controlled visibility properties; they do not establish actual OS visibility, focus, VoiceOver, native Quick Look rendering or provider behavior. The actual inspected source headers declare MIT; no upstream implementation or assets are newly vendored. Verified pinned blobs include FileProperty.cs: 5af66631c86641058ac3d5c23bda6508828fe317, DateTimeOffsetToStringConverter.cs: 8202efbbdf6e16041d53304d00873b977b8d0c3a and ApplicationDateTimeFormatter.cs: b122431d67f99a605d96431271041fd82a2375c0. The source pin is unchanged; no Windows runtime equivalence is claimed."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/UserControls/Pane/InfoPane.xaml",
+        "src/Files.App/UserControls/Pane/InfoPane.xaml.cs",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs",
+        "src/Files.App/Data/Contexts/ContentPage/ContentPageContext.cs",
+        "src/Files.App/Data/Contexts/MultiPanes/MultiPanesContext.cs",
+        "src/Files.App/Views/ShellPanesPage.xaml",
+        "src/Files.App/Views/ShellPanesPage.xaml.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/UserControls/Pane/InfoPane.xaml": "MIT",
+        "src/Files.App/UserControls/Pane/InfoPane.xaml.cs": "MIT",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs": "MIT",
+        "src/Files.App/Data/Contexts/ContentPage/ContentPageContext.cs": "MIT",
+        "src/Files.App/Data/Contexts/MultiPanes/MultiPanesContext.cs": "MPL-2.0",
+        "src/Files.App/Views/ShellPanesPage.xaml": "MPL-2.0",
+        "src/Files.App/Views/ShellPanesPage.xaml.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/CompanionPane.swift"
+      ],
+      "adaptation": "The pinned Info Pane binds its title to SelectedItem.Name and content to PreviewPaneContent. ShellPanesPage changes ActivePane on pane focus and notifies ActivePaneOrColumn; MultiPanesContext relays the active-context transition. ContentPageContext refreshes its cached selection from the active toolbar and notifies Folder, which InfoPaneViewModel observes before projecting its selected Preview. The native window now projects cached commandSelection to expanded Preview when its active pane changes, preserving the existing closed, scoped-route and visibility guards. Native independent pane selections are intentionally retained; upstream Pane_GotFocus clears the outgoing selection. Repeated same-owner activation remains idle, collapsed Preview waits for expansion, and empty or multiple selections clear the prior single-item presentation. The existing Preview selection route retains consent reset, fresh recognized-cloud availability checks, date-clock eligibility and owned teardown. Scoped synchronous selection-delivery flags keep selection-driven activation from projecting once in the setter and again in its existing callback; callback completion restores the previous delivery state. Explicit activation still projects immediately. These are handwritten changes to existing AppKit owners; no C# context architecture, XAML, implementation or assets are copied or newly vendored. Actual inspected headers are recorded individually: MultiPanesContext.cs and ShellPanesPage.xaml declare MPL-2.0; the other listed files declare MIT. Verified pinned blobs include ContentPageContext.cs adca47d790174d9f1ba70d7c9d8d23d8a0976852, MultiPanesContext.cs de4ffb3752a69768902270f10823a7fa8bcb09fa, ShellPanesPage.xaml c610024618c41a6244537896db1ef93893bb01ff and ShellPanesPage.xaml.cs 0900abda6c739f10a56a6ee3f0017696283c5c60. Tests use fake ordinary NSView sessions and a controlled responder getter to exercise logical callback conditions without focus events or OS input. They do not establish physical focus reachability, native Quick Look rendering, VoiceOver, provider hydration, latency or Windows runtime equivalence. The source pin is unchanged."
     }
   ]
 }
