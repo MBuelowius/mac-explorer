@@ -90,7 +90,7 @@ final class FilePreviewPane: NSViewController {
     }
 
     private func renderPreview() {
-        clearPreview()
+        releasePreview()
         guard let entry else { return }
         message.isHidden = false
         if entry.isSymbolicLink {
@@ -108,6 +108,18 @@ final class FilePreviewPane: NSViewController {
         }
         consent.isHidden = true
         guard view.window != nil else { message.stringValue = "Preview appears when this pane is visible."; return }
+        do {
+            let fresh = try availability(entry.url)
+            if fresh == .downloadRequired && consentURL != entry.url {
+                message.stringValue = "This file is stored in the cloud. Previewing it may download its contents."
+                consent.isHidden = false
+                return
+            }
+        } catch {
+            consentURL = nil
+            message.stringValue = "Preview is unavailable because this file’s cloud availability could not be checked."
+            return
+        }
         content.isHidden = false
         guard let session = makeContent(entry.url, content) else {
             content.isHidden = true
@@ -118,7 +130,8 @@ final class FilePreviewPane: NSViewController {
         message.isHidden = true
     }
     @objc private func allowPreview() {
-        consentURL = entry?.url
+        guard view.window != nil, let entry else { return }
+        consentURL = entry.url
         renderPreview()
     }
     @objc private func showProperties() {
@@ -131,6 +144,11 @@ final class FilePreviewPane: NSViewController {
         propertiesWindow = host; host.showWindow(nil)
     }
     func clearPreview() {
+        consentURL = nil
+        consent.isHidden = true
+        releasePreview()
+    }
+    private func releasePreview() {
         content.isHidden = true
         guard let preview else { return }
         self.preview = nil

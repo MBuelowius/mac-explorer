@@ -78,14 +78,30 @@ final class FileGalleryPreview: NSView {
         let date = entry.modified.formatted(date: .abbreviated, time: .shortened)
         let size = entry.isDirectory ? nil : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
         information.stringValue = ([entry.kind, size, "Modified \(date)"] + entry.tags.map(\.name)).compactMap { $0 }.joined(separator: " · ")
-        guard representedEntry != entry else { return }
+        guard representedEntry != entry || preview == nil else { return }
         clearPreview()
         toolTip = entry.url.path
         representedEntry = entry
         icon.image = iconForFile(entry.url.path)
         // Avoid triggering cloud downloads merely by moving the selection.
-        guard window != nil, !entry.canBrowse, !entry.isPlaceholder else { return }
-        guard let session = makeContent(entry.url, content) else { return }
+        guard window != nil, !entry.canBrowse, !entry.isSymbolicLink else { return }
+        if entry.isPlaceholder {
+            information.stringValue += "\nThis file is stored in the cloud."
+            return
+        }
+        do {
+            guard try availability(entry.url) == .local else {
+                information.stringValue += "\nThis file is stored in the cloud."
+                return
+            }
+        } catch {
+            information.stringValue += "\nPreview is unavailable because this file’s cloud availability could not be checked."
+            return
+        }
+        guard let session = makeContent(entry.url, content) else {
+            information.stringValue += "\nQuick Look is unavailable for this item."
+            return
+        }
         self.preview = session
     }
 
