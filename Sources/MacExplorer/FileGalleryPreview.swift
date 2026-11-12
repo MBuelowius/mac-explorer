@@ -84,7 +84,7 @@ final class FileGalleryPreview: NSView {
         representedEntry = entry
         icon.image = iconForFile(entry.url.path)
         // Avoid triggering cloud downloads merely by moving the selection.
-        guard window != nil, !entry.canBrowse, !entry.isSymbolicLink else { return }
+        guard window != nil, !entry.canBrowse else { return }
         if entry.isPlaceholder {
             information.stringValue += "\nThis file is stored in the cloud."
             return

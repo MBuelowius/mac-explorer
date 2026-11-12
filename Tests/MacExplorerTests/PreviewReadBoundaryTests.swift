@@ -168,7 +168,7 @@ struct PreviewReadBoundaryTests {
         #expect(f.closes == [1, 2, 3])
     }
 
-    @Test func detachedComponentsAndNonContentEntriesDoNotReadOrDispatch() {
+    @Test func detachedComponentsAndExistingEntryGuardsRemainIntact() {
         let f = PreviewBoundaryFixture(); defer { f.cleanUp() }
         let entry = previewEntry()
         f.pane.updateSelection([entry]); f.gallery.display([entry])
@@ -179,8 +179,11 @@ struct PreviewReadBoundaryTests {
             f.pane.updateSelection([item])
         }
         f.detach(); f.attachGallery()
-        for item in [previewEntry(folder: true), previewEntry(symlink: true)] { f.gallery.display([item]) }
+        f.gallery.display([previewEntry(folder: true)])
         #expect(f.reads.isEmpty); #expect(f.loads.isEmpty)
+        let link = previewEntry(symlink: true)
+        f.gallery.display([link])
+        #expect(f.reads == [link.url]); #expect(f.loads == [link.url])
     }
 
     @Test func galleryRetriesBlockedSameEntryAndRemainsPassive() {
