@@ -25,6 +25,7 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
     var isDetailsTagOwnerCurrent: () -> Bool = { false }
     private var stopped = false
     private(set) var isClosed = false
+    private(set) var isDeliveringSelection = false
     var options = BrowseOptions()
     var tagSelectionActive = false
     var restoreGrouping: ((URL) -> Void)?
@@ -157,6 +158,9 @@ final class CompanionPane: NSViewController, NSTextFieldDelegate, NSSearchFieldD
         browser.home.navigate = { [weak self] in self?.navigate($0) }
         browser.selectionChanged = { [weak self] entries in
             guard let self, self.route.scopedTag == nil, !self.stopped else { return }
+            let wasDelivering = self.isDeliveringSelection
+            self.isDeliveringSelection = true
+            defer { self.isDeliveringSelection = wasDelivering }
             if !self.browser.isDeliveringListingRefresh,
                let responder = self.view.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) { self.activate?() }
             self.selectionChanged?(entries)

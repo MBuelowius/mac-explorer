@@ -80,6 +80,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var compactPresentation: (collapsed: [Bool], companionCollapsed: Bool?, companionCanCollapse: Bool?, secondaryActive: Bool)?
     var isCompactOverlay: Bool { (window as? FilesWindow)?.isCompactOverlay == true }
     var companion: CompanionPane?
+    private var isDeliveringPrimarySelection = false
     var secondaryIsActive = false {
         didSet {
             if oldValue != secondaryIsActive {
@@ -88,7 +89,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                 if commandRoute.scopedTag != nil { clearFilePresentation() }
                 else {
                     synchronizeInspectorSelection()
-                    if !isClosed, !previewPaneItem.isCollapsed { filePreview.updateSelection(commandSelection) }
+                    if !isClosed, !previewPaneItem.isCollapsed, !isDeliveringPrimarySelection,
+                       companion?.isDeliveringSelection != true { filePreview.updateSelection(commandSelection) }
                 }
             }
         }
@@ -599,6 +601,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.home.openDestination = { [weak self] url, destination in self?.openHomeLocation(url, destination: destination) }
         browser.selectionChanged = { [weak self] selected in
             guard let self else { return }
+            let wasDelivering = self.isDeliveringPrimarySelection
+            self.isDeliveringPrimarySelection = true
+            defer { self.isDeliveringPrimarySelection = wasDelivering }
             if self.secondaryIsActive, !self.browser.isDeliveringListingRefresh,
                let responder = self.window?.firstResponder as? NSView, responder.isDescendant(of: self.browser.view) {
                 self.secondaryIsActive = false

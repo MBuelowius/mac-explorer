@@ -222,6 +222,7 @@ extension AppKitWindowTests.PreviewPaneOwnershipTests {
                     window.contentView = nil
                     owner.window = originalWindow
                     originalWindow.contentViewController = shell
+                    window.delegate = nil
                     window.close()
                     owner.filePreview.clearPreview()
                 }
@@ -242,7 +243,7 @@ extension AppKitWindowTests.PreviewPaneOwnershipTests {
                 #expect(owner.secondaryIsActive == !initiallyCompanion)
                 #expect(owner.commandSelection == [expected] && owner.inspector.entries == [expected])
                 #expect(previewOwnershipLabels(owner.filePreview.view).contains(expected.name))
-                #expect(probe.counts == baseline.enumerated().map { $0.element + 1 })
+                #expect(probe.counts == baseline.map { $0 + 1 })
                 #expect(probe.reads.last == expected.url && probe.loads.last == expected.url)
                 #expect([owner.browser.selected, companion.browser.selected] == [[primary], [secondary]])
                 #expect([owner.history, companion.history] == histories)
