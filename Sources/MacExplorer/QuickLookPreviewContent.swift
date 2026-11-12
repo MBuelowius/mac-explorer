@@ -20,10 +20,18 @@ final class QuickLookPreviewContent {
         view.removeFromSuperview()
     }
 
-    static func native(_ url: URL, clearsItemOnClose: Bool = true) -> QuickLookPreviewContent? {
+    static func native(_ url: URL, in container: NSView, clearsItemOnClose: Bool = true) -> QuickLookPreviewContent? {
         guard let preview = QLPreviewView(frame: .zero, style: .normal) else { return nil }
         preview.autostarts = false
         preview.shouldCloseWithWindow = false
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(preview)
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            preview.topAnchor.constraint(equalTo: container.topAnchor),
+            preview.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
         preview.previewItem = url as NSURL
         return QuickLookPreviewContent(view: preview) {
             if clearsItemOnClose { preview.previewItem = nil }

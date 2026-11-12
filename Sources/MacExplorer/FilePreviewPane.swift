@@ -18,7 +18,7 @@ final class FilePreviewPane: NSViewController {
     private let consent = NSButton(title: "Download and Preview", target: nil, action: nil)
     private let properties = NSButton(title: "Show Properties", target: nil, action: nil)
     var availability: (URL) throws -> QuickLookPreviewContent.Availability = { try QuickLookPreviewContent.availability(for: $0) }
-    var makeContent: (URL) -> QuickLookPreviewContent? = { QuickLookPreviewContent.native($0) }
+    var makeContent: (URL, NSView) -> QuickLookPreviewContent? = { QuickLookPreviewContent.native($0, in: $1) }
     private var preview: QuickLookPreviewContent?
     private var entry: FileEntry?
     private var consentURL: URL?
@@ -108,17 +108,11 @@ final class FilePreviewPane: NSViewController {
         }
         consent.isHidden = true
         guard view.window != nil else { message.stringValue = "Preview appears when this pane is visible."; return }
-        guard let session = makeContent(entry.url) else {
+        content.isHidden = false
+        guard let session = makeContent(entry.url, content) else {
+            content.isHidden = true
             message.stringValue = "Quick Look is unavailable for this item."; return
         }
-        let preview = session.view
-        preview.translatesAutoresizingMaskIntoConstraints = false
-        content.isHidden = false
-        content.addSubview(preview)
-        NSLayoutConstraint.activate([
-            preview.leadingAnchor.constraint(equalTo: content.leadingAnchor), preview.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            preview.topAnchor.constraint(equalTo: content.topAnchor), preview.bottomAnchor.constraint(equalTo: content.bottomAnchor)
-        ])
         self.preview = session
         message.stringValue = ""
         message.isHidden = true

@@ -23,8 +23,8 @@ private final class PreviewBoundaryFixture {
         window.isReleasedWhenClosed = false
         pane.availability = { [unowned self] in try self.read($0) }
         gallery.availability = { [unowned self] in try self.read($0) }
-        pane.makeContent = { [unowned self] in self.load($0) }
-        gallery.makeContent = { [unowned self] in self.load($0) }
+        pane.makeContent = { [unowned self] in self.load($0, in: $1) }
+        gallery.makeContent = { [unowned self] in self.load($0, in: $1) }
         gallery.iconForFile = { [unowned self] _ in self.iconReads += 1; return nil }
     }
 
@@ -34,11 +34,13 @@ private final class PreviewBoundaryFixture {
         return fresh
     }
 
-    func load(_ url: URL) -> QuickLookPreviewContent? {
+    func load(_ url: URL, in container: NSView) -> QuickLookPreviewContent? {
         loads.append(url)
         if backendFails { return nil }
         let number = loads.count
-        return QuickLookPreviewContent(view: NSView()) { [unowned self] in self.closes.append(number) }
+        let view = NSView()
+        container.addSubview(view)
+        return QuickLookPreviewContent(view: view) { [unowned self] in self.closes.append(number) }
     }
 
     func attachPane() { window.contentView = pane.view }
