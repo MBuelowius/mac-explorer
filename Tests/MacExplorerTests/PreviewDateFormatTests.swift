@@ -56,6 +56,8 @@ struct PreviewDateFormatTests {
                 await receive(DirectorySnapshot(entries: [], finished: true, skipped: 0))
             }
             let owner = fixture.window(commitFactory: { GitCommitDetails(reader: { _, _, _ in nil }) }, readDirectory: empty)
+            owner.navigate(fixture.root)
+            await owner.listingTask?.value
             let probe = PreviewDateProbe()
             probe.install(owner.filePreview)
             owner.browser.viewMode = .gallery
@@ -72,8 +74,8 @@ struct PreviewDateFormatTests {
                 owner.filePreview.clearPreview()
                 primaryGallery.clearPreview(); secondaryGallery.clearPreview()
             }
-            owner.browser.entries = [entries[0]]
-            companion.browser.entries = [entries[1]]
+            owner.browser.display([entries[0]], directory: fixture.root)
+            companion.browser.display([entries[1]], directory: fixture.root)
             owner.browser.select(urls: [entries[0].url])
             companion.browser.select(urls: [entries[1].url])
             fixture.defaults.set(true, forKey: "showPreviewPane")
@@ -82,6 +84,7 @@ struct PreviewDateFormatTests {
             for secondary in [false, true] {
                 owner.secondaryIsActive = secondary
                 let entry = entries[secondary ? 1 : 0]
+                owner.commandBrowser.select(urls: [entry.url])
                 let baseline = probe.counts
                 for format in [DateTimeFormat.universal, .system, .universal] {
                     fixture.defaults.set(format.rawValue, forKey: DateTimeFormat.preferenceKey)
