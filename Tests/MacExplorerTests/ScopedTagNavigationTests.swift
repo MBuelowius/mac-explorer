@@ -2048,5 +2048,40 @@ struct ScopedTagNavigationTests {
     private static func buttons(in view: NSView) -> [NSButton] {
         (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
     }
+
+    @Test func fixtureDoesNotRetainClosedPreexistingWindow() async throws {
+        let nativeApplication = NSApplication.shared
+        weak var controlWindow: NSWindow?
+        try autoreleasepool {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 20, height: 20),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            controlWindow = window
+            try #require(nativeApplication.windows.contains { $0 === window })
+            #expect(!window.isVisible)
+        }
+        let controlReleased = controlWindow == nil
+        try #require(controlReleased,
+            "AppKit must release the closed control window before fixture ownership can be tested.")
+
+        weak var preexistingWindow: NSWindow?
+        let fixture = try autoreleasepool {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 20, height: 20),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            preexistingWindow = window
+            try #require(nativeApplication.windows.contains { $0 === window })
+            #expect(!window.isVisible)
+            return try ScopedNavigationFixture()
+        }
+        withExtendedLifetime(fixture) {
+            let preexistingReleased = preexistingWindow == nil
+            #expect(preexistingReleased,
+                "The navigation fixture must not retain a closed preexisting window until cleanup.")
+        }
+        await fixture.cleanup()
+    }
 }
 }

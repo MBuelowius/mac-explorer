@@ -551,5 +551,53 @@ struct DetailsColumnWidthPersistenceTests {
             #expect(settings.detailsColumnWidths(for: b)["name"] == 495)
         }
     }
+
+    @Test func fixtureRestoresSurvivingWindowAppearanceWithoutRetainingClosedPreexistingWindow() async throws {
+        let nativeApplication = NSApplication.shared
+        weak var controlWindow: NSWindow?
+        try autoreleasepool {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 20, height: 20),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            controlWindow = window
+            try #require(nativeApplication.windows.contains { $0 === window })
+            #expect(!window.isVisible)
+        }
+        let controlReleased = controlWindow == nil
+        try #require(controlReleased,
+            "AppKit must release the closed control window before fixture ownership can be tested.")
+
+        let originalAppearance = try #require(NSAppearance(named: .darkAqua))
+        let changedAppearance = try #require(NSAppearance(named: .aqua))
+        let survivingWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 20, height: 20),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        survivingWindow.isReleasedWhenClosed = false
+        defer { survivingWindow.close() }
+        survivingWindow.appearance = originalAppearance
+        try #require(nativeApplication.windows.contains { $0 === survivingWindow })
+        #expect(!survivingWindow.isVisible)
+
+        weak var preexistingWindow: NSWindow?
+        let fixture = try autoreleasepool {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 20, height: 20),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            preexistingWindow = window
+            try #require(nativeApplication.windows.contains { $0 === window })
+            #expect(!window.isVisible)
+            return try DetailsWidthFixture()
+        }
+        withExtendedLifetime(fixture) {
+            let preexistingReleased = preexistingWindow == nil
+            #expect(preexistingReleased,
+                "An appearance snapshot must not retain a closed preexisting window until fixture cleanup.")
+        }
+        survivingWindow.appearance = changedAppearance
+        #expect(survivingWindow.appearance?.name == changedAppearance.name)
+        await fixture.cleanup()
+        #expect(survivingWindow.appearance?.name == originalAppearance.name)
+    }
 }
 }
