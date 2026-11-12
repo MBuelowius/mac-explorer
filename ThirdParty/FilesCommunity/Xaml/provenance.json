@@ -744,6 +744,37 @@
         "Sources/MacExplorer/QuickLookPreviewContent.swift"
       ],
       "adaptation": "The pinned Info Pane XAML exposes a cloud-load context action enabled by ShowCloudItemButton. MenuFlyoutItem_Tapped passes downloadItem=true to UpdateSelectedItemPreviewAsync; GetBuiltInPreviewControlAsync otherwise declines content preview for FileOnline items. Root_Unloaded cancels and unloads the preview. The handwritten AppKit adaptation preserves the Preview pane's visible Download and Preview choice and leaves Gallery passive. Before a new Quick Look content dispatch, it clears the URL object's cached resource values and reads public iCloud metadata: recognized ubiquitous items whose status is not current require consent, matching the existing checksum recognition policy. Cached placeholder positives still prevent automatic loading. Metadata errors block dispatch, including after an earlier consent choice, and report unavailability in existing text. Selection changes, disappearance and public clear revoke Pane consent; internal replacement after the current consent click retains that choice. Gallery can retry the same entry after blocked metadata or failed content creation, while an active identical preview may be reused. Pane and Gallery retain their existing distinct folder and symbolic-link policies; Gallery file symlinks still pass through its fresh check. The shared native content session mounts and constrains QLPreviewView before assigning previewItem, keeps autostarts and shouldCloseWithWindow false, and clears its owned close callback before invoking it. Preview creation and assignment start Quick Look's asynchronous load; autostarts is movie-playback policy, not a download prohibition. URL-cache clearing does not bypass all OS or provider caches. This is not an atomic availability/load transaction, a hard latency bound, universal provider detection, or proof of prevented or completed hydration. Existing icon lookup is separate; the standalone QLPreviewPanel command is outside this adaptation. Owned fake-view dispatch tests do not certify physical interaction, native Quick Look rendering, VoiceOver or live cloud-account behavior. The actual referenced source headers declare MIT; no upstream implementation or assets are newly vendored. Verified pinned blobs are InfoPane.xaml62929dea5dac81a58566c1bbaa9552b814c4c9cb, InfoPane.xaml.cs97e4d1697b0ea6bf5368f8a378ee62b95e50ec55 and InfoPaneViewModel.cs919ff83ae85d94413f2533f5eacaa6f0c2002322. The source pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/UserControls/Pane/InfoPane.xaml",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs",
+        "src/Files.App/ViewModels/Properties/Items/FileProperty.cs",
+        "src/Files.App/Converters/DateTimeOffsetToStringConverter.cs",
+        "src/Files.App/Services/DateTimeFormatter/ApplicationDateTimeFormatter.cs",
+        "src/Files.App/Services/DateTimeFormatter/AbstractDateTimeFormatter.cs",
+        "src/Files.App/Services/DateTimeFormatter/SystemDateTimeFormatter.cs",
+        "src/Files.App/Services/DateTimeFormatter/UniversalDateTimeFormatter.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/UserControls/Pane/InfoPane.xaml": "MIT",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs": "MIT",
+        "src/Files.App/ViewModels/Properties/Items/FileProperty.cs": "MIT",
+        "src/Files.App/Converters/DateTimeOffsetToStringConverter.cs": "MIT",
+        "src/Files.App/Services/DateTimeFormatter/ApplicationDateTimeFormatter.cs": "MIT",
+        "src/Files.App/Services/DateTimeFormatter/AbstractDateTimeFormatter.cs": "MIT",
+        "src/Files.App/Services/DateTimeFormatter/SystemDateTimeFormatter.cs": "MIT",
+        "src/Files.App/Services/DateTimeFormatter/UniversalDateTimeFormatter.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FilePreviewPane.swift",
+        "Sources/MacExplorer/FileGalleryPreview.swift",
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift"
+      ],
+      "adaptation": "The pinned Info Pane XAML binds cached FileProperty.ValueText. FileProperty selects DateTimeOffsetToStringConverter for captured date values, and that converter delegates to the selected formatter's ToLongLabel. InfoPaneViewModel.UpdateDateDisplay reprojects cached date properties without reloading preview content. The handwritten native Preview pane now uses the existing DateLabelSnapshot long projection for Created and Modified; Gallery uses its compact short projection as a native summary adaptation. Existing Foundation locale behavior, local POSIX Universal format, Application relative labels and blank invalid sentinels remain shared formatter policy. Initial settings and explicit format changes propagate through the existing window and browser owners. Non-date metadata and cloud, error and consent presentation remain cached; date changes do not call selection, availability, icon, content factory or close paths. Gallery receives the browser's immutable date snapshot and shares its existing eligible clock instead of owning another timer. Selection resynchronizes Gallery clock eligibility; existing Details fitting and settings behavior is retained. Preview owns a generation-guarded Application-format clock with appearance, visibility, tab, collapse, clear and permanent-close gates. Ordinary disappearance suspends its date presentation; explicit clear remains distinct so later appearance callbacks cannot restart the cleared clock without a new selection. Existing Quick Look appearance and teardown behavior remains separate from date-only projection. Nominal timer intervals are not hard delivery or latency guarantees. Owned tests use fake preview sessions and controlled visibility properties; they do not establish actual OS visibility, focus, VoiceOver, native Quick Look rendering or provider behavior. The actual inspected source headers declare MIT; no upstream implementation or assets are newly vendored. Verified pinned blobs include FileProperty.cs: 5af66631c86641058ac3d5c23bda6508828fe317, DateTimeOffsetToStringConverter.cs: 8202efbbdf6e16041d53304d00873b977b8d0c3a and ApplicationDateTimeFormatter.cs: b122431d67f99a605d96431271041fd82a2375c0. The source pin is unchanged; no Windows runtime equivalence is claimed."
     }
   ]
 }
