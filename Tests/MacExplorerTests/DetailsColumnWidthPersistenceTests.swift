@@ -241,6 +241,11 @@ final class DetailsWidthFixture {
         }
         for browser in standaloneBrowsers { await browser.gitCommitDetails.shutdown() }
         for query in queries { _ = await query.result }
+        // Closed fixture windows can survive the case; release their UI after work drains.
+        for controller in windows {
+            controller.window?.contentViewController = nil
+            controller.window?.contentView = nil
+        }
         application.controllers = []
         do { try FileManager.default.removeItem(at: root) }
         catch { Issue.record(error) }

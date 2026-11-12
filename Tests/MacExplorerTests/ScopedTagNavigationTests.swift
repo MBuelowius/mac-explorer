@@ -420,6 +420,11 @@ private final class ScopedNavigationFixture {
         for task in retainedQueries { task.cancel(); _ = await task.result }
         for owner in owners { await owner.pendingMetadataWork?.value }
         #expect(sources.allSatisfy { $0.observers == 0 })
+        // Closed fixture windows can survive the case; release their UI after work drains.
+        for controller in windows {
+            controller.window?.contentViewController = nil
+            controller.window?.contentView = nil
+        }
         application.controllers = []
         await Task.yield()
         do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) }
