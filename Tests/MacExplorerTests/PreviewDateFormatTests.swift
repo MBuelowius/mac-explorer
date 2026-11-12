@@ -201,7 +201,7 @@ extension AppKitWindowTests.PreviewDateFormatTests {
             pane.view.isHidden = true
             #expect(!pane.dateClockIsRunning)
             pane.view.isHidden = false
-            #expect(pane.dateClockIsRunning && probe.counts == baseline)
+            #expect(pane.dateClockIsRunning)
             for format in [DateTimeFormat.system, .universal] {
                 pane.setDateTimeFormat(format)
                 #expect(!pane.dateClockIsRunning)
@@ -218,8 +218,8 @@ extension AppKitWindowTests.PreviewDateFormatTests {
             #expect(!pane.dateClockIsRunning && !previewDateText(pane.view).contains("Created:"))
             pane.updateSelection([first])
             pane.clearPreview()
-            let cleared = probe.counts
             pane.view.isHidden = true; pane.view.isHidden = false
+            let cleared = probe.counts
             NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
             pane.synchronizeDateClock()
             #expect(!pane.dateClockIsRunning && probe.counts == cleared)

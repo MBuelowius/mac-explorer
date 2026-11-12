@@ -244,6 +244,9 @@ final class FilePreviewPane: NSViewController {
     }
     func clearPreview() {
         hasDatePresentation = false
+        suspendPreview()
+    }
+    private func suspendPreview() {
         stopDateClock()
         consentURL = nil
         consent.isHidden = true
@@ -259,15 +262,13 @@ final class FilePreviewPane: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         datesMayAppear = true
-        hasDatePresentation = entry != nil
         synchronizeDateClock()
         renderPreview()
     }
     override func viewDidDisappear() {
         super.viewDidDisappear()
         datesMayAppear = false
-        clearPreview()
-        consentURL = nil
+        suspendPreview()
     }
 
     isolated deinit {
