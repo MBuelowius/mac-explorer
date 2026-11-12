@@ -64,7 +64,8 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     let sidebar = FolderTree()
     let inspector: FileInspector
     private var inspectorCollapseObservation: NSKeyValueObservation?
-    let filePreview = FilePreviewPane()
+    let filePreview: FilePreviewPane
+    private var previewCollapseObservation: NSKeyValueObservation?
     private var previewPaneItem: NSSplitViewItem!
     private var propertiesWindows: [URL: FilePropertiesWindowController] = [:]
     private var paneDropIndicator: NSView?
@@ -347,6 +348,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser = FileBrowser(commitFactory: commitFactory)
         self.layoutDefaults = layoutDefaults
         inspector = FileInspector(dateTimeFormat: DateTimeFormat(defaults: layoutDefaults))
+        filePreview = FilePreviewPane(dateTimeFormat: DateTimeFormat(defaults: layoutDefaults))
         self.readDirectory = readDirectory
         self.standardLocations = standardLocations
         self.scopedTagQueryFactory = scopedTagQueryFactory
@@ -466,6 +468,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         previewPaneItem.isCollapsed = true
         previewPaneItem.automaticallyAdjustsSafeAreaInsets = true
         splits.addSplitViewItem(previewPaneItem)
+        filePreview.presentationAllowed = { [weak self] in
+            guard let self else { return false }
+            return !self.isClosed && !self.previewPaneItem.isCollapsed
+        }
+        previewCollapseObservation = previewPaneItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.filePreview.synchronizeDateClock() }
+        }
         filePreview.onTagsChanged = { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
         filePreview.onShowProperties = { [weak self] url in
             guard let self, self.fileCommandsAllowed, self.commandSelection.contains(where: { $0.url == url }) else { return }
@@ -1238,6 +1247,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         if key == DateTimeFormat.preferenceKey {
             let format = DateTimeFormat(defaults: values.defaults)
             inspector.setDateTimeFormat(format)
+            filePreview.setDateTimeFormat(format)
             for controller in propertiesWindows.values where controller.window?.isVisible == true {
                 controller.properties.setDateTimeFormat(format)
             }
@@ -2240,6 +2250,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         isClosed = true
         cancelTagPreparation()
         inspector.closePresentation()
+        filePreview.closePresentation()
         browser.gitCommitDetails.stop()
         navigationIdentity = UUID()
         scopedTagSearch.stop()

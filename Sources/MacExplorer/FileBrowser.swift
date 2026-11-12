@@ -349,6 +349,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         let format = DateTimeFormat(defaults: .standard)
         dateTimeFormat = format
         dateSnapshot = dateRenderer.snapshot(format: format, now: dateNow())
+        galleryPreview = FileGalleryPreview(frame: NSRect(x: 0, y: 0, width: 400, height: 400), dateSnapshot: dateSnapshot)
         gitCommitDetails = commitFactory()
         super.init(nibName: nil, bundle: nil)
         gitCommitDetails.refreshPresentation(dateSnapshot: dateSnapshot)
@@ -416,7 +417,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private let tableScroll = NSScrollView()
     private let iconScroll = NSScrollView()
     private let gallerySplit = NSSplitView()
-    private let galleryPreview = FileGalleryPreview(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    private let galleryPreview: FileGalleryPreview
     private var detailsHeader: NSTableHeaderView?
     private(set) var desiredDetailsColumns = Dictionary(uniqueKeysWithValues: DetailsColumn.allCases.map { ($0.rawValue, $0.defaultVisible) })
     private(set) var detailsColumnsAreExplicit = false
@@ -632,7 +633,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     var dateClockIsRunning: Bool { dateTimer != nil }
 
     var dateClockEligible: Bool {
-        guard isViewLoaded, dateTimeFormat == .application, viewMode == .details,
+        guard isViewLoaded, dateTimeFormat == .application,
+              (viewMode == .details || (viewMode == .gallery && selected.count == 1)),
               !showingHome, !isSuspended, !entries.isEmpty,
               !view.isHiddenOrHasHiddenAncestor, let window = view.window,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
@@ -657,6 +659,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         dateSnapshot = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow())
         // Reproject the existing outcomes only; viewport updates can start a reader.
         gitCommitDetails.refreshPresentation(dateSnapshot: dateSnapshot, notify: false)
+        galleryPreview.setDateSnapshot(dateSnapshot)
         guard isViewLoaded else { return }
         let rows = table.rows(in: table.visibleRect)
         let columns = table.tableColumns.indices.filter {
@@ -1316,6 +1319,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     private func updateGalleryPreview() {
         if !isSuspended, viewMode == .gallery, !showingHome { galleryPreview.display(selected) }
         else { galleryPreview.clearPreview() }
+        synchronizeDateClock()
     }
 
     func display(_ entries: [FileEntry], message text: String = "", directory: URL? = nil, listingToken: UUID? = nil, commitSearch: Bool? = nil, finished: Bool = true, requestedOptions: BrowseOptions? = nil, refresh: Bool = false) {

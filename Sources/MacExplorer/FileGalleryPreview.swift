@@ -14,7 +14,18 @@ final class FileGalleryPreview: NSView {
     private let content = NSView()
     private var representedEntry: FileEntry?
 
-    override init(frame frameRect: NSRect) {
+    private var dateSnapshot: DateLabelSnapshot
+    private var modified: Date?
+    private var summaryPrefix: [String] = []
+    private var summaryTags: [String] = []
+    private var notice = ""
+
+    override convenience init(frame frameRect: NSRect) {
+        self.init(frame: frameRect, dateSnapshot: DateLabelRenderer().snapshot(format: DateTimeFormat(defaults: .standard), now: Date()))
+    }
+
+    init(frame frameRect: NSRect, dateSnapshot: DateLabelSnapshot) {
+        self.dateSnapshot = dateSnapshot
         super.init(frame: frameRect)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.maximumNumberOfLines = 2
@@ -75,37 +86,60 @@ final class FileGalleryPreview: NSView {
             return
         }
         title.stringValue = entry.displayName(hidingExtension: UserDefaults.standard.bool(forKey: "hideExtensions"))
-        let date = entry.modified.formatted(date: .abbreviated, time: .shortened)
-        let size = entry.isDirectory ? nil : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
-        information.stringValue = ([entry.kind, size, "Modified \(date)"] + entry.tags.map(\.name)).compactMap { $0 }.joined(separator: " · ")
-        guard representedEntry != entry || preview == nil else { return }
+        if representedEntry == entry, preview != nil { return }
         clearPreview()
+        modified = entry.modified
+        let size = entry.isDirectory ? nil : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
+        summaryPrefix = [entry.kind, size].compactMap { $0 }
+        summaryTags = entry.tags.map(\.name)
+        refreshDateLabels()
         toolTip = entry.url.path
         representedEntry = entry
         icon.image = iconForFile(entry.url.path)
         // Avoid triggering cloud downloads merely by moving the selection.
         guard window != nil, !entry.canBrowse else { return }
         if entry.isPlaceholder {
-            information.stringValue += "\nThis file is stored in the cloud."
+            setNotice("This file is stored in the cloud.")
             return
         }
         do {
             guard try availability(entry.url) == .local else {
-                information.stringValue += "\nThis file is stored in the cloud."
+                setNotice("This file is stored in the cloud.")
                 return
             }
         } catch {
-            information.stringValue += "\nPreview is unavailable because this file’s cloud availability could not be checked."
+            setNotice("Preview is unavailable because this file’s cloud availability could not be checked.")
             return
         }
         guard let session = makeContent(entry.url, content) else {
-            information.stringValue += "\nQuick Look is unavailable for this item."
+            setNotice("Quick Look is unavailable for this item.")
             return
         }
         self.preview = session
     }
 
+    func setDateSnapshot(_ snapshot: DateLabelSnapshot) {
+        dateSnapshot = snapshot
+        refreshDateLabels()
+    }
+
+    private func setNotice(_ text: String) {
+        notice = text
+        refreshDateLabels()
+    }
+
+    private func refreshDateLabels() {
+        guard let modified else { return }
+        // Gallery uses the shared compact label to fit its summary line.
+        information.stringValue = (summaryPrefix + ["Modified " + dateSnapshot.string(from: modified)] + summaryTags).joined(separator: " · ")
+            + (notice.isEmpty ? "" : "\n" + notice)
+    }
+
     func clearPreview() {
+        modified = nil
+        summaryPrefix = []
+        summaryTags = []
+        notice = ""
         let previous = preview
         preview = nil
         previous?.close()

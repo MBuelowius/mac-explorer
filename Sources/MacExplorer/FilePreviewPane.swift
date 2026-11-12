@@ -9,6 +9,36 @@ private final class PreviewDocumentView: NSView {
 
 @MainActor
 final class FilePreviewPane: NSViewController {
+    private final class Surface: NSView {
+        var visibilityChanged: (() -> Void)?
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); visibilityChanged?() }
+        override func viewDidHide() { super.viewDidHide(); visibilityChanged?() }
+        override func viewDidUnhide() { super.viewDidUnhide(); visibilityChanged?() }
+    }
+
+    private let dateRenderer: DateLabelRenderer
+    private let dateNow: () -> Date
+    private(set) var dateTimeFormat: DateTimeFormat
+    private var metadataPrefix = ""
+    private var metadataSuffix = ""
+    private var dateTimer: Timer?
+    private(set) var dateClockGeneration: UUID?
+    private var observers: [any NSObjectProtocol] = []
+    private var datesMayAppear = false
+    private var hasDatePresentation = false
+    private var isClosed = false
+    var presentationAllowed: () -> Bool = { true }
+    var dateClockIsRunning: Bool { dateTimer != nil }
+
+    init(dateTimeFormat: DateTimeFormat = .application,
+         dateRenderer: DateLabelRenderer = DateLabelRenderer(), dateNow: @escaping () -> Date = Date.init) {
+        self.dateTimeFormat = dateTimeFormat
+        self.dateRenderer = dateRenderer
+        self.dateNow = dateNow
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     var onTagsChanged: ((URL) -> Void)?
     var onShowProperties: ((URL) -> Void)?
     private let titleField = NSTextField(wrappingLabelWithString: "Select a file to preview")
@@ -25,7 +55,21 @@ final class FilePreviewPane: NSViewController {
     private var propertiesWindow: FilePropertiesWindowController?
 
     override func loadView() {
-        view = NSView()
+        let surface = Surface()
+        surface.visibilityChanged = { [weak self] in self?.synchronizeDateClock() }
+        view = surface
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                     NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification,
+                     NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                let window = notification.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, window === self.view.window else { return }
+                    if name == NSWindow.willCloseNotification { self.closePresentation() }
+                    else { self.synchronizeDateClock() }
+                }
+            })
+        }
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -77,16 +121,71 @@ final class FilePreviewPane: NSViewController {
             metadata.stringValue = ""; message.stringValue = "Select one item to see its preview and details."
             return
         }
+        hasDatePresentation = true
         titleField.stringValue = entry.name
-        metadata.stringValue = [
+        metadataPrefix = [
             "Kind: \(entry.kind)",
-            "Size: \(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))",
-            "Created: \(entry.created.formatted(date: .abbreviated, time: .shortened))",
-            "Modified: \(entry.modified.formatted(date: .abbreviated, time: .shortened))",
+            "Size: \(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))"
+        ].joined(separator: "\n")
+        metadataSuffix = [
             "Location: \(entry.url.path)",
             "Tags: \(entry.tags.isEmpty ? "None" : entry.tags.map(\.name).joined(separator: ", "))"
         ].joined(separator: "\n")
+        refreshDateLabels()
+        synchronizeDateClock()
         renderPreview()
+    }
+
+    func setDateTimeFormat(_ format: DateTimeFormat) {
+        guard dateTimeFormat != format else { return }
+        stopDateClock()
+        dateTimeFormat = format
+        refreshDateLabels()
+        synchronizeDateClock()
+    }
+
+    private func refreshDateLabels() {
+        guard isViewLoaded, let entry else { return }
+        let snapshot = dateRenderer.snapshot(format: dateTimeFormat, now: dateNow())
+        metadata.stringValue = metadataPrefix + "\nCreated: " + snapshot.longString(from: entry.created)
+            + "\nModified: " + snapshot.longString(from: entry.modified) + "\n" + metadataSuffix
+    }
+
+    private var dateClockEligible: Bool {
+        guard !isClosed, datesMayAppear, hasDatePresentation, entry != nil, dateTimeFormat == .application,
+              isViewLoaded, !view.isHiddenOrHasHiddenAncestor, presentationAllowed(), let window = view.window,
+              window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
+        return window.tabGroup.map { $0.selectedWindow === window } ?? true
+    }
+
+    func dateClockTick(generation: UUID) {
+        guard dateClockGeneration == generation else { return }
+        guard dateClockEligible else { stopDateClock(); return }
+        refreshDateLabels()
+    }
+
+    private func stopDateClock() {
+        dateClockGeneration = nil
+        dateTimer?.invalidate()
+        dateTimer = nil
+    }
+
+    func synchronizeDateClock() {
+        guard dateClockEligible else { stopDateClock(); return }
+        guard dateTimer == nil else { return }
+        refreshDateLabels()
+        let generation = UUID()
+        dateClockGeneration = generation
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dateClockTick(generation: generation) }
+        }
+        dateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func closePresentation() {
+        isClosed = true
+        stopDateClock()
     }
 
     private func renderPreview() {
@@ -144,6 +243,8 @@ final class FilePreviewPane: NSViewController {
         propertiesWindow = host; host.showWindow(nil)
     }
     func clearPreview() {
+        hasDatePresentation = false
+        stopDateClock()
         consentURL = nil
         consent.isHidden = true
         releasePreview()
@@ -155,6 +256,22 @@ final class FilePreviewPane: NSViewController {
         // This pane owns teardown; window closure must not close Quick Look twice.
         preview.close()
     }
-    override func viewDidAppear() { super.viewDidAppear(); renderPreview() }
-    override func viewDidDisappear() { super.viewDidDisappear(); clearPreview(); consentURL = nil }
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        datesMayAppear = true
+        hasDatePresentation = entry != nil
+        synchronizeDateClock()
+        renderPreview()
+    }
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        datesMayAppear = false
+        clearPreview()
+        consentURL = nil
+    }
+
+    isolated deinit {
+        dateTimer?.invalidate()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
 }
