@@ -896,6 +896,36 @@
         "https://developer.apple.com/documentation/quicklookui/qlpreviewpanel/sharedpreviewpanelexists()"
       ],
       "adaptation": "The pinned LaunchPreviewPopupAction declares Space, enables one selected nonrenaming item and passes the selected path to a provider Toggle; selected-item changes call provider Switch. QuickLookProvider sends paths via Windows named pipes, and PreviewPopupService selects an available QuickLook, Seer or Peek provider. No extra Files-side download prompt is present in those read owners; external provider behavior is not executed or certified. MainPage XAML binds RootGrid PreviewKeyDown; its code-behind handles modifiers and compact-overlay focus, not popup dispatch. The existing native explicit Quick Look command, selected URL list and consent/read behavior remain unchanged. Apple QuickLookUI provides one shared QLPreviewPanel per app, whose currentController has authority to change its state. The handwritten AppKit cleanup now hides an existing panel only when that controller is the clearing ExplorerWindow, including closed and scoped owners; local private URL, Inspector and Preview clearing remains unconditional. Volume release uses a noncreating lookup so stale owner-local URLs cannot create or hide another window’s panel. Data-source identity is not substituted for controller authority. An internal main-actor protocol and constructor-injected create/existing access retain native property types and use direct QLPreviewPanel conformance, with no subclass or new preview backend. Fake ordinary NSObject sinks and owned window fixtures exercise actual command, clear, close, scoped-route and volume owners, including nil and opposing controller/data-source identities; they do not call native control callbacks, create/order the real panel, inspect account content or certify native responder-chain behavior. Upstream files and actual MIT/MPL-2.0 headers were read, and pinned Git blob hashes verified in the source packet. No upstream code, XAML or assets are newly vendored; no Windows runtime, provider hydration, physical input, native Quick Look rendering, VoiceOver, latency, atomic or global provider guarantee is claimed. The source pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/Content/PreviewPopup/LaunchPreviewPopupAction.cs",
+        "src/Files.App/Services/PreviewPopupProviders/QuickLookProvider.cs",
+        "src/Files.App/Data/Contexts/ContentPage/ContentPageContext.cs",
+        "src/Files.App/Data/Contexts/MultiPanes/MultiPanesContext.cs",
+        "src/Files.App/Views/ShellPanesPage.xaml.cs",
+        "src/Files.App/Views/ShellPanesPage.xaml"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Actions/Content/PreviewPopup/LaunchPreviewPopupAction.cs": "MIT",
+        "src/Files.App/Services/PreviewPopupProviders/QuickLookProvider.cs": "MIT",
+        "src/Files.App/Data/Contexts/ContentPage/ContentPageContext.cs": "MIT",
+        "src/Files.App/Data/Contexts/MultiPanes/MultiPanesContext.cs": "MPL-2.0",
+        "src/Files.App/Views/ShellPanesPage.xaml.cs": "MIT",
+        "src/Files.App/Views/ShellPanesPage.xaml": "MPL-2.0"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/QuickLookPanelAccess.swift"
+      ],
+      "publicAPIReferences": [
+        "https://developer.apple.com/documentation/quicklookui/qlpreviewpanel",
+        "https://developer.apple.com/documentation/quicklookui/qlpreviewpanel/reloaddata()",
+        "https://developer.apple.com/documentation/appkit/nswindow/isvisible"
+      ],
+      "adaptation": "The pinned LaunchPreviewPopupAction listens for ContentPageContext.SelectedItems and requests provider Switch for one selected nonrenaming item. ContentPageContext projects the active pane or column toolbar selection and raises SelectedItems conditionally when that list changes. MultiPanesContext relays active-context changes. ShellPanesPage XAML supplies RootGrid and code-behind focus handlers change the active pane while clearing outgoing selection; native independent selections remain intentionally preserved. QuickLookProvider sends the selected path to an external Windows provider over named pipes, whose rendering and opening behavior are not executed or certified. This handwritten AppKit adaptation follows a new cached singleton command selection only for an existing visible panel controlled by this window with this window as data source and a retained single-URL explicit session. It reads commandSelection after installed primary or companion admission, and after pane activation outside selection delivery; duplicate and same-URL deliveries do not reload. The private URL is changed only after all guards, then reloadData is called once. No panel creation, showing, ordering, focus, binding assignment, metadata or icon lookup, availability check, date work, consent-policy change or new preview backend is added by the follow path. Empty or multiple selection retains the prior singleton and a later eligible singleton may resume; an explicitly captured multi-item URL batch remains unchanged, preserving native order and index behavior. Hidden, absent, foreign or nil-controller and mismatched-data-source states preserve both the private URL and presentation. Existing scoped, stopped, replaced-pane and closed-owner boundaries and noncreating ownership cleanup are retained. The Windows renaming eligibility gate is not fully reproduced; this is a bounded native adaptation, not exact runtime parity. Tests use constructor-injected ordinary fake panels, independently controlled visibility and authority, cached entries and actual selection or activation owners, full publication sequences, controlled listing refreshes and fake Preview/Gallery readers. Native identity can use volume and file resource identifiers; stable-identity changed-URL snapshots here are injected logical owner tests, not physical filesystem-rename acceptance. No native Quick Look rendering, responder acquisition, OS focus/input, VoiceOver, contrast, live provider hydration, latency, atomic or global cache guarantee is claimed. Actual pinned XAML/C# files and their MIT/MPL-2.0 headers were read and Git-blob hashes verified in the source packet. No upstream implementation, XAML or assets are newly vendored; the pin is unchanged."
     }
   ]
 }
