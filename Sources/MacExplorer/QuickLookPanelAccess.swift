@@ -3,9 +3,9 @@ import Quartz
 
 @MainActor
 protocol QuickLookPanel: AnyObject {
-    var currentController: Any? { get }
-    var dataSource: (any QLPreviewPanelDataSource)? { get set }
-    var delegate: AnyObject? { get set }
+    var currentController: Any! { get }
+    var dataSource: (any QLPreviewPanelDataSource)! { get set }
+    var delegate: AnyObject! { get set }
     func reloadData()
     func makeKeyAndOrderFront(_ sender: Any?)
     func orderOut(_ sender: Any?)
