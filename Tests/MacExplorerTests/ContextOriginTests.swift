@@ -215,6 +215,8 @@ struct ContextOriginTests {
                 parent.contentViewController = content
                 controller.window = parent
                 try #require(parent.windowController === controller && controller.window === parent)
+                parent.orderFront(nil)
+                try #require(parent.isVisible)
                 try #require(controller.browser.view.window === parent && pane.browser.view.window === parent)
                 let previewItem = try #require(controller.splits.splitViewItems.first {
                     $0.viewController === controller.filePreview
