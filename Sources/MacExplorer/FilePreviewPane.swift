@@ -148,7 +148,8 @@ final class FilePreviewPane: NSViewController {
         tagsView.configure(tags: entry.tags, activate: activate.map { action in
             { [weak self] tag in
                 guard let self, !self.isClosed, self.hasTagSelection, self.tagBinding == binding,
-                      self.entry == entry, self.view.window != nil,
+                      self.entry == entry, let window = self.view.window,
+                      self.tagsView.window === window, self.tagsView.isDescendant(of: self.view),
                       !self.view.isHiddenOrHasHiddenAncestor, self.presentationAllowed() else { return }
                 action(tag)
             }
