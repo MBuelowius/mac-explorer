@@ -593,6 +593,7 @@ struct ContextRenameGuardTests {
             c.retainWork()
             if close {
                 // Drive the owned close lifecycle, without claiming a physical window event.
+                try #require(c.fixture.application.applicationShouldTerminate(NSApp) == .terminateNow)
                 controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
                 try #require(controller.isClosed)
             } else {

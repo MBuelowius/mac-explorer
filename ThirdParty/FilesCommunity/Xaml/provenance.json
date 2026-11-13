@@ -983,6 +983,34 @@
         "Sources/MacExplorer/FilesCommandBar.swift"
       ],
       "adaptation": "The pinned RenameAction enables a valid content page with selection and chooses BulkRenameDialog for multiple selected items, otherwise the layout's single-item rename action. Toolbar XAML declares a dynamic ContextCommandBar; code-behind assigns the configured command to its button. This source does not establish that every toolbar configuration displays Rename. The bulk dialog binds Rename to CommitRenameCommand and IsNameValid, with a separate Cancel action. Its view model reads current context.SelectedItems at commit, uses a shared base name plus each extension and GenerateUniqueName. The handwritten native common Rename action instead forwards multiple cached selected items to the existing guarded native batch editor and keeps the prior single-item name sheet, including its initial filename-stem selection. Toolbar visibility and enablement, overflow validation and menu validation admit nonempty selection while retaining location, customization, busy and ejection state. Existing explicit Batch Rename aliases remain available. Native captured source URLs and navigation identity, Find/Replace/Prefix/Suffix preview, rejection of occupied destinations, completion revalidation, cancellation, partial operation records and guarded Undo remain unchanged. No Windows naming algorithm, current-context commit lookup, collision strategy, new mutation backend, metadata, provider or cloud-consent policy is ported. All six actual pinned sources, relevant handlers and license headers were read and Git blob hashes verified before implementation. The XAML reference is MPL-2.0; the other five referenced files are MIT. No upstream code, XAML or assets are newly vendored and the source pin is unchanged. Hosted tests use owned local files and actual NSAlert admission with injected listing, Git and ordinary Preview/Quick Look seams. Logical button, menu and installed callback dispatch does not establish OS focus, physical Return-key reachability, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/FileSystem/RenameAction.cs",
+        "src/Files.App/Data/Factories/ContentPageContextFlyoutFactory.cs",
+        "src/Files.App/Data/Models/ContextMenuFlyoutItemViewModelBuilder.cs",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
+        "src/Files.App/Helpers/MenuFlyout/FastContextFlyout.cs",
+        "src/Files.App/Helpers/MenuFlyout/ContextFlyoutModelToElementHelper.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Actions/FileSystem/RenameAction.cs": "MIT",
+        "src/Files.App/Data/Factories/ContentPageContextFlyoutFactory.cs": "MIT",
+        "src/Files.App/Data/Models/ContextMenuFlyoutItemViewModelBuilder.cs": "MIT",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
+        "src/Files.App/Helpers/MenuFlyout/FastContextFlyout.cs": "MPL-2.0",
+        "src/Files.App/Helpers/MenuFlyout/ContextFlyoutModelToElementHelper.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FileActions.swift"
+      ],
+      "adaptation": "The pinned base item-context factory adds one primary Commands.Rename descriptor for selected items, filters by current content-page and selection state, and assigns the command and executable state through the builder. BaseLayoutPage first makes the page current, reads selected items and builds the flyout; Details XAML and code-behind attach that flyout to item rows. FastContextFlyout separates primary and secondary models and binds the primary button to its command, while the element helper projects the remaining models. External Windows shell additions are separate and were not executed or certified. RenameAction chooses single rename or BulkRenameDialog by selection count. The handwritten native item menu now offers only common Rename, which already dispatches multiple selected items to the existing guarded batch editor. The separate File-menu Batch Rename alias and batch selector remain available. Only the redundant item-context alias is removed; other items, order, menu validation, current active-pane dispatch, captured batch targets and navigation identity, preview, cancellation, operations, staging and guarded Undo remain unchanged. No retained-menu origin token, inactive-pane focus policy, new editor, mutation backend, provider or cloud-consent change is introduced. Actual pinned XAML and C# files, their seven MIT headers and FastContextFlyout MPL-2.0 header were read and Git blob hashes verified. No upstream code, XAML or assets are newly vendored and the pin is unchanged. Hosted tests use the mounted owned table or collection menu and its installed delegate, explicit normal pane activation, owned local files, real native sheet admission and Cancel, and injected listing, Git and ordinary preview sessions. AppKit submenu actions are observed separately from leaf selectors and controller targets. Menu construction still performs uninjected application, terminal-catalog and icon metadata lookups on owned URLs or system applications. Logical menu dispatch does not establish physical context-menu reachability, OS focus, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or complete Windows shell-menu equivalence."
     }
   ]
 }
