@@ -317,17 +317,12 @@
         "src/Files.App/ViewModels/MainPageViewModel.cs"
       ],
       "vendored": false,
-      "destinations": [
-        "Sources/ExplorerCore/Navigation.swift",
-        "Sources/MacExplorer/ExplorerApp.swift"
-      ],
+      "destinations": ["Sources/ExplorerCore/Navigation.swift", "Sources/MacExplorer/ExplorerApp.swift"],
       "adaptation": "Preserves saved tab order and selected tab on relaunch. Native window groups store one selected tab per group, an active group and selected-window minimization; all controllers are created before foreground selection so asynchronous listings do not select a background tab. Missing or ambiguous markers use the legacy last-tab/last-group fallback. Malformed optional selection metadata is ignored without loosening validation of existing session fields. Native groups and minimization are macOS adaptations of the upstream saved selected-tab index."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
-      "paths": [
-        "src/Files.App/ViewModels/Properties/HashesViewModel.cs"
-      ],
+      "paths": ["src/Files.App/ViewModels/Properties/HashesViewModel.cs"],
       "vendored": false,
       "destinations": [
         "Sources/ExplorerCore/FileChecksum.swift",
@@ -384,13 +379,9 @@
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
-      "paths": [
-        "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
-      ],
+      "paths": ["src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"],
       "vendored": false,
-      "destinations": [
-        "Sources/MacExplorer/AddressBar.swift"
-      ],
+      "destinations": ["Sources/MacExplorer/AddressBar.swift"],
       "adaptation": "Breadcrumb folder tab gestures route through the native app's existing tab placement and focus policy."
     },
     {
@@ -402,24 +393,14 @@
         "src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs"
       ],
       "vendored": false,
-      "destinations": [
-        "Sources/MacExplorer/HomeView.swift",
-        "Sources/MacExplorer/ExplorerWindow.swift"
-      ],
+      "destinations": ["Sources/MacExplorer/HomeView.swift", "Sources/MacExplorer/ExplorerWindow.swift"],
       "adaptation": "Native Home location menus open captured URLs in a new tab or window through existing placement and focus preferences. Command-primary and physical middle-button gestures open a captured folder on matching release inside the control; Command replaces upstream Control, leaving macOS Control-click contextual behavior intact. Home release dispatch is a native adaptation of upstream middle-press dispatch. Open in Other Pane creates or reuses the single companion pane, preserving Home in primary. Pin and recent-folder actions remain native application preferences; Windows shell destination storage and shell verbs are not reproduced."
     },
     {
       "commit": "37506839c60b405b5d6c4966052666842121bca9",
-      "paths": [
-        "src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"
-      ],
+      "paths": ["src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"],
       "vendored": false,
-      "destinations": [
-        "Sources/MacExplorer/ExplorerWindow.swift",
-        "Sources/MacExplorer/CompanionPane.swift",
-        "Sources/MacExplorer/FileActions.swift",
-        "Sources/MacExplorer/NavigationViews.swift"
-      ],
+      "destinations": ["Sources/MacExplorer/ExplorerWindow.swift", "Sources/MacExplorer/CompanionPane.swift", "Sources/MacExplorer/FileActions.swift", "Sources/MacExplorer/NavigationViews.swift"],
       "adaptation": "Sidebar folder destinations route to the active native pane. Command-primary and middle-release gestures open an eligible folder in a tab through existing placement and focus policy, preserving source selection and both pane states. Release revalidates the same row object, URL and hit region; disclosure/eject controls, headers, tags and dashboard Home retain their own native behavior. Command replaces upstream Control so native Control-click context menus remain available. Home activates the primary dashboard while retaining its companion. Ordinary tag-row selection follows each pane's folder-local filter. A named tag's Find in Folders action separately requests explicit directory roots and opens indexed read-only results in the captured pane; ordinary tag filtering is unavailable while a virtual result route is active. Requested companion options and history commit with an accepted listing; failed or cancelled requests retain prior state. Session restoration seeds saved companion options before its first read."
     },
     {
@@ -463,9 +444,7 @@
         "src/Files.App/Services/Settings/AppearanceSettingsService.cs": "MIT",
         "src/Files.App/Views/Settings/ToolbarCustomizationPage.xaml": "MPL-2.0"
       },
-      "destinations": [
-        "Sources/MacExplorer/FilesCommandBar.swift"
-      ],
+      "destinations": ["Sources/MacExplorer/FilesCommandBar.swift"],
       "adaptation": "Native command order, visibility and per-command Show Icon/Show Label choices use stable IDs and existing AppKit groups. Native context menus apply preferences immediately, retain fixed command titles and SF Symbols, preserve edits from other windows and restore native defaults. A native last-representation guard keeps visible commands usable; upstream omits entries with both representations disabled. Fitting widths drive overflow, whose titles remain readable and whose configured image visibility uses the public macOS 27 API when available. The upstream command catalog and customization preview/session dialog remain outside this slice. Native commands use fixed labels and symbols. Nonvendored reference sources retain the license identifiers recorded in their own headers; the retained toolbar renderer remains MIT-licensed."
     },
     {
