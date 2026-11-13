@@ -164,6 +164,7 @@ final class DetailsWidthFixture {
     func window(saved: SavedTab? = nil, listing: ControlledWidthListing? = nil,
                 commitFactory: @escaping GitCommitDetails.Factory = { GitCommitDetails.make() },
                 readDirectory: DirectoryReadOperation? = nil,
+                quickLookPanelAccess: QuickLookPanelAccess? = nil,
                 gitReader: @escaping @Sendable (URL) async throws -> GitSnapshot? = { _ in nil }) -> ExplorerWindow {
         let queryFactory: ScopedTagSearchController.QueryFactory = {
             TagMetadataQuery(source: UnavailableWidthTagSource(), policy: TagMetadataReadPolicy(
@@ -172,11 +173,11 @@ final class DetailsWidthFixture {
         }
         let controller: ExplorerWindow
         if let readDirectory {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: readDirectory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, quickLookPanelAccess: quickLookPanelAccess ?? .native, readDirectory: readDirectory)
         } else if let listing {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, readDirectory: listing.operation)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, quickLookPanelAccess: quickLookPanelAccess ?? .native, readDirectory: listing.operation)
         } else {
-            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory)
+            controller = ExplorerWindow(saved: saved, layoutDefaults: defaults, gitReader: gitReader, commitFactory: commitFactory, standardLocations: { [] }, scopedTagQueryFactory: queryFactory, quickLookPanelAccess: quickLookPanelAccess ?? .native)
         }
         controller.address.readFolders = { _, _ in [] }
         controller.window?.isReleasedWhenClosed = false

@@ -328,6 +328,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     private var selectAfterListing: [URL] = []
     private(set) var gitSnapshot: GitSnapshot?
     private var quickLookURLs: [URL] = []
+    private let quickLookPanelAccess: QuickLookPanelAccess
     private var skipped = 0
     private(set) var loading = false
     private var cancelledPartialListing = false
@@ -346,9 +347,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
          scopedTagQueryFactory: @escaping ScopedTagSearchController.QueryFactory = { TagMetadataQuery() },
          scopedTagDirectoryPicker: @escaping ScopedTagSearchController.DirectoryPicker = ScopedTagSearchController.pickDirectories,
          finderDispatch: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
+         quickLookPanelAccess: QuickLookPanelAccess = .native,
          readDirectory: @escaping DirectoryReadOperation = { [reader = DirectoryReader()] url, options, receive in
              try await reader.read(url, options: options, receive: receive)
          }) {
+        self.quickLookPanelAccess = quickLookPanelAccess
         self.gitReader = gitReader
         self.commitFactory = commitFactory
         browser = FileBrowser(commitFactory: commitFactory)
@@ -1075,7 +1078,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         inspector.update([])
         filePreview.updateSelection([])
         quickLookURLs = []
-        if QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared()?.orderOut(nil) }
+        quickLookPanelAccess.existing()?.orderOut(nil)
     }
 
     private func synchronizeInspectorSelection() {
@@ -1174,7 +1177,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             }
         }
         if quickLookURLs.contains(where: { $0.isWithin(url) }) {
-            QLPreviewPanel.shared()?.orderOut(nil)
+            quickLookPanelAccess.create()?.orderOut(nil)
             quickLookURLs = []
         }
     }
@@ -2120,7 +2123,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard fileCommandsAllowed else { return }
         quickLookURLs = commandSelection.map(\.url)
         guard !quickLookURLs.isEmpty else { return }
-        let panel = QLPreviewPanel.shared()!
+        let panel = quickLookPanelAccess.create()!
         panel.dataSource = self
         panel.delegate = self
         panel.reloadData()
