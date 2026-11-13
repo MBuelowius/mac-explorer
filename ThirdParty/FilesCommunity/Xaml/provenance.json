@@ -1035,6 +1035,30 @@
         "https://developer.apple.com/documentation/appkit/nsresponder/rightmousedown(with:)"
       ],
       "adaptation": "The pinned BaseLayoutPage attaches item-context opening handlers, waits for the page and pane to become current using Task.WhenAny with a 500 ms timeout followed by 10 ms, then reads selected items and builds the command flyout. This bounded waiting does not guarantee activation completed. Details XAML declares the row StackPanel Loaded handler; code-behind attaches the item flyout to the ListViewItem. Public AppKit menu documentation describes context-sensitive menus, display-time menu rebuilding and validation, and responder forwarding, without establishing the application's active-pane ordering. The handwritten native menu delegate now passes its originating browser to the owning ExplorerWindow. The window checks the mounted window and eligible current pane root before activating that pane and reuses the existing menu builder and command validation. Rejected detached, foreign, replaced, stopped, scoped or closed origins clear the passed menu without falling back to the other active pane. Mounted historical child browsers remain eligible under their root; their preexisting selection and route projection is preserved, without asserting a new historical-column target policy. An already-selected row no longer relies on selection-change delivery to choose the command pane. No reselection, synthesized selection callback, focus request, retained-menu token architecture, mutation backend, provider or cloud-consent change is introduced. Existing independent pane selections, histories, accepted routes, menu actions, batch target capture, cancellation, operations, staging and guarded Undo remain unchanged. The three actual pinned XAML/C# sources and their MIT headers were read and Git blob hashes verified; no upstream implementation, XAML or assets are newly vendored and the pin is unchanged. Hosted tests use ordinary controlled responder getters, actual installed menu and selection owners, injected listing and preview providers, owned local files and native sheets. They establish logical callback admission, not native focus or physical context-menu/keyboard ordering, Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence. Application, terminal-catalog and icon metadata lookups during menu construction on owned URLs or system applications remain uninjected and unvalidated."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Views/Layouts/BaseGroupableLayoutPage.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Views/Layouts/BaseGroupableLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FileBrowser.swift"
+      ],
+      "publicAPIReferences": [
+        "https://developer.apple.com/documentation/appkit/nsview/menu(for:)",
+        "https://developer.apple.com/documentation/appkit/nscollectionview/selectionindexpaths"
+      ],
+      "adaptation": "The pinned BaseGroupableLayoutPage selection handler projects selected items and invokes the layout selection hook. DetailsLayoutPage's hook updates selection checkboxes; its separate tap and double-tap handlers invoke OpenItem according to file/folder single-click preferences, modifiers and rename state. Details XAML binds selection, tap and double-tap handlers separately and attaches the item-context flyout through the row Loaded handler. BaseLayoutPage's right-tap handler selects an unselected item; its context-opening handler reads selection and builds the menu after a bounded current-context wait, which is not an activation guarantee. These inspected handlers support distinguishing context selection from ordinary item activation, without establishing complete Windows event or Columns behavior. The handwritten native Columns adaptation retains its existing eager folder navigation from ordinary historical-child selection. Collection context preparation now brackets its selection update and publication with the same synchronous preparing-context state already used by table preparation. That lets cached context selection and menu admission proceed while suppressing the historical child callback's folder-opening branch during the context batch. The state resets on exit, so later ordinary selection still navigates. No extra navigation/read task, manual selection redelivery, focus request, token architecture, mutation backend, provider or cloud-consent policy is added. Existing pane independence, current/historical selection projection, accepted routes, menu actions, operations, staging, cancellation and guarded Undo are preserved. The four actual pinned MIT XAML/C# sources, relevant handlers and license headers were read and Git blob hashes verified; no upstream implementation, XAML or assets are newly vendored and the pin is unchanged. Hosted tests use actual installed historical collection callbacks, owned folders, injected counting listing readers, ordinary preview sessions and controlled responders. They distinguish context-triggered reads and route changes from an ordinary selection-owner control, not physical click/context-menu ordering, native Quick Look, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence. Existing application, terminal-catalog and icon metadata calls on owned URLs or system applications remain uninjected and unvalidated."
     }
   ]
 }
