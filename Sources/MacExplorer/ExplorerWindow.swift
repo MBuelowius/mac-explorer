@@ -419,6 +419,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         browser.captureDetailsTagRemoval = { [weak self] folder, listing in
             self?.captureDetailsTagRemoval(folder: folder, listing: listing)
         }
+        browser.tagActivationChanged = { [weak self] in
+            guard let self, self.commandBrowser === self.browser else { return }
+            self.filePreview.refreshTagActivation()
+        }
+        filePreview.captureTagActivation = { [weak self] entry in
+            self?.capturePreviewTagActivation(for: entry)
+        }
         let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
         paneSplit.addSplitViewItem(primary)
@@ -479,7 +486,10 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             return !self.isClosed && !self.previewPaneItem.isCollapsed
         }
         previewCollapseObservation = previewPaneItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.filePreview.synchronizeDateClock() }
+            MainActor.assumeIsolated {
+                self?.filePreview.refreshTagActivation()
+                self?.filePreview.synchronizeDateClock()
+            }
         }
         filePreview.onTagsChanged = { [weak self] _ in self?.refresh(nil); self?.companion?.refresh() }
         filePreview.onShowProperties = { [weak self] url in
@@ -1518,6 +1528,21 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         }
         application.saveSession()
     }
+    private func capturePreviewTagActivation(for entry: FileEntry) -> ((FileTag) -> Void)? {
+        let browser = commandBrowser
+        guard !isClosed, !previewPaneItem.isCollapsed, commandSelection == [entry],
+              let window, filePreview.view.window === window,
+              !filePreview.view.isHiddenOrHasHiddenAncestor,
+              let activate = browser.captureSelectedTagActivation(for: entry) else { return nil }
+        return { [weak self, weak browser, weak window] tag in
+            guard let self, let browser, let window, !self.isClosed,
+                  self.window === window, self.filePreview.view.window === window,
+                  !self.previewPaneItem.isCollapsed, !self.filePreview.view.isHiddenOrHasHiddenAncestor,
+                  self.commandBrowser === browser, self.commandSelection == [entry] else { return }
+            activate(tag)
+        }
+    }
+
     func openCompanion(_ location: URL, restoring savedOptions: BrowseOptions? = nil) {
         openCompanion(.folder(location), restoring: savedOptions)
     }
@@ -1586,6 +1611,11 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         pane.isDetailsTagOwnerCurrent = { [weak self, weak pane] in
             guard let self, let pane else { return false }
             return !self.isClosed && self.companion === pane
+        }
+        pane.browser.tagActivationChanged = { [weak self, weak pane] in
+            guard let self, let pane, self.companion === pane,
+                  self.commandBrowser === pane.browser else { return }
+            self.filePreview.refreshTagActivation()
         }
         pane.browser.captureDetailsTagRemoval = { [weak self, weak pane] folder, listing in
             guard let self, let pane, self.companion === pane else { return nil }

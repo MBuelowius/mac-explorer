@@ -41,6 +41,10 @@ final class FilePreviewPane: NSViewController {
 
     var onTagsChanged: ((URL) -> Void)?
     var onShowProperties: ((URL) -> Void)?
+    var captureTagActivation: ((FileEntry) -> ((FileTag) -> Void)?)?
+    private let tagsView = PreviewTagsView()
+    private var hasTagSelection = false
+    private var tagBinding = UUID()
     private let titleField = NSTextField(wrappingLabelWithString: "Select a file to preview")
     private let metadata = NSTextField(wrappingLabelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
@@ -79,7 +83,7 @@ final class FilePreviewPane: NSViewController {
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
         view.addSubview(scroll)
-        let stack = NSStackView(views: [titleField, content, message, consent, metadata, properties])
+        let stack = NSStackView(views: [titleField, content, message, consent, metadata, tagsView, properties])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
@@ -88,7 +92,7 @@ final class FilePreviewPane: NSViewController {
         metadata.textColor = .secondaryLabelColor
         consent.target = self; consent.action = #selector(allowPreview)
         properties.target = self; properties.action = #selector(showProperties)
-        content.isHidden = true; consent.isHidden = true; properties.isHidden = true
+        content.isHidden = true; consent.isHidden = true; properties.isHidden = true; tagsView.isHidden = true
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -103,7 +107,7 @@ final class FilePreviewPane: NSViewController {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
             content.heightAnchor.constraint(equalToConstant: 260)
         ])
-        for child in [titleField, content, message, metadata] {
+        for child in [titleField, content, message, metadata, tagsView] {
             child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         view.setAccessibilityLabel("Preview pane")
@@ -114,6 +118,8 @@ final class FilePreviewPane: NSViewController {
         clearPreview()
         consentURL = nil
         entry = entries.count == 1 ? entries.first : nil
+        hasTagSelection = entry != nil && !isClosed
+        refreshTagActivation()
         consent.isHidden = true; properties.isHidden = entry == nil
         message.isHidden = false
         guard let entry else {
@@ -127,13 +133,33 @@ final class FilePreviewPane: NSViewController {
             "Kind: \(entry.kind)",
             "Size: \(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))"
         ].joined(separator: "\n")
-        metadataSuffix = [
-            "Location: \(entry.url.path)",
-            "Tags: \(entry.tags.isEmpty ? "None" : entry.tags.map(\.name).joined(separator: ", "))"
-        ].joined(separator: "\n")
+        metadataSuffix = "Location: \(entry.url.path)\nTags:"
         refreshDateLabels()
         synchronizeDateClock()
         renderPreview()
+    }
+
+    func refreshTagActivation() {
+        guard hasTagSelection, !isClosed, let entry else { return }
+        tagBinding = UUID()
+        let binding = tagBinding
+        let activate = captureTagActivation?(entry)
+        tagsView.isHidden = false
+        tagsView.configure(tags: entry.tags, activate: activate.map { action in
+            { [weak self] tag in
+                guard let self, !self.isClosed, self.hasTagSelection, self.tagBinding == binding,
+                      self.entry == entry, self.view.window != nil,
+                      !self.view.isHiddenOrHasHiddenAncestor, self.presentationAllowed() else { return }
+                action(tag)
+            }
+        })
+    }
+
+    private func clearTagActivation() {
+        hasTagSelection = false
+        tagBinding = UUID()
+        tagsView.configure(tags: [], activate: nil)
+        tagsView.isHidden = true
     }
 
     func setDateTimeFormat(_ format: DateTimeFormat) {
@@ -185,6 +211,7 @@ final class FilePreviewPane: NSViewController {
 
     func closePresentation() {
         isClosed = true
+        clearTagActivation()
         stopDateClock()
     }
 
@@ -244,6 +271,7 @@ final class FilePreviewPane: NSViewController {
     }
     func clearPreview() {
         hasDatePresentation = false
+        clearTagActivation()
         suspendPreview()
     }
     private func suspendPreview() {
@@ -262,12 +290,14 @@ final class FilePreviewPane: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         datesMayAppear = true
+        refreshTagActivation()
         synchronizeDateClock()
         renderPreview()
     }
     override func viewDidDisappear() {
         super.viewDidDisappear()
         datesMayAppear = false
+        tagBinding = UUID()
         suspendPreview()
     }
 

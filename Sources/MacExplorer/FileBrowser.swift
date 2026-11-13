@@ -569,14 +569,31 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
     var selectionChanged: (([FileEntry]) -> Void)?
     var captureDetailsTagActivation: ((URL, UUID) -> ((FileTag) -> Void)?)?
+    var tagActivationChanged: (() -> Void)?
     var captureDetailsTagRemoval: ((URL, UUID) -> ((DetailsTagRemovalRequest) -> Void)?)?
     private var detailsTagEntriesIdentity = UUID()
     // Retained rows can regain fresh actions without becoming a new accepted listing.
     private(set) var detailsTagActionEpoch: UUID?
 
-    func revokeDetailsTagActions() { detailsTagActionEpoch = nil }
+    func revokeDetailsTagActions() {
+        detailsTagActionEpoch = nil
+        tagActivationChanged?()
+    }
 
     func acceptDetailsTagActions() { detailsTagActionEpoch = UUID() }
+
+    func captureSelectedTagActivation(for entry: FileEntry) -> ((FileTag) -> Void)? {
+        guard selected == [entry], let folder = acceptedColumnFolder,
+              let listing = commitListingToken, let epoch = detailsTagActionEpoch,
+              let activate = captureDetailsTagActivation?(folder, listing) else { return nil }
+        let rowsAreCurrent = retainedDetailsTagRowsAreCurrent(listing: listing)
+        guard rowsAreCurrent() else { return nil }
+        return { [weak self] tag in
+            guard let self, self.detailsTagActionEpoch == epoch, rowsAreCurrent(),
+                  self.selected == [entry], entry.tags.contains(tag) else { return }
+            activate(tag)
+        }
+    }
 
     func retainedDetailsTagRowsAreCurrent(listing: UUID?) -> @MainActor () -> Bool {
         let identity = detailsTagEntriesIdentity
@@ -592,6 +609,7 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func rebindVisibleDetailsTagActions() {
+        tagActivationChanged?()
         guard let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "tags" }) else { return }
         let visible = table.rows(in: table.visibleRect)
         guard visible.location != NSNotFound, visible.length > 0 else { return }
@@ -1394,6 +1412,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
             isDeliveringListingRefresh = listingRefresh
             defer { isDeliveringListingRefresh = previousDelivery }
             selectionChanged?(selected)
+        } else {
+            tagActivationChanged?()
         }
         if viewMode == .columns {
             view.layoutSubtreeIfNeeded()
