@@ -463,11 +463,12 @@ extension AppKitWindowTests.RenameSelectionTests {
             try #require(parent.attachedSheet === blocker.window && parent.attachedSheet !== alert.window)
             try #require(field.currentEditor() == nil)
             // Observe the owned parent's real queue transition without focusing the hidden field.
-            await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            let arrived = await withCheckedContinuation { (ready: CheckedContinuation<Bool, Never>) in
                 let observer = RenameQueuedSheetArrival(parent: parent, sheet: alert.window, ready: ready)
                 observer.start()
                 parent.endSheet(blocker.window, returnCode: .alertSecondButtonReturn)
             }
+            try #require(arrived, "Queued rename sheet must begin within five seconds")
             let editor = try c.editor(fullName: "Report.txt")
             try #require(editor.selectedRange() == NSRange(location: 0, length: 6))
             let renameField = try #require(field as? RenameNameField)
@@ -511,26 +512,39 @@ extension AppKitWindowTests.RenameSelectionTests {
 private final class RenameQueuedSheetArrival {
     let parent: NSWindow
     let sheet: NSWindow
-    var ready: CheckedContinuation<Void, Never>?
+    var ready: CheckedContinuation<Bool, Never>?
     var token: NSObjectProtocol?
+    var deadline: Timer?
 
-    init(parent: NSWindow, sheet: NSWindow, ready: CheckedContinuation<Void, Never>) {
+    init(parent: NSWindow, sheet: NSWindow, ready: CheckedContinuation<Bool, Never>) {
         self.parent = parent
         self.sheet = sheet
         self.ready = ready
     }
 
     func start() {
+        let timer = Timer(timeInterval: 5, repeats: false) { [self] _ in
+            MainActor.assumeIsolated { finish(false) }
+        }
+        deadline = timer
+        RunLoop.main.add(timer, forMode: .common)
         token = NotificationCenter.default.addObserver(forName: NSWindow.didBeginSheetNotification,
             object: parent, queue: .main) { [self] _ in
             MainActor.assumeIsolated {
-                guard parent.attachedSheet === sheet, let ready else { return }
-                self.ready = nil
-                if let token { NotificationCenter.default.removeObserver(token) }
-                self.token = nil
+                guard parent.attachedSheet === sheet else { return }
                 // Let AppKit finish installing initialFirstResponder in this presentation turn.
-                DispatchQueue.main.async { ready.resume() }
+                DispatchQueue.main.async { self.finish(true) }
             }
         }
+    }
+
+    private func finish(_ arrived: Bool) {
+        guard let ready else { return }
+        self.ready = nil
+        deadline?.invalidate()
+        deadline = nil
+        if let token { NotificationCenter.default.removeObserver(token) }
+        token = nil
+        ready.resume(returning: arrived)
     }
 }
