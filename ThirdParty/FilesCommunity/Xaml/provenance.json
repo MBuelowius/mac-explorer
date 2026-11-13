@@ -958,6 +958,31 @@
         "https://developer.apple.com/documentation/appkit/nsalert/beginsheetmodal(for:completionhandler:)"
       ],
       "adaptation": "The pinned RenameAction sends a single selection through ItemManipulationModel.StartRenameItem to the layout. DetailsLayoutPage delegates to BaseGroupableLayoutPage and supplies the ItemNameTextBox declared in its XAML. StartRenameItem keeps the raw ordinary filename and initially selects its UTF-16 name length minus FileExtension. Native rename remains a handwritten AppKit NSAlert sheet rather than the Windows inline editor. This bounded adaptation selects the nonempty stem of an ordinary non-directory cached FileEntry using Foundation's final path extension and UTF-16 offsets, excluding the separating dot. The complete field value and submitted name remain unchanged. Names without a usable extension or stem, trailing-dot names, directories and directory packages retain whole-name selection; package and shortcut/archive/alternate-stream behavior is not asserted equivalent to Windows. Extension visibility preferences do not change the complete native rename field. Generic name prompts and New File or New Folder retain their prior select-all behavior. Selection is field-local and applied once through public AppKit editing APIs, including queued sheet admission, without forcing focus or resetting a user's later edit or selection. The existing captured rename item, command-identity Save guard, Cancel, operations, staging and guarded Undo paths remain unchanged. No shared renaming flag, Quick Look eligibility, panel control, metadata, provider, symlink-resolution or cloud-consent policy changes are made. The Windows IsRenamingItem gate does not by itself establish a native NSAlert/responder-chain defect; actual native Quick Look inhibition remains unverified. Actual pinned C# and XAML portions and their MIT headers were read and Git blob hashes verified; no upstream implementation or assets are newly vendored and the pin is unchanged. Hosted owned-sheet and field-editor tests establish logical AppKit admission and selected ranges, not physical keyboard or OS focus, native Quick Look rendering, VoiceOver, live provider hydration or Windows runtime equivalence."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/FileSystem/RenameAction.cs",
+        "src/Files.App/UserControls/Toolbar.xaml",
+        "src/Files.App/UserControls/Toolbar.xaml.cs",
+        "src/Files.App/Dialogs/BulkRenameDialog.xaml",
+        "src/Files.App/Dialogs/BulkRenameDialog.xaml.cs",
+        "src/Files.App/ViewModels/Dialogs/BulkRenameDialogViewModel.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Actions/FileSystem/RenameAction.cs": "MIT",
+        "src/Files.App/UserControls/Toolbar.xaml": "MIT",
+        "src/Files.App/UserControls/Toolbar.xaml.cs": "MIT",
+        "src/Files.App/Dialogs/BulkRenameDialog.xaml": "MPL-2.0",
+        "src/Files.App/Dialogs/BulkRenameDialog.xaml.cs": "MIT",
+        "src/Files.App/ViewModels/Dialogs/BulkRenameDialogViewModel.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/FilesCommandBar.swift"
+      ],
+      "adaptation": "The pinned RenameAction enables a valid content page with selection and chooses BulkRenameDialog for multiple selected items, otherwise the layout's single-item rename action. Toolbar XAML declares a dynamic ContextCommandBar; code-behind assigns the configured command to its button. This source does not establish that every toolbar configuration displays Rename. The bulk dialog binds Rename to CommitRenameCommand and IsNameValid, with a separate Cancel action. Its view model reads current context.SelectedItems at commit, uses a shared base name plus each extension and GenerateUniqueName. The handwritten native common Rename action instead forwards multiple cached selected items to the existing guarded native batch editor and keeps the prior single-item name sheet, including its initial filename-stem selection. Toolbar visibility and enablement, overflow validation and menu validation admit nonempty selection while retaining location, customization, busy and ejection state. Existing explicit Batch Rename aliases remain available. Native captured source URLs and navigation identity, Find/Replace/Prefix/Suffix preview, rejection of occupied destinations, completion revalidation, cancellation, partial operation records and guarded Undo remain unchanged. No Windows naming algorithm, current-context commit lookup, collision strategy, new mutation backend, metadata, provider or cloud-consent policy is ported. All six actual pinned sources, relevant handlers and license headers were read and Git blob hashes verified before implementation. The XAML reference is MPL-2.0; the other five referenced files are MIT. No upstream code, XAML or assets are newly vendored and the source pin is unchanged. Hosted tests use owned local files and actual NSAlert admission with injected listing, Git and ordinary Preview/Quick Look seams. Logical button, menu and installed callback dispatch does not establish OS focus, physical Return-key reachability, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence."
     }
   ]
 }
