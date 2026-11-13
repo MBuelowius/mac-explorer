@@ -1011,6 +1011,30 @@
         "Sources/MacExplorer/FileActions.swift"
       ],
       "adaptation": "The pinned base item-context factory adds one primary Commands.Rename descriptor for selected items, filters by current content-page and selection state, and assigns the command and executable state through the builder. BaseLayoutPage first makes the page current, reads selected items and builds the flyout; Details XAML and code-behind attach that flyout to item rows. FastContextFlyout separates primary and secondary models and binds the primary button to its command, while the element helper projects the remaining models. External Windows shell additions are separate and were not executed or certified. RenameAction chooses single rename or BulkRenameDialog by selection count. The handwritten native item menu now offers only common Rename, which already dispatches multiple selected items to the existing guarded batch editor. The separate File-menu Batch Rename alias and batch selector remain available. Only the redundant item-context alias is removed; other items, order, menu validation, current active-pane dispatch, captured batch targets and navigation identity, preview, cancellation, operations, staging and guarded Undo remain unchanged. No retained-menu origin token, inactive-pane focus policy, new editor, mutation backend, provider or cloud-consent change is introduced. Actual pinned XAML and C# files, their seven MIT headers and FastContextFlyout MPL-2.0 header were read and Git blob hashes verified. No upstream code, XAML or assets are newly vendored and the pin is unchanged. Hosted tests use the mounted owned table or collection menu and its installed delegate, explicit normal pane activation, owned local files, real native sheet admission and Cancel, and injected listing, Git and ordinary preview sessions. AppKit submenu actions are observed separately from leaf selectors and controller targets. Menu construction still performs uninjected application, terminal-catalog and icon metadata lookups on owned URLs or system applications. Logical menu dispatch does not establish physical context-menu reachability, OS focus, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or complete Windows shell-menu equivalence."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FileBrowser.swift",
+        "Sources/MacExplorer/FileActions.swift"
+      ],
+      "publicAPIReferences": [
+        "https://developer.apple.com/documentation/appkit/nsview/menu(for:)",
+        "https://developer.apple.com/documentation/appkit/nsmenudelegate/menuneedsupdate(_:)",
+        "https://developer.apple.com/documentation/appkit/nsresponder/rightmousedown(with:)"
+      ],
+      "adaptation": "The pinned BaseLayoutPage attaches item-context opening handlers, waits for the page and pane to become current using Task.WhenAny with a 500 ms timeout followed by 10 ms, then reads selected items and builds the command flyout. This bounded waiting does not guarantee activation completed. Details XAML declares the row StackPanel Loaded handler; code-behind attaches the item flyout to the ListViewItem. Public AppKit menu documentation describes context-sensitive menus, display-time menu rebuilding and validation, and responder forwarding, without establishing the application's active-pane ordering. The handwritten native menu delegate now passes its originating browser to the owning ExplorerWindow. The window checks the mounted window and eligible current pane root before activating that pane and reuses the existing menu builder and command validation. Rejected detached, foreign, replaced, stopped, scoped or closed origins clear the passed menu without falling back to the other active pane. Mounted historical child browsers remain eligible under their root; their preexisting selection and route projection is preserved, without asserting a new historical-column target policy. An already-selected row no longer relies on selection-change delivery to choose the command pane. No reselection, synthesized selection callback, focus request, retained-menu token architecture, mutation backend, provider or cloud-consent change is introduced. Existing independent pane selections, histories, accepted routes, menu actions, batch target capture, cancellation, operations, staging and guarded Undo remain unchanged. The three actual pinned XAML/C# sources and their MIT headers were read and Git blob hashes verified; no upstream implementation, XAML or assets are newly vendored and the pin is unchanged. Hosted tests use ordinary controlled responder getters, actual installed menu and selection owners, injected listing and preview providers, owned local files and native sheets. They establish logical callback admission, not native focus or physical context-menu/keyboard ordering, Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence. Application, terminal-catalog and icon metadata lookups during menu construction on owned URLs or system applications remain uninjected and unvalidated."
     }
   ]
 }
