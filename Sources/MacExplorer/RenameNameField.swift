@@ -19,7 +19,7 @@ final class RenameNameField: NSTextField {
 
     fileprivate func applyInitialSelection(to editor: NSTextView) {
         guard let initialSelection, let window,
-              window.sheetParent?.attachedSheet === window,
+              window.initialFirstResponder === self,
               window.firstResponder === editor, currentEditor() === editor,
               editor.window === window, editor.isFieldEditor else { return }
         editor.setSelectedRange(initialSelection)
