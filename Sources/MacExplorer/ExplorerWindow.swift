@@ -1893,14 +1893,22 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         NSSharingServicePicker(items: commandSelection.map(\.url)).show(relativeTo: commandBrowser.view.bounds, of: commandBrowser.view, preferredEdge: .minY)
     }
 
-    func promptName(_ title: String, initial: String, submit: @escaping (String) -> Void) {
+    func promptName(_ title: String, initial: String, initialSelection: NSRange? = nil,
+                    submit: @escaping (String) -> Void) {
         guard fileCommandsAllowed else { return }
         let identity = commandIdentity
         let alert = NSAlert()
         alert.messageText = title
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(string: initial)
+        let field: NSTextField
+        if let initialSelection {
+            let renameField = RenameNameField(string: initial)
+            renameField.initialSelection = initialSelection
+            field = renameField
+        } else {
+            field = NSTextField(string: initial)
+        }
         field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
         field.setAccessibilityLabel("Name")
         alert.accessoryView = field
@@ -1909,7 +1917,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             guard response == .alertFirstButtonReturn, self?.isCurrentCommand(identity) == true else { return }
             submit(field.stringValue)
         }
-        field.selectText(nil)
+        if initialSelection == nil { field.selectText(nil) }
     }
 
     @objc func newFile(_ sender: Any?) {
@@ -1967,7 +1975,13 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         guard fileCommandsAllowed else { return }
         guard commandSelection.count == 1, !application.isOperating else { return }
         let item = commandSelection[0]
-        promptName("Rename \(item.name)", initial: item.name) { [weak self] name in
+        let extensionLength = (item.name as NSString).pathExtension.utf16.count
+        let fullLength = item.name.utf16.count
+        let stemLength = fullLength - extensionLength - 1
+        let selectedLength = !item.isDirectory && extensionLength > 0 && stemLength > 0
+            ? stemLength : fullLength
+        promptName("Rename \(item.name)", initial: item.name,
+                   initialSelection: NSRange(location: 0, length: selectedLength)) { [weak self] name in
             guard let self else { return }
             self.application.runOperation { [weak self, operations = self.application.operations] in
                 let action = try await operations.rename(item.url, to: name)

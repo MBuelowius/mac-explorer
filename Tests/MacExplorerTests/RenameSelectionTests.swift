@@ -9,6 +9,7 @@ private final class RenameSelectionSheet {
     private(set) var parent: NSWindow?
     private(set) var responses: [NSApplication.ModalResponse] = []
     private var waiter: CheckedContinuation<Void, Never>?
+    var establishEditing = true
 
     func present(_ alert: NSAlert, parent: NSWindow,
                  completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
@@ -24,7 +25,7 @@ private final class RenameSelectionSheet {
             }
         }
         // Establish editing before promptName applies its own selection, without supplying a range.
-        if let field = alert.accessoryView as? NSTextField, field.currentEditor() == nil {
+        if establishEditing, let field = alert.accessoryView as? NSTextField, field.currentEditor() == nil {
             _ = alert.window.makeFirstResponder(field)
         }
     }
@@ -256,4 +257,280 @@ struct RenameSelectionTests {
         await cleanup()
     }
 }
+}
+
+private struct RenameFilenameCase: Sendable {
+    let name: String
+    var directory = false
+    var package = false
+    var symlink = false
+    let length: Int
+
+    static let cases: [Self] = [
+        .init(name: "Report.txt", length: 6),
+        .init(name: "archive.tar.gz", length: 11),
+        .init(name: "README", length: 6),
+        .init(name: ".profile", length: 8),
+        .init(name: "Report.", length: 7),
+        .init(name: "Folder.txt", directory: true, length: 10),
+        .init(name: "Package.app", directory: true, package: true, length: 11),
+        .init(name: "\u{1F4C4}.txt", length: 2),
+        .init(name: "e\u{301}.txt", length: 2),
+        .init(name: "報告.文書", length: 2),
+        .init(name: ".profile.txt", length: 8),
+        .init(name: "Link.txt", symlink: true, length: 4),
+        .init(name: "LinkedFolder.txt", directory: true, symlink: true, length: 16)
+    ]
+}
+
+@MainActor
+private final class RenamePromptContext {
+    let fixture: DetailsWidthFixture
+    let sheet = RenameSelectionSheet()
+    let blocker = RenameSelectionSheet()
+    let preview = RenameSelectionPreview()
+    var owner: ExplorerWindow?
+    var galleries: [FileGalleryPreview] = []
+
+    init() throws {
+        fixture = try DetailsWidthFixture()
+        sheet.establishEditing = false
+        blocker.establishEditing = false
+    }
+
+    func prepare(_ sample: RenameFilenameCase) async throws -> ExplorerWindow {
+        let read: DirectoryReadOperation = { _, _, receive in
+            await receive(DirectorySnapshot(entries: [], finished: true, skipped: 0))
+        }
+        let controller = fixture.window(commitFactory: {
+            GitCommitDetails(reader: { _, _, _ in nil }, debounce: {})
+        }, readDirectory: read, quickLookPanelAccess: QuickLookPanelAccess(
+            create: { Issue.record("Name prompt must not create Quick Look"); return nil }, existing: { nil }),
+            gitReader: { _ in nil })
+        owner = controller
+        controller.filePreview.availability = { self.preview.available($0) }
+        controller.filePreview.makeContent = { self.preview.make($0, in: $1) }
+        controller.fileCommandSheet = { self.sheet.present($0, parent: $1, completion: $2) }
+        controller.browser.setAutomaticallyFitsDetailsColumns(false)
+        let folder = fixture.root.appendingPathComponent("Accepted", isDirectory: true)
+        controller.navigate(folder)
+        await controller.listingTask?.value
+        await controller.gitTask?.value
+        controller.browser.viewMode = .gallery
+        let gallery = try #require(renameSelectionViews(controller.browser.view)
+            .compactMap { $0 as? FileGalleryPreview }.first)
+        gallery.availability = { self.preview.available($0) }
+        gallery.makeContent = { self.preview.make($0, in: $1) }
+        gallery.iconForFile = { _ in nil }
+        galleries.append(gallery)
+        controller.browser.viewMode = .details
+        let parent = try #require(controller.window)
+        parent.orderFront(nil)
+        let url = folder.appendingPathComponent(sample.name)
+        let entry = FileEntry(url: url, id: url.path, name: sample.name,
+            isDirectory: sample.directory, isPackage: sample.package, isSymbolicLink: sample.symlink,
+            isPlaceholder: false, size: 1, modified: .distantPast, created: .distantPast,
+            kind: "Cached entry", typeIdentifier: "public.data", tags: [])
+        controller.browser.display([entry], directory: folder)
+        controller.browser.select(urls: [url])
+        try #require(controller.commandBrowser === controller.browser && controller.commandSelection == [entry])
+        try #require(controller.commandRoute == .folder(folder.standardizedFileURL))
+        try #require(controller.browser.acceptedColumnFolder == folder.standardizedFileURL)
+        try #require(!controller.browser.isSuspended && !controller.browser.showingHome)
+        return controller
+    }
+
+    func editor(fullName: String) throws -> NSTextView {
+        let alert = try #require(sheet.alert)
+        let parent = try #require(owner?.window)
+        let field = try #require(alert.accessoryView as? NSTextField)
+        try #require(sheet.parent === parent && parent.attachedSheet === alert.window)
+        try #require(alert.window.sheetParent === parent && alert.window.isSheet)
+        try #require(field.stringValue == fullName && field.accessibilityLabel() == "Name")
+        try #require(alert.buttons.map(\.title) == ["Save", "Cancel"])
+        try #require(alert.window.initialFirstResponder === field && field.window === alert.window)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        try #require(editor.isFieldEditor && editor.window === alert.window && editor.string == fullName)
+        try #require(alert.window.firstResponder === editor && alert.window.fieldEditor(false, for: field) === editor)
+        try #require((editor.delegate as AnyObject?) === field)
+        return editor
+    }
+
+    func cleanup() async {
+        await blocker.cleanup()
+        await sheet.cleanup()
+        if let owner {
+            owner.cancelTagPreparation()
+            await owner.drainTagPreparation()
+            var tasks = [owner.listingTask, owner.gitTask, owner.browser.detailsFitTask,
+                owner.browser.automaticDetailsFitTask].compactMap { $0 }
+            tasks += Array(owner.address.folderTasks.values)
+            let search = owner.scopedTagSearch
+            fixture.track(search)
+            let query = search.queryTask
+            let queryOwner = search.queryOwner
+            if let task = search.deliveryTask { tasks.append(task) }
+            if let task = queryOwner?.pendingMetadataWork { tasks.append(task) }
+            search.stop()
+            queryOwner?.cancel()
+            query?.cancel()
+            owner.address.cancelPendingWork()
+            owner.sidebar.cancelPendingNavigation()
+            owner.browser.suspendFolderSurface()
+            for task in tasks { task.cancel() }
+            owner.filePreview.closePresentation()
+            owner.filePreview.clearPreview()
+            for gallery in galleries { gallery.clearPreview() }
+            if let query { _ = await query.result }
+            for task in tasks { await task.value }
+            await owner.browser.gitCommitDetails.shutdown()
+            owner.fileCommandSheet = { _, _, _ in Issue.record("Prompt after fixture cleanup") }
+            owner.filePreview.makeContent = { _, _ in nil }
+            owner.filePreview.availability = { _ in .local }
+            for gallery in galleries {
+                gallery.makeContent = { _, _ in nil }
+                gallery.availability = { _ in .local }
+            }
+        }
+        await fixture.cleanup()
+    }
+}
+
+@MainActor
+private func withRenamePrompt(_ sample: RenameFilenameCase = .init(name: "Report.txt", length: 6),
+    _ body: @MainActor (RenamePromptContext, ExplorerWindow) async throws -> Void
+) async throws {
+    try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+    let context = try RenamePromptContext()
+    do {
+        let owner = try await context.prepare(sample)
+        try await body(context, owner)
+    } catch {
+        await context.cleanup()
+        throw error
+    }
+    await context.cleanup()
+}
+
+extension AppKitWindowTests.RenameSelectionTests {
+    @Test(arguments: RenameFilenameCase.cases, [false, true])
+    fileprivate func filenameRulesUseFullCachedNameAndUTF16(_ sample: RenameFilenameCase, _ hideExtensions: Bool) async throws {
+        try await withRenamePrompt(sample) { c, owner in
+            UserDefaults.standard.set(hideExtensions, forKey: "hideExtensions")
+            c.fixture.defaults.set(hideExtensions, forKey: "hideExtensions")
+            let selected = owner.commandSelection
+            let history = owner.history
+            let options = owner.options
+            owner.renameItem(nil)
+            let editor = try c.editor(fullName: sample.name)
+            try #require(c.sheet.alert?.messageText == "Rename \(sample.name)")
+            try #require(owner.commandSelection == selected && owner.history == history && owner.options == options)
+            try #require(c.fixture.application.operationTask == nil && c.fixture.application.undoStack.isEmpty)
+            #expect(editor.selectedRange() == NSRange(location: 0, length: sample.length))
+            let alert = try #require(c.sheet.alert)
+            await c.sheet.dismiss { alert.buttons[1].performClick(nil) }
+            #expect(c.sheet.responses == [.alertSecondButtonReturn])
+            #expect(owner.commandSelection == selected && owner.history == history && owner.options == options)
+            #expect(c.fixture.application.operationTask == nil && c.fixture.application.undoStack.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func creationPromptsStillSelectCompleteDefaultName(_ folder: Bool) async throws {
+        try await withRenamePrompt { c, owner in
+            if folder { owner.newFolder(nil) } else { owner.newFile(nil) }
+            let initial = folder ? "Untitled Folder" : FileTemplate.text.filename
+            let editor = try c.editor(fullName: initial)
+            #expect(editor.selectedRange() == NSRange(location: 0, length: initial.utf16.count))
+            let alert = try #require(c.sheet.alert)
+            await c.sheet.dismiss { alert.buttons[1].performClick(nil) }
+            #expect(c.sheet.responses == [.alertSecondButtonReturn])
+            #expect(c.fixture.application.operationTask == nil && c.fixture.application.undoStack.isEmpty)
+        }
+    }
+
+    @Test func queuedRenameSelectsOnPresentationAndDoesNotReapplyAfterEditing() async throws {
+        try await withRenamePrompt { c, owner in
+            let parent = try #require(owner.window)
+            let blocker = NSAlert()
+            blocker.messageText = "Owned blocking sheet"
+            blocker.addButton(withTitle: "Cancel")
+            c.blocker.present(blocker, parent: parent) { _ in }
+            try #require(parent.attachedSheet === blocker.window)
+            owner.renameItem(nil)
+            let alert = try #require(c.sheet.alert)
+            let field = try #require(alert.accessoryView as? NSTextField)
+            try #require(parent.attachedSheet === blocker.window && parent.attachedSheet !== alert.window)
+            try #require(field.currentEditor() == nil)
+            // Observe the owned parent's real queue transition without focusing the hidden field.
+            await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+                let observer = RenameQueuedSheetArrival(parent: parent, sheet: alert.window, ready: ready)
+                observer.start()
+                parent.endSheet(blocker.window, returnCode: .alertSecondButtonReturn)
+            }
+            let editor = try c.editor(fullName: "Report.txt")
+            try #require(editor.selectedRange() == NSRange(location: 0, length: 6))
+            let renameField = try #require(field as? RenameNameField)
+            try #require(renameField.initialSelection == nil)
+            editor.insertText("Changed", replacementRange: editor.selectedRange())
+            try #require(editor.string == "Changed.txt")
+            let editedRange = NSRange(location: 2, length: 0)
+            editor.setSelectedRange(editedRange)
+            #expect(editor.selectedRange() == editedRange)
+            try #require(alert.window.makeFirstResponder(alert.buttons[1]))
+            try #require(alert.window.makeFirstResponder(field))
+            let returned = try c.editor(fullName: "Changed.txt")
+            #expect(renameField.initialSelection == nil)
+            #expect(returned.selectedRange() == NSRange(location: 0, length: "Changed.txt".utf16.count))
+            #expect(field.stringValue == "Changed.txt")
+            await c.sheet.dismiss { alert.buttons[1].performClick(nil) }
+            #expect(c.blocker.responses == [.alertSecondButtonReturn])
+            #expect(c.sheet.responses == [.alertSecondButtonReturn])
+            #expect(parent.sheets.isEmpty && c.fixture.application.operationTask == nil)
+            #expect(c.fixture.application.undoStack.isEmpty)
+        }
+    }
+
+    @Test func staleSaveDoesNotStartRenameOperation() async throws {
+        try await withRenamePrompt { c, owner in
+            owner.renameItem(nil)
+            _ = try c.editor(fullName: "Report.txt")
+            let alert = try #require(c.sheet.alert)
+            owner.navigate(c.fixture.root.appendingPathComponent("Different", isDirectory: true))
+            await owner.listingTask?.value
+            await owner.gitTask?.value
+            await c.sheet.dismiss { alert.buttons[0].performClick(nil) }
+            #expect(c.sheet.responses == [.alertFirstButtonReturn])
+            #expect(c.fixture.application.operationTask == nil && !c.fixture.application.isOperating)
+            #expect(c.fixture.application.undoStack.isEmpty)
+        }
+    }
+}
+
+@MainActor
+private final class RenameQueuedSheetArrival {
+    let parent: NSWindow
+    let sheet: NSWindow
+    var ready: CheckedContinuation<Void, Never>?
+    var token: NSObjectProtocol?
+
+    init(parent: NSWindow, sheet: NSWindow, ready: CheckedContinuation<Void, Never>) {
+        self.parent = parent
+        self.sheet = sheet
+        self.ready = ready
+    }
+
+    func start() {
+        token = NotificationCenter.default.addObserver(forName: NSWindow.didBeginSheetNotification,
+            object: parent, queue: .main) { [self] _ in
+            MainActor.assumeIsolated {
+                guard parent.attachedSheet === sheet, let ready else { return }
+                self.ready = nil
+                if let token { NotificationCenter.default.removeObserver(token) }
+                self.token = nil
+                // Let AppKit finish installing initialFirstResponder in this presentation turn.
+                DispatchQueue.main.async { ready.resume() }
+            }
+        }
+    }
 }
