@@ -528,12 +528,13 @@ private final class RenameQueuedSheetArrival {
         }
         deadline = timer
         RunLoop.main.add(timer, forMode: .common)
-        token = NotificationCenter.default.addObserver(forName: NSWindow.didBeginSheetNotification,
+        token = NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification,
             object: parent, queue: .main) { [self] _ in
             MainActor.assumeIsolated {
-                guard parent.attachedSheet === sheet else { return }
                 // Let AppKit finish installing initialFirstResponder in this presentation turn.
-                DispatchQueue.main.async { self.finish(true) }
+                DispatchQueue.main.async {
+                    if self.parent.attachedSheet === self.sheet { self.finish(true) }
+                }
             }
         }
     }
