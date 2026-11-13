@@ -163,6 +163,7 @@ struct PreviewTagEditTests {
             controller.filePreview.makeContent = { preview.make($0, in: $1) }
             controller.fileCommandSheet = { sheet.present($0, parent: $1, completion: $2) }
             controller.scopedTagDirectoryPicker = { _, _ in Issue.record("Edit Tags must not open a directory picker") }
+            try showPreviewEditFixture(controller, fixture: fixture)
             controller.browser.setAutomaticallyFitsDetailsColumns(false)
             controller.navigate(folders[0])
             await controller.listingTask?.value
@@ -378,6 +379,7 @@ private func withPreviewEditContext(
         owner.filePreview.makeContent = { content.make($0, in: $1) }
         owner.fileCommandSheet = { sheet.present($0, parent: $1, completion: $2) }
         owner.scopedTagDirectoryPicker = { _, _ in Issue.record("Editing must not choose a search directory") }
+        try showPreviewEditFixture(owner, fixture: fixture)
         owner.browser.setAutomaticallyFitsDetailsColumns(false)
         owner.navigate(folders[0])
         let first = await listings[0].next()
@@ -701,4 +703,14 @@ extension AppKitWindowTests.PreviewTagEditTests {
             #expect(c.fixture.application.operationTask == nil && c.fixture.application.undoStack.isEmpty)
         }
     }
+}
+
+@MainActor
+private func showPreviewEditFixture(_ owner: ExplorerWindow, fixture: DetailsWidthFixture) throws {
+    // A sheet can first show an attached fixture; complete that appearance before the passivity baseline.
+    fixture.defaults.set(true, forKey: "showPreviewPane")
+    owner.applyPresentationSettings(ExplorerSettingsValues(defaults: fixture.defaults), changedKey: "showPreviewPane")
+    let window = try #require(owner.window)
+    window.orderFront(nil)
+    try #require(window.isVisible)
 }
