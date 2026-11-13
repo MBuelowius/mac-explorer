@@ -8,6 +8,44 @@ private final class PreviewDocumentView: NSView {
 }
 
 @MainActor
+private final class PreviewEditTagsButton: NSButton {
+    let entry: FileEntry
+    var isCurrent: () -> Bool = { false }
+    var activate: (() -> Void)?
+
+    init(entry: FileEntry) {
+        self.entry = entry
+        super.init(frame: .zero)
+        title = "Edit Tags…"
+        bezelStyle = .rounded
+        setButtonType(.momentaryPushIn)
+        focusRingType = .exterior
+        toolTip = "Edit tags for “\(entry.name)”"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Edit tags for “\(entry.name)”")
+        setAccessibilityHelp(toolTip)
+        target = self
+        action = #selector(editTags(_:))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var canActivate: Bool {
+        isEnabled && !isHiddenOrHasHiddenAncestor && window != nil && activate != nil && isCurrent()
+    }
+
+    override var acceptsFirstResponder: Bool { canActivate }
+    override func accessibilityPerformPress() -> Bool {
+        guard canActivate else { return false }
+        return sendAction(action, to: target)
+    }
+    @objc private func editTags(_ sender: Any?) {
+        guard canActivate else { return }
+        activate?()
+    }
+}
+
+@MainActor
 final class FilePreviewPane: NSViewController {
     private final class Surface: NSView {
         var visibilityChanged: (() -> Void)?
@@ -42,7 +80,10 @@ final class FilePreviewPane: NSViewController {
     var onTagsChanged: ((URL) -> Void)?
     var onShowProperties: ((URL) -> Void)?
     var captureTagActivation: ((FileEntry) -> ((FileTag) -> Void)?)?
+    var captureTagEdit: ((FileEntry) -> (() -> Void)?)?
     private let tagsView = PreviewTagsView()
+    private var selectionStack: NSStackView?
+    private var editTagsButton: PreviewEditTagsButton?
     private var hasTagSelection = false
     private var tagBinding = UUID()
     private let titleField = NSTextField(wrappingLabelWithString: "Select a file to preview")
@@ -84,6 +125,7 @@ final class FilePreviewPane: NSViewController {
         scroll.documentView = document
         view.addSubview(scroll)
         let stack = NSStackView(views: [titleField, content, message, consent, metadata, tagsView, properties])
+        selectionStack = stack
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
@@ -115,11 +157,13 @@ final class FilePreviewPane: NSViewController {
 
     func updateSelection(_ entries: [FileEntry]) {
         loadViewIfNeeded()
+        let focusWindow = tagEditFocusWindow(for: entries.count == 1 ? entries.first : nil)
         clearPreview()
         consentURL = nil
         entry = entries.count == 1 ? entries.first : nil
         hasTagSelection = entry != nil && !isClosed
         refreshTagActivation()
+        restoreTagEditFocus(in: focusWindow)
         consent.isHidden = true; properties.isHidden = entry == nil
         message.isHidden = false
         guard let entry else {
@@ -143,6 +187,8 @@ final class FilePreviewPane: NSViewController {
         guard hasTagSelection, !isClosed, let entry else { return }
         tagBinding = UUID()
         let binding = tagBinding
+        let focusWindow = tagEditFocusWindow(for: entry)
+        removeEditTagsButton()
         let activate = captureTagActivation?(entry)
         tagsView.isHidden = false
         tagsView.configure(tags: entry.tags, activate: activate.map { action in
@@ -154,11 +200,50 @@ final class FilePreviewPane: NSViewController {
                 action(tag)
             }
         })
+        guard let stack = selectionStack else { return }
+        let button = PreviewEditTagsButton(entry: entry)
+        let originatingWindow = view.window
+        let edit = captureTagEdit?(entry)
+        button.isEnabled = edit != nil
+        button.isCurrent = { [weak self, weak button, weak originatingWindow] in
+            guard let self, let button, let originatingWindow,
+                  !self.isClosed, self.hasTagSelection, self.tagBinding == binding,
+                  self.editTagsButton === button, self.entry == entry,
+                  self.view.window === originatingWindow, button.window === originatingWindow,
+                  button.superview === self.selectionStack, button.isDescendant(of: self.view), !self.view.isHiddenOrHasHiddenAncestor,
+                  self.presentationAllowed() else { return false }
+            return true
+        }
+        button.activate = edit
+        editTagsButton = button
+        stack.insertArrangedSubview(button, at: stack.arrangedSubviews.firstIndex(of: properties)!)
+        restoreTagEditFocus(in: focusWindow)
+    }
+
+    private func tagEditFocusWindow(for entry: FileEntry?) -> NSWindow? {
+        guard let button = editTagsButton, button.entry == entry,
+              let window = button.window, window.firstResponder === button,
+              window.attachedSheet == nil else { return nil }
+        return window
+    }
+
+    private func restoreTagEditFocus(in window: NSWindow?) {
+        guard let window, window.attachedSheet == nil, let button = editTagsButton,
+              button.window === window, button.acceptsFirstResponder else { return }
+        window.makeFirstResponder(button)
+    }
+
+    private func removeEditTagsButton() {
+        guard let button = editTagsButton else { return }
+        editTagsButton = nil
+        selectionStack?.removeArrangedSubview(button)
+        button.removeFromSuperview()
     }
 
     private func clearTagActivation() {
         hasTagSelection = false
         tagBinding = UUID()
+        removeEditTagsButton()
         tagsView.configure(tags: [], activate: nil)
         tagsView.isHidden = true
     }

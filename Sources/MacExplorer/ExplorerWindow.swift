@@ -426,6 +426,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         filePreview.captureTagActivation = { [weak self] entry in
             self?.capturePreviewTagActivation(for: entry)
         }
+        filePreview.captureTagEdit = { [weak self] entry in
+            self?.capturePreviewTagEdit(for: entry)
+        }
         let primary = NSSplitViewItem(viewController: primaryContent)
         primary.minimumThickness = 320
         paneSplit.addSplitViewItem(primary)
@@ -1540,6 +1543,23 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                   !self.previewPaneItem.isCollapsed, !self.filePreview.view.isHiddenOrHasHiddenAncestor,
                   self.commandBrowser === browser, self.commandSelection == [entry] else { return }
             activate(tag)
+        }
+    }
+
+    private func capturePreviewTagEdit(for entry: FileEntry) -> (() -> Void)? {
+        let browser = commandBrowser
+        guard !isClosed, !previewPaneItem.isCollapsed, commandSelection == [entry],
+              let window, filePreview.view.window === window, browser.view.window === window,
+              !filePreview.view.isHiddenOrHasHiddenAncestor,
+              let origin = captureTagEditOrigin(), origin.targetURLs == [entry.url] else { return nil }
+        return { [weak self, weak browser, weak window] in
+            guard let self, let browser, let window, !self.isClosed,
+                  self.window === window, self.filePreview.view.window === window,
+                  browser.view.window === window, self.commandBrowser === browser,
+                  !self.previewPaneItem.isCollapsed, !self.filePreview.view.isHiddenOrHasHiddenAncestor,
+                  self.commandSelection == [entry], origin.isCurrent() else { return }
+            // Preview admission ends here; preparation and the sheet retain the original pane.
+            self.editTags(origin: origin)
         }
     }
 

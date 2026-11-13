@@ -196,6 +196,10 @@ extension ExplorerWindow {
     }
     @objc func editTags(_ sender: Any?) {
         guard let origin = captureTagEditOrigin() else { return }
+        editTags(origin: origin)
+    }
+    func editTags(origin: TagEditOrigin) {
+        guard origin.isCurrent() else { return }
         prepareTags(origin: origin) { [weak self] result in
             guard let self else { return }
             switch result {
