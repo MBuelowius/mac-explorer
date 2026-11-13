@@ -269,7 +269,8 @@ struct CommonRenameTests {
                 let responseBaseline = sheets.responses.count
                 try #require(parent.sheets.isEmpty && parent.attachedSheet == nil)
 
-                let bar = try #require(controller.commandBar)
+                let chromeRoot = try #require(parent.contentView)
+                let bar = try #require(commonRenameViews(chromeRoot).compactMap { $0 as? FilesCommandBar }.first)
                 parent.contentView?.layoutSubtreeIfNeeded()
                 controller.validateCommands()
                 bar.layoutSubtreeIfNeeded()
