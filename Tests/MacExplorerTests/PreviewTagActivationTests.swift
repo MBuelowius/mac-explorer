@@ -179,6 +179,40 @@ struct PreviewTagActivationTests {
         }
     }
 }
+
+extension AppKitWindowTests.PreviewTagActivationTests {
+    @Test(arguments: [false, true], [false, true])
+    func reparentedTagContainerCannotNavigateOriginalOwner(_ secondary: Bool, _ accessibility: Bool) async throws {
+        try await withPreviewTagOwner(secondary) { c in
+            let preview = c.controller.filePreview.view
+            let originalWindow = try #require(preview.window)
+            let tags = try #require(descendants(preview).compactMap { $0 as? PreviewTagsView }.first)
+            let button = try #require(tags.subviews.compactMap { $0 as? NSButton }.first)
+            try #require(button.isEnabled && button.window === originalWindow)
+            let action = try #require(button.action)
+            let borrowedWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            borrowedWindow.isReleasedWhenClosed = false
+            defer {
+                tags.removeFromSuperview()
+                borrowedWindow.contentView = nil
+                borrowedWindow.close()
+            }
+            let borrowedContent = try #require(borrowedWindow.contentView)
+            tags.removeFromSuperview()
+            borrowedContent.addSubview(tags)
+            try #require(button.window === borrowedWindow && tags.window === borrowedWindow)
+            try #require(!tags.isDescendant(of: preview) && !button.isHiddenOrHasHiddenAncestor)
+            try #require(preview.window === originalWindow && c.controller.commandSelection == [c.entry])
+            let routes = [c.controller.history.location, c.pane.route]
+            if accessibility { _ = button.accessibilityPerformPress() }
+            else { #expect(button.sendAction(action, to: button.target)) }
+            #expect([c.controller.history.location, c.pane.route] == routes)
+            #expect(c.controller.scopedTagSearch.state.request == nil)
+            #expect(c.pane.scopedTagSearch.state.request == nil)
+        }
+    }
+}
 }
 
 @MainActor
