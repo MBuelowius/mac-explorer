@@ -6,6 +6,7 @@ import Testing
 
 @MainActor
 private final class OwnershipPanel: NSObject, QuickLookPanel {
+    var isVisible = false
     // Logical authority is set only by tests, never inferred from dataSource or focus.
     var currentController: Any!
     var dataSource: (any QLPreviewPanelDataSource)! { didSet { dataSourceWrites += 1 } }

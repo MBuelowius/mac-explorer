@@ -3,6 +3,7 @@ import Quartz
 
 @MainActor
 protocol QuickLookPanel: AnyObject {
+    var isVisible: Bool { get }
     var currentController: Any! { get }
     var dataSource: (any QLPreviewPanelDataSource)! { get set }
     var delegate: AnyObject! { get set }
