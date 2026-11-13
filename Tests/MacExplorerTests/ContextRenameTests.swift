@@ -315,10 +315,11 @@ struct ContextRenameTests {
                     ("Open in Terminal", nil)
                 ]
                 try #require(normalized.map(\.title) == expected.map { $0.0 })
-                try #require(normalized.map(\.action) == expected.map { $0.1 })
-                try #require(normalized.filter { $0.action != nil }.allSatisfy { $0.target === controller })
+                try #require(normalized.map { $0.submenu == nil ? $0.action : nil } == expected.map { $0.1 })
+                try #require(normalized.filter { $0.submenu == nil && $0.action != nil }.allSatisfy { $0.target === controller })
                 try #require(normalized.filter(\.isSeparatorItem).count == 2)
                 try #require(normalized.filter { $0.submenu != nil }.map(\.title) == ["Open With", "Tags", "Open in Terminal"])
+                try #require(normalized.compactMap(\.submenu).allSatisfy { $0.supermenu === menu })
                 try #require(sheets.presentations.isEmpty && sheets.responses.isEmpty)
                 menu.performActionForItem(at: menu.index(of: rename))
                 try #require(sheets.presentations.count == 1)
@@ -337,8 +338,9 @@ struct ContextRenameTests {
                 try #require(menu.items.map(ObjectIdentifier.init) == mountedItems.map(ObjectIdentifier.init))
                 try #require(rename.target === controller && rename.action == commonAction && rename.isEnabled)
                 try #require(normalized.map(\.title) == expected.map { $0.0 }
-                    && normalized.map(\.action) == expected.map { $0.1 })
-                try #require(normalized.filter { $0.action != nil }.allSatisfy { $0.target === controller })
+                    && normalized.map { $0.submenu == nil ? $0.action : nil } == expected.map { $0.1 })
+                try #require(normalized.filter { $0.submenu == nil && $0.action != nil }.allSatisfy { $0.target === controller })
+                try #require(normalized.compactMap(\.submenu).allSatisfy { $0.supermenu === menu })
                 // Record the intended red only after the mounted common action and Cancel pass.
                 let renameItems = menu.items.filter { $0.action == commonAction || $0.action == batchAction }
                 #expect(renameItems.count == 1, "Item context must offer one common Rename operation")
