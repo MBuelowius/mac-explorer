@@ -207,7 +207,7 @@ private func selectionEntry(_ name: String, in folder: URL) -> FileEntry {
 }
 
 @MainActor
-private final class SelectionForeignDataSource: NSObject, QLPreviewPanelDataSource {
+private final class SelectionForeignDataSource: NSObject, @preconcurrency QLPreviewPanelDataSource {
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { 0 }
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { nil }
 }
