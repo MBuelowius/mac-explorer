@@ -869,6 +869,33 @@
         "Sources/MacExplorer/FileActions.swift"
       ],
       "adaptation": "The pinned InfoPane.xaml:423-458 provides Edit Tags beside a separate Properties action. InfoPaneViewModel.UpdateTagsItems constructs or resets FileTagsContextMenu for the selected item and refreshes tag groups after TagsChanged. The MIT code-built menu captures selectedItems, computes common UID checks and adds or removes tags on that collection. Native Preview now offers a handwritten AppKit Edit Tags button beside its cached tag presentation and existing Properties action. It captures the displayed entry, pane, window and binding generation before dispatch, rejecting stale selection, pending listing, hidden, detached or moved controls, collapse, explicit clear and permanent close. Accepted dispatch passes the original TagEditOrigin unchanged into the existing native token-field editor; another pane becoming active afterward does not retarget that origin. Existing metadata preparation, fresh snapshots, cloud consent, cancellation, partial results, mutation staging and guarded Undo remain on their prior paths. No Windows tag database, UID toggle backend, global tag-definition editor or new mutation engine is ported. Find-query authority and immediate-folder sidebar filtering remain separate. Tag-only renewal preserves content, availability, consent and dates. Same-entry eligible button replacement preserves only its outgoing owned responder and never takes focus from an attached sheet; controlled responder tests establish logical behavior, not OS focus. Removing a button from its superview also removes it from arranged subviews under the public NSStackView API; teardown does not issue a second removal after detachment. Hosted tests use fake metadata/content providers, owned windows and actual NSAlert sheet admission and Cancel. They do not establish physical input, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence. Actual pinned source files and their MIT headers were read and Git blobs verified: InfoPane.xaml 62929dea5dac81a58566c1bbaa9552b814c4c9cb; InfoPane.xaml.cs 97e4d1697b0ea6bf5368f8a378ee62b95e50ec55; InfoPaneViewModel.cs 919ff83ae85d94413f2533f5eacaa6f0c2002322; FileTagsContextMenu.cs d1d86707b8d5ac69103f28c70bdf1fe33c6b2f3d. No upstream implementation, XAML or assets are newly vendored; the pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/Content/PreviewPopup/LaunchPreviewPopupAction.cs",
+        "src/Files.App/Services/PreviewPopupProviders/QuickLookProvider.cs",
+        "src/Files.App/Services/PreviewPopupProviders/PreviewPopupService.cs",
+        "src/Files.App/Views/MainPage.xaml.cs",
+        "src/Files.App/Views/MainPage.xaml"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Actions/Content/PreviewPopup/LaunchPreviewPopupAction.cs": "MIT",
+        "src/Files.App/Services/PreviewPopupProviders/QuickLookProvider.cs": "MIT",
+        "src/Files.App/Services/PreviewPopupProviders/PreviewPopupService.cs": "MPL-2.0",
+        "src/Files.App/Views/MainPage.xaml.cs": "MIT",
+        "src/Files.App/Views/MainPage.xaml": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/QuickLookPanelAccess.swift"
+      ],
+      "publicAPIReferences": [
+        "https://developer.apple.com/documentation/quicklookui/qlpreviewpanel",
+        "https://developer.apple.com/documentation/quicklookui/qlpreviewpanel/sharedpreviewpanelexists()"
+      ],
+      "adaptation": "The pinned LaunchPreviewPopupAction declares Space, enables one selected nonrenaming item and passes the selected path to a provider Toggle; selected-item changes call provider Switch. QuickLookProvider sends paths via Windows named pipes, and PreviewPopupService selects an available QuickLook, Seer or Peek provider. No extra Files-side download prompt is present in those read owners; external provider behavior is not executed or certified. MainPage XAML binds RootGrid PreviewKeyDown; its code-behind handles modifiers and compact-overlay focus, not popup dispatch. The existing native explicit Quick Look command, selected URL list and consent/read behavior remain unchanged. Apple QuickLookUI provides one shared QLPreviewPanel per app, whose currentController has authority to change its state. The handwritten AppKit cleanup now hides an existing panel only when that controller is the clearing ExplorerWindow, including closed and scoped owners; local private URL, Inspector and Preview clearing remains unconditional. Volume release uses a noncreating lookup so stale owner-local URLs cannot create or hide another window’s panel. Data-source identity is not substituted for controller authority. An internal main-actor protocol and constructor-injected create/existing access retain native property types and use direct QLPreviewPanel conformance, with no subclass or new preview backend. Fake ordinary NSObject sinks and owned window fixtures exercise actual command, clear, close, scoped-route and volume owners, including nil and opposing controller/data-source identities; they do not call native control callbacks, create/order the real panel, inspect account content or certify native responder-chain behavior. Upstream files and actual MIT/MPL-2.0 headers were read, and pinned Git blob hashes verified in the source packet. No upstream code, XAML or assets are newly vendored; no Windows runtime, provider hydration, physical input, native Quick Look rendering, VoiceOver, latency, atomic or global provider guarantee is claimed. The source pin is unchanged."
     }
   ]
 }
