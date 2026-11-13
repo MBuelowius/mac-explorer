@@ -92,6 +92,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
                     // Selection callbacks finish their own Preview update after activation.
                     if !isClosed, !previewPaneItem.isCollapsed, !isDeliveringPrimarySelection,
                        companion?.isDeliveringSelection != true { filePreview.updateSelection(commandSelection) }
+                    if !isDeliveringPrimarySelection, companion?.isDeliveringSelection != true {
+                        followQuickLookSelection()
+                    }
                 }
             }
         }
@@ -628,6 +631,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             if !self.secondaryIsActive, self.history.location.scopedTag == nil {
                 self.inspector.update(selected, git: self.gitSnapshot)
                 if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(selected) }
+                self.followQuickLookSelection()
             }
             self.updateStatus(); self.validateCommands()
         }
@@ -1655,6 +1659,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             self.synchronizeSidebarSelection()
             self.inspector.update(entries); self.validateCommands()
             if !self.previewPaneItem.isCollapsed { self.filePreview.updateSelection(entries) }
+            self.followQuickLookSelection()
         }
         pane.openFile = { [weak self] in self?.open($0) }
         pane.preview = { [weak self] in self?.quickLook(nil) }
@@ -2132,6 +2137,15 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         panel.delegate = self
         panel.reloadData()
         panel.makeKeyAndOrderFront(nil)
+    }
+    private func followQuickLookSelection() {
+        guard fileCommandsAllowed, quickLookURLs.count == 1 else { return }
+        let selection = commandSelection
+        guard selection.count == 1, let url = selection.first?.url, quickLookURLs[0] != url,
+              let panel = quickLookPanelAccess.existing(), panel.isVisible,
+              panel.currentController as AnyObject? === self, panel.dataSource === self else { return }
+        quickLookURLs = [url]
+        panel.reloadData()
     }
     @objc func arrangePanesHorizontally(_ sender: Any?) { paneSplit.splitView.isVertical = false; application.saveSession() }
     @objc func arrangePanesVertically(_ sender: Any?) { paneSplit.splitView.isVertical = true; application.saveSession() }
