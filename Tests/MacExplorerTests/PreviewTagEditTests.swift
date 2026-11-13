@@ -601,7 +601,7 @@ extension AppKitWindowTests.PreviewTagEditTests {
                 isDirectory: false, isPackage: false, isSymbolicLink: false, isPlaceholder: false,
                 size: 1, modified: .distantPast, created: .distantPast,
                 kind: "Cached untagged file", typeIdentifier: "public.data", tags: [])
-            func button() throws -> NSButton {
+            @MainActor func button() throws -> NSButton {
                 try #require(previewEditViews(pane.view).compactMap { $0 as? NSButton }.first { $0.title == "Edit Tags…" })
             }
             pane.updateSelection([entry])
