@@ -12,6 +12,10 @@ private func contextOriginViews(_ view: NSView) -> [NSView] {
 private final class ContextOriginWindow: NSWindow {
     var contextResponder: NSResponder?
     override var firstResponder: NSResponder? { contextResponder }
+    override func orderFront(_ sender: Any?) {
+        animationBehavior = .none
+        super.orderFront(sender)
+    }
 }
 
 @MainActor
@@ -42,6 +46,7 @@ private final class ContextOriginSheets {
     func present(_ alert: NSAlert, parent: NSWindow,
                  completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
         presentations.append(Presentation(alert: alert, parent: parent))
+        alert.window.animationBehavior = .none
         alert.beginSheetModal(for: parent) { [self] response in
             MainActor.assumeIsolated {
                 completion(response)
