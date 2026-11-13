@@ -25,6 +25,26 @@ extension ExplorerWindow {
         return menu
     }
 
+    func fileContextMenu(origin: FileBrowser) -> NSMenu {
+        guard !isClosed, let window, window.windowController === self,
+              origin.view.window === window, !origin.isSuspended, !origin.showingHome else { return NSMenu() }
+        let secondary: Bool
+        if origin === browser || origin.view.isDescendant(of: browser.view) {
+            guard case .folder = history.location,
+                  !browser.isSuspended, !browser.showingHome else { return NSMenu() }
+            secondary = false
+        } else if let pane = companion,
+                  origin === pane.browser || origin.view.isDescendant(of: pane.browser.view) {
+            guard pane.canEditDetailsColumns, case .folder = pane.route,
+                  !pane.browser.isSuspended, !pane.browser.showingHome else { return NSMenu() }
+            secondary = true
+        } else { return NSMenu() }
+        // Context preparation has already established the pane's final cached selection.
+        secondaryIsActive = secondary
+        validateCommands()
+        return fileContextMenu()
+    }
+
     func fileContextMenu() -> NSMenu {
         let menu = NSMenu()
         guard fileCommandsAllowed else { return menu }

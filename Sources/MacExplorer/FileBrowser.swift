@@ -1524,9 +1524,9 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let controller = view.window?.windowController as? ExplorerWindow else { return }
-        let contents = controller.fileContextMenu()
         menu.removeAllItems()
+        guard let controller = view.window?.windowController as? ExplorerWindow else { return }
+        let contents = controller.fileContextMenu(origin: self)
         for item in contents.items { contents.removeItem(item); menu.addItem(item) }
     }
     @objc private func openSelection(_ sender: Any?) {

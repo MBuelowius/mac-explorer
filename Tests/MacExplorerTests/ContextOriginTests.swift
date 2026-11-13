@@ -370,3 +370,359 @@ struct ContextOriginTests {
     }
 }
 }
+
+@MainActor
+private final class ContextOriginBFixture {
+    let fixture: DetailsWidthFixture
+    let folders: [URL]
+    let entries: [[FileEntry]]
+    let owner: ExplorerWindow
+    let sheets = ContextOriginSheets()
+    let preview = ContextOriginContent()
+    let gallery = ContextOriginContent()
+    var owners: [ExplorerWindow] = []
+    var panes: [CompanionPane] = []
+    var galleries: [FileGalleryPreview] = []
+    var parent: ContextOriginWindow?
+    var original: NSWindow?
+    var shell: NSViewController?
+    let read: DirectoryReadOperation = { _, _, receive in
+        await receive(DirectorySnapshot(entries: [], finished: true, skipped: 0))
+    }
+
+    init(_ fixture: DetailsWidthFixture) throws {
+        self.fixture = fixture
+        folders = try [fixture.folder("BPrimary"), fixture.folder("BCompanion")]
+        entries = try folders.enumerated().map { index, folder in
+            try ["First.txt", "Second.txt"].map { name in
+                let url = folder.appendingPathComponent("Pane\(index)-\(name)")
+                try Data([65]).write(to: url)
+                return FileEntry(url: url, id: url.path, name: url.lastPathComponent,
+                    isDirectory: false, isPackage: false, isSymbolicLink: false, isPlaceholder: false,
+                    size: 1, modified: .distantPast, created: .distantPast,
+                    kind: "Cached text file", typeIdentifier: "public.plain-text", tags: [])
+            }
+        }
+        owner = fixture.window(commitFactory: {
+            GitCommitDetails(reader: { _, _, _ in nil }, debounce: {})
+        }, readDirectory: read, quickLookPanelAccess: QuickLookPanelAccess(
+            create: { Issue.record("B must not create Quick Look"); return nil }, existing: { nil }),
+            gitReader: { _ in nil })
+        owners = [owner]
+        install(owner)
+    }
+
+    func install(_ controller: ExplorerWindow) {
+        controller.filePreview.availability = { [preview] in preview.available($0) }
+        controller.filePreview.makeContent = { [preview] in preview.make($0, in: $1) }
+        controller.fileCommandSheet = { [sheets] in sheets.present($0, parent: $1, completion: $2) }
+        controller.fileApplicationOpen = { _, _, _ in Issue.record("Unexpected application dispatch") }
+        controller.fileApplicationPicker = { _, _, _ in Issue.record("Unexpected application picker") }
+        controller.fileApplicationSetDefault = { _, _, _ in Issue.record("Unexpected default application change") }
+    }
+
+    func prepareBrowser(_ browser: FileBrowser) throws {
+        browser.setAutomaticallyFitsDetailsColumns(false)
+        try #require(browser.entries.isEmpty && browser.selected.isEmpty)
+        browser.viewMode = .gallery
+        let content = try #require(contextOriginViews(browser.view).compactMap { $0 as? FileGalleryPreview }.first)
+        content.availability = { [gallery] in gallery.available($0) }
+        content.makeContent = { [gallery] in gallery.make($0, in: $1) }
+        content.iconForFile = { [gallery] in gallery.icon($0) }
+        galleries.append(content)
+        browser.viewMode = .details
+    }
+
+    func prepare() async throws {
+        owner.navigate(folders[0])
+        await owner.listingTask?.value
+        await owner.gitTask?.value
+        owner.openCompanion(.folder(folders[1]), readDirectory: read)
+        let pane = try #require(owner.companion)
+        panes.append(pane)
+        pane.address.readFolders = { _, _ in [] }
+        await pane.task?.value
+        await pane.gitTask?.value
+        try prepareBrowser(owner.browser)
+        try prepareBrowser(pane.browser)
+        let original = try #require(owner.window)
+        let shell = try #require(original.contentViewController)
+        self.original = original
+        self.shell = shell
+        let parent = ContextOriginWindow(contentRect: NSRect(x: 0, y: 0, width: 1800, height: 900),
+            styleMask: [.borderless], backing: .buffered, defer: true)
+        self.parent = parent
+        parent.isReleasedWhenClosed = false
+        original.contentViewController = nil
+        parent.contentViewController = shell
+        owner.window = parent
+        parent.orderFront(nil)
+        try #require(parent.isVisible && parent.windowController === owner)
+        try #require(owner.browser.view.window === parent && pane.browser.view.window === parent)
+        try #require(owner.splits.splitViewItems.first { $0.viewController === owner.filePreview }?.isCollapsed == true)
+        owner.browser.display(entries[0], directory: folders[0])
+        pane.browser.display(entries[1], directory: folders[1])
+        owner.browser.select(urls: entries[0].map(\.url))
+        pane.browser.select(urls: [entries[1][0].url])
+        try activatePrimary()
+    }
+
+    func activatePrimary() throws {
+        let search = try #require(owner.search.searchField as? PaneSearchField)
+        let activate = try #require(search.activate)
+        activate()
+    }
+
+    func populatedMenu(_ browser: FileBrowser) throws -> NSMenu {
+        let menu = try #require(browser.table.menu)
+        try #require(menu.delegate === browser && browser.table.window != nil)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        try #require(!menu.items.isEmpty)
+        return menu
+    }
+
+    func cleanup() async {
+        await sheets.cleanup()
+        for controller in owners {
+            controller.cancelTagPreparation()
+            await controller.drainTagPreparation()
+            var tasks = [controller.listingTask, controller.gitTask,
+                controller.browser.detailsFitTask, controller.browser.automaticDetailsFitTask,
+                fixture.application.operationTask].compactMap { $0 }
+            tasks += Array(controller.address.folderTasks.values)
+            let controllerPanes = controller === owner ? panes : []
+            let historicalBrowsers = controller.browser.children.compactMap { $0 as? FileBrowser }
+            for browser in historicalBrowsers {
+                tasks += [browser.detailsFitTask, browser.automaticDetailsFitTask].compactMap { $0 }
+            }
+            var searches = [controller.scopedTagSearch]
+            for pane in controllerPanes {
+                tasks += [pane.task, pane.gitTask, pane.browser.detailsFitTask,
+                    pane.browser.automaticDetailsFitTask].compactMap { $0 }
+                tasks += Array(pane.address.folderTasks.values)
+                searches.append(pane.scopedTagSearch)
+            }
+            var queries: [Task<TagMetadataQuery.Result, any Error>] = []
+            var queryOwners: [TagMetadataQuery] = []
+            for search in searches {
+                fixture.track(search)
+                if let task = search.queryTask { queries.append(task) }
+                if let task = search.deliveryTask { tasks.append(task) }
+                if let query = search.queryOwner {
+                    queryOwners.append(query)
+                    if let task = query.pendingMetadataWork { tasks.append(task) }
+                }
+                search.stop()
+            }
+            controller.address.cancelPendingWork()
+            controller.sidebar.cancelPendingNavigation()
+            controller.browser.suspendFolderSurface()
+            for pane in controllerPanes { pane.stop(); pane.browser.suspendFolderSurface() }
+            for query in queryOwners { query.cancel() }
+            for query in queries { query.cancel() }
+            for task in tasks { task.cancel() }
+            controller.filePreview.closePresentation()
+            controller.filePreview.clearPreview()
+            for content in galleries { content.clearPreview() }
+            for query in queries { _ = await query.result }
+            for task in tasks { await task.value }
+            for pane in controllerPanes {
+                await pane.drainGitStatus()
+                await pane.browser.gitCommitDetails.shutdown()
+            }
+            await controller.browser.gitCommitDetails.shutdown()
+            for browser in historicalBrowsers { await browser.gitCommitDetails.shutdown() }
+        }
+        if let parent {
+            parent.contextResponder = nil
+            parent.contentViewController = nil
+            parent.contentView = nil
+            owner.window = original
+            original?.contentViewController = shell
+            parent.delegate = nil
+            parent.close()
+        }
+    }
+}
+
+@MainActor
+private func withContextOriginB(_ body: @MainActor (ContextOriginBFixture) async throws -> Void) async throws {
+    try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+    try await withDetailsWidthFixture { fixture in
+        let context = try ContextOriginBFixture(fixture)
+        do {
+            try await context.prepare()
+            try await body(context)
+        } catch {
+            await context.cleanup()
+            throw error
+        }
+        await context.cleanup()
+    }
+}
+
+extension AppKitWindowTests.ContextOriginTests {
+    @Test(arguments: ["detached", "foreign", "replaced", "stopped", "scoped", "closed"])
+    func invalidOriginClearsPreviouslyPopulatedMenu(_ invalidation: String) async throws {
+        try await withContextOriginB { c in
+            let owner = c.owner
+            let pane = try #require(owner.companion)
+            let origin = invalidation == "scoped" || invalidation == "closed" ? owner.browser : pane.browser
+            var menu = try c.populatedMenu(origin)
+            let parent = try #require(c.parent)
+            switch invalidation {
+            case "detached": origin.view.removeFromSuperview()
+            case "foreign":
+                let foreign = c.fixture.window(commitFactory: {
+                    GitCommitDetails(reader: { _, _, _ in nil }, debounce: {})
+                }, readDirectory: c.read, quickLookPanelAccess: QuickLookPanelAccess(
+                    create: { Issue.record("Foreign owner must not create Quick Look"); return nil }, existing: { nil }),
+                    gitReader: { _ in nil })
+                c.owners.append(foreign)
+                c.install(foreign)
+                foreign.navigate(c.folders[0])
+                await foreign.listingTask?.value
+                await foreign.gitTask?.value
+                try c.prepareBrowser(foreign.browser)
+                foreign.browser.display(c.entries[0], directory: c.folders[0])
+                foreign.browser.select(urls: c.entries[0].map(\.url))
+                menu = try c.populatedMenu(foreign.browser)
+                foreign.browser.view.removeFromSuperview()
+                parent.contentView?.addSubview(foreign.browser.view)
+                try #require(foreign.browser.view.window === parent)
+            case "replaced":
+                owner.openCompanion(.folder(c.folders[1]), readDirectory: c.read)
+                let replacement = try #require(owner.companion)
+                c.panes.append(replacement)
+                replacement.address.readFolders = { _, _ in [] }
+                await replacement.task?.value
+                await replacement.gitTask?.value
+                try c.prepareBrowser(replacement.browser)
+            case "stopped": pane.stop()
+            case "scoped":
+                let scope = try ScopedTagLocation(tag: "Owned", roots: [c.folders[0]])
+                owner.navigate(.scopedTag(scope))
+            default:
+                try #require(c.fixture.application.applicationShouldTerminate(NSApp) == .terminateNow)
+                owner.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: parent))
+            }
+            // Capture after invalidation: rejection must not change the surviving command owner.
+            let browser = owner.commandBrowser
+            let selection = owner.commandSelection
+            let inspector = owner.inspector.entries
+            let active = owner.secondaryIsActive
+            let histories = [owner.history, pane.history]
+            let options = [owner.options, pane.options]
+            let selections = [owner.browser.selected, pane.browser.selected]
+            let accepted = [owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder]
+            let counts = [c.preview.counts, c.gallery.counts]
+            try #require(!menu.items.isEmpty)
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            #expect(menu.items.isEmpty)
+            #expect(owner.commandBrowser === browser && owner.commandSelection == selection)
+            #expect(owner.secondaryIsActive == active && owner.inspector.entries == inspector)
+            #expect([owner.history, pane.history] == histories && [owner.options, pane.options] == options)
+            #expect([owner.browser.selected, pane.browser.selected] == selections)
+            #expect([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder] == accepted)
+            #expect([c.preview.counts, c.gallery.counts] == counts && c.sheets.presentations.isEmpty)
+            #expect(!c.fixture.application.isOperating && c.fixture.application.operationTask == nil)
+            #expect(c.fixture.application.ejecting.isEmpty && c.fixture.application.undoStack.isEmpty)
+        }
+    }
+
+    @Test func mountedHistoricalChildKeepsExistingRootSelectionContract() async throws {
+        try await withContextOriginB { c in
+            let owner = c.owner
+            let pane = try #require(owner.companion)
+            let browser = owner.browser
+            browser.viewMode = .columns
+            c.fixture.defaults.set("columns", forKey: "defaultViewMode")
+            let childFolder = c.folders[0].appendingPathComponent("Child", isDirectory: true)
+            try FileManager.default.createDirectory(at: childFolder, withIntermediateDirectories: false)
+            owner.navigate(childFolder)
+            await owner.listingTask?.value
+            await owner.gitTask?.value
+            try #require(browser.viewMode == .columns)
+            let historical = try #require(browser.children.compactMap { $0 as? FileBrowser }.first)
+            try #require(historical !== browser && historical.view.isDescendant(of: browser.view))
+            try #require(historical.view.window === c.parent && !historical.view.isHiddenOrHasHiddenAncestor)
+            // The existing child callback projects file selection through root.columnSelection.
+            // A file avoids introducing any historical-folder navigation policy.
+            historical.select(urls: [c.entries[0][0].url])
+            let selection = historical.selected
+            try #require(selection == [c.entries[0][0]] && browser.selected == selection)
+            let activateOther = try #require(pane.activate)
+            activateOther()
+            try #require(owner.commandBrowser === pane.browser)
+            let histories = [owner.history, pane.history]
+            let options = [owner.options, pane.options]
+            let accepted = browser.acceptedColumnFolder
+            let otherSelection = pane.browser.selected
+            let counts = [c.preview.counts, c.gallery.counts]
+            let menu = try #require(historical.collection.menu)
+            try #require(menu.delegate === historical)
+            let index = try #require(historical.collection.selectionIndexPaths.first)
+            try #require(historical.collection.prepareContext != nil)
+            historical.collection.prepareContext?(index)
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            #expect(!menu.items.isEmpty && owner.commandBrowser === browser && !owner.secondaryIsActive)
+            #expect(owner.commandSelection == selection && browser.selected == selection)
+            #expect(owner.commandRoute == .folder(childFolder.standardizedFileURL))
+            #expect(owner.inspector.entries == selection && historical.selected == selection)
+            #expect([owner.history, pane.history] == histories && [owner.options, pane.options] == options)
+            #expect(browser.acceptedColumnFolder == accepted && pane.browser.selected == otherSelection)
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            #expect([c.preview.counts, c.gallery.counts] == counts && c.sheets.presentations.isEmpty)
+        }
+    }
+
+    @Test func changedAndBlankCurrentColumnContextDoNotNavigate() async throws {
+        try await withContextOriginB { c in
+            let owner = c.owner
+            let pane = try #require(owner.companion)
+            let browser = owner.browser
+            browser.viewMode = .columns
+            let folder = c.folders[0].appendingPathComponent("ContextFolder", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let entry = FileEntry(url: folder, id: folder.path, name: "ContextFolder",
+                isDirectory: true, isPackage: false, isSymbolicLink: false, isPlaceholder: false,
+                size: 0, modified: .distantPast, created: .distantPast,
+                kind: "Cached folder", typeIdentifier: "public.folder", tags: [])
+            browser.display(c.entries[0] + [entry], directory: c.folders[0])
+            browser.select(urls: [c.entries[0][0].url])
+            let row = try #require(browser.entries.firstIndex { $0.url == folder })
+            try #require(!browser.table.selectedRowIndexes.contains(row))
+            let histories = [owner.history, pane.history]
+            let options = [owner.options, pane.options]
+            let accepted = browser.acceptedColumnFolder
+            let otherSelection = pane.browser.selected
+            let counts = [c.preview.counts, c.gallery.counts]
+            let menu = try #require(browser.table.menu)
+            let activateOther = try #require(pane.activate)
+            for contextRow in [row, -1] {
+                activateOther()
+                try #require(owner.commandBrowser === pane.browser)
+                try #require(browser.table.prepareContext != nil)
+                browser.table.prepareContext?(contextRow)
+                menu.delegate?.menuNeedsUpdate?(menu)
+                menu.update()
+                #expect(owner.commandBrowser === browser && !owner.secondaryIsActive)
+                #expect(browser.selected == (contextRow < 0 ? [] : [entry]))
+                #expect(owner.commandSelection == browser.selected && owner.inspector.entries == browser.selected)
+                #expect(owner.commandRoute == .folder(c.folders[0].standardizedFileURL))
+                #expect([owner.history, pane.history] == histories && [owner.options, pane.options] == options)
+                #expect(browser.acceptedColumnFolder == accepted && pane.browser.selected == otherSelection)
+                #expect(browser.viewMode == .columns && browser.children.compactMap { $0 as? FileBrowser }.isEmpty)
+                #expect(menu.items.contains { $0.action == #selector(ExplorerWindow.renameItem(_:)) } == (contextRow >= 0))
+                menu.delegate?.menuNeedsUpdate?(menu)
+                menu.update()
+                #expect([c.preview.counts, c.gallery.counts] == counts && c.sheets.presentations.isEmpty)
+                #expect(!c.fixture.application.isOperating && c.fixture.application.undoStack.isEmpty)
+            }
+        }
+    }
+}
