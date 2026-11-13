@@ -847,6 +847,28 @@
         "Sources/MacExplorer/ExplorerWindow.swift"
       ],
       "adaptation": "The pinned InfoPane projects the selected item's FileTagsUI into wrapping name-and-color controls with a 16-point tag icon, full-name tooltip and accessibility name. TagItem_Tapped submits FormatTagQuery through the current content page's ShellPage. BaseShellPage roots the search at its WorkingDirectory; FolderSearch resolves database tag terms and FileTagsDatabase recursively visits records under that path. Native Preview instead presents cached FileEntry.tags with Finder colors on public SF Symbol images, native label colors, wrapping AppKit buttons, truncated oversized labels, full indexed-folder action tooltips and accessibility labels, and native focus rings. Native typed ScopedTagLocation preserves the existing folder-rooted indexed search route and its partial/excluded coverage notices; no Windows database, UID or AQS equivalence or global search is claimed. Existing immediate-folder sidebar filtering remains separate. FileBrowser captures the accepted listing token, action epoch, exact cached entry and tag membership internally, reusing the existing primary or companion owner route. Tag-only renewal after unchanged refresh or cancellation recovery does not redeliver selection or reload Preview availability, content, icons, consent or date presentation. Pending or stale contexts reject dispatch; retained controls require the originating Preview's ancestry and window identity, current active command selection and visible expanded presentation. Explicit clear and permanent close invalidate controls; ordinary appearance retains its existing suspension behavior. Empty or multiple selection clears controls; untagged entries show None under Tags. Unsupported Home and virtual contexts remain passive. Edit and remove controls are outside this slice. All referenced pinned XAML and C# sources and their MIT headers were read before implementation; no upstream implementation or assets are newly vendored and the pin is unchanged. Hosted control, geometry and attribute checks with fake Preview and query providers do not certify OS focus, physical keyboard, native Quick Look rendering, VoiceOver, contrast, live indexing or provider hydration."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/UserControls/Pane/InfoPane.xaml",
+        "src/Files.App/UserControls/Pane/InfoPane.xaml.cs",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs",
+        "src/Files.App/UserControls/Menus/FileTagsContextMenu.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/UserControls/Pane/InfoPane.xaml": "MIT",
+        "src/Files.App/UserControls/Pane/InfoPane.xaml.cs": "MIT",
+        "src/Files.App/ViewModels/UserControls/InfoPaneViewModel.cs": "MIT",
+        "src/Files.App/UserControls/Menus/FileTagsContextMenu.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/FilePreviewPane.swift",
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/FileActions.swift"
+      ],
+      "adaptation": "The pinned InfoPane.xaml:423-458 provides Edit Tags beside a separate Properties action. InfoPaneViewModel.UpdateTagsItems constructs or resets FileTagsContextMenu for the selected item and refreshes tag groups after TagsChanged. The MIT code-built menu captures selectedItems, computes common UID checks and adds or removes tags on that collection. Native Preview now offers a handwritten AppKit Edit Tags button beside its cached tag presentation and existing Properties action. It captures the displayed entry, pane, window and binding generation before dispatch, rejecting stale selection, pending listing, hidden, detached or moved controls, collapse, explicit clear and permanent close. Accepted dispatch passes the original TagEditOrigin unchanged into the existing native token-field editor; another pane becoming active afterward does not retarget that origin. Existing metadata preparation, fresh snapshots, cloud consent, cancellation, partial results, mutation staging and guarded Undo remain on their prior paths. No Windows tag database, UID toggle backend, global tag-definition editor or new mutation engine is ported. Find-query authority and immediate-folder sidebar filtering remain separate. Tag-only renewal preserves content, availability, consent and dates. Same-entry eligible button replacement preserves only its outgoing owned responder and never takes focus from an attached sheet; controlled responder tests establish logical behavior, not OS focus. Removing a button from its superview also removes it from arranged subviews under the public NSStackView API; teardown does not issue a second removal after detachment. Hosted tests use fake metadata/content providers, owned windows and actual NSAlert sheet admission and Cancel. They do not establish physical input, native Quick Look rendering, VoiceOver, contrast, live indexing, provider hydration or Windows runtime equivalence. Actual pinned source files and their MIT headers were read and Git blobs verified: InfoPane.xaml 62929dea5dac81a58566c1bbaa9552b814c4c9cb; InfoPane.xaml.cs 97e4d1697b0ea6bf5368f8a378ee62b95e50ec55; InfoPaneViewModel.cs 919ff83ae85d94413f2533f5eacaa6f0c2002322; FileTagsContextMenu.cs d1d86707b8d5ac69103f28c70bdf1fe33c6b2f3d. No upstream implementation, XAML or assets are newly vendored; the pin is unchanged."
     }
   ]
 }
