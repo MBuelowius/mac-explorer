@@ -926,6 +926,38 @@
         "https://developer.apple.com/documentation/appkit/nswindow/isvisible"
       ],
       "adaptation": "The pinned LaunchPreviewPopupAction listens for ContentPageContext.SelectedItems and requests provider Switch for one selected nonrenaming item. ContentPageContext projects the active pane or column toolbar selection and raises SelectedItems conditionally when that list changes. MultiPanesContext relays active-context changes. ShellPanesPage XAML supplies RootGrid and code-behind focus handlers change the active pane while clearing outgoing selection; native independent selections remain intentionally preserved. QuickLookProvider sends the selected path to an external Windows provider over named pipes, whose rendering and opening behavior are not executed or certified. This handwritten AppKit adaptation follows a new cached singleton command selection only for an existing visible panel controlled by this window with this window as data source and a retained single-URL explicit session. It reads commandSelection after installed primary or companion admission, and after pane activation outside selection delivery; duplicate and same-URL deliveries do not reload. The private URL is changed only after all guards, then reloadData is called once. No panel creation, showing, ordering, focus, binding assignment, metadata or icon lookup, availability check, date work, consent-policy change or new preview backend is added by the follow path. Empty or multiple selection retains the prior singleton and a later eligible singleton may resume; an explicitly captured multi-item URL batch remains unchanged, preserving native order and index behavior. Hidden, absent, foreign or nil-controller and mismatched-data-source states preserve both the private URL and presentation. Existing scoped, stopped, replaced-pane and closed-owner boundaries and noncreating ownership cleanup are retained. The Windows renaming eligibility gate is not fully reproduced; this is a bounded native adaptation, not exact runtime parity. Tests use constructor-injected ordinary fake panels, independently controlled visibility and authority, cached entries and actual selection or activation owners, full publication sequences, controlled listing refreshes and fake Preview/Gallery readers. Native identity can use volume and file resource identifiers; stable-identity changed-URL snapshots here are injected logical owner tests, not physical filesystem-rename acceptance. No native Quick Look rendering, responder acquisition, OS focus/input, VoiceOver, contrast, live provider hydration, latency, atomic or global cache guarantee is claimed. Actual pinned XAML/C# files and their MIT/MPL-2.0 headers were read and Git-blob hashes verified in the source packet. No upstream implementation, XAML or assets are newly vendored; the pin is unchanged."
+    },
+    {
+      "commit": "37506839c60b405b5d6c4966052666842121bca9",
+      "paths": [
+        "src/Files.App/Actions/FileSystem/RenameAction.cs",
+        "src/Files.App/Data/Models/ItemManipulationModel.cs",
+        "src/Files.App/Views/Layouts/BaseGroupableLayoutPage.cs",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",
+        "src/Files.App/Data/Items/ListedItem.cs"
+      ],
+      "vendored": false,
+      "sourceLicenseHeaders": {
+        "src/Files.App/Actions/FileSystem/RenameAction.cs": "MIT",
+        "src/Files.App/Data/Models/ItemManipulationModel.cs": "MIT",
+        "src/Files.App/Views/Layouts/BaseGroupableLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/BaseLayoutPage.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs": "MIT",
+        "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": "MIT",
+        "src/Files.App/Data/Items/ListedItem.cs": "MIT"
+      },
+      "destinations": [
+        "Sources/MacExplorer/ExplorerWindow.swift",
+        "Sources/MacExplorer/RenameNameField.swift"
+      ],
+      "publicAPIReferences": [
+        "https://developer.apple.com/documentation/appkit/nstextfield/selecttext(_:)",
+        "https://developer.apple.com/documentation/appkit/nswindow/fieldeditor(_:for:)",
+        "https://developer.apple.com/documentation/appkit/nsalert/beginsheetmodal(for:completionhandler:)"
+      ],
+      "adaptation": "The pinned RenameAction sends a single selection through ItemManipulationModel.StartRenameItem to the layout. DetailsLayoutPage delegates to BaseGroupableLayoutPage and supplies the ItemNameTextBox declared in its XAML. StartRenameItem keeps the raw ordinary filename and initially selects its UTF-16 name length minus FileExtension. Native rename remains a handwritten AppKit NSAlert sheet rather than the Windows inline editor. This bounded adaptation selects the nonempty stem of an ordinary non-directory cached FileEntry using Foundation's final path extension and UTF-16 offsets, excluding the separating dot. The complete field value and submitted name remain unchanged. Names without a usable extension or stem, trailing-dot names, directories and directory packages retain whole-name selection; package and shortcut/archive/alternate-stream behavior is not asserted equivalent to Windows. Extension visibility preferences do not change the complete native rename field. Generic name prompts and New File or New Folder retain their prior select-all behavior. Selection is field-local and applied once through public AppKit editing APIs, including queued sheet admission, without forcing focus or resetting a user's later edit or selection. The existing captured rename item, command-identity Save guard, Cancel, operations, staging and guarded Undo paths remain unchanged. No shared renaming flag, Quick Look eligibility, panel control, metadata, provider, symlink-resolution or cloud-consent policy changes are made. The Windows IsRenamingItem gate does not by itself establish a native NSAlert/responder-chain defect; actual native Quick Look inhibition remains unverified. Actual pinned C# and XAML portions and their MIT headers were read and Git blob hashes verified; no upstream implementation or assets are newly vendored and the pin is unchanged. Hosted owned-sheet and field-editor tests establish logical AppKit admission and selected ranges, not physical keyboard or OS focus, native Quick Look rendering, VoiceOver, live provider hydration or Windows runtime equivalence."
     }
   ]
 }
