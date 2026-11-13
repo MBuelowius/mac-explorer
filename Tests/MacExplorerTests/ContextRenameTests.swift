@@ -355,3 +355,266 @@ struct ContextRenameTests {
     }
 }
 }
+
+@MainActor
+private final class ContextRenameGuardOwner {
+    let fixture: DetailsWidthFixture
+    let controller: ExplorerWindow
+    let folder: URL
+    let entries: [FileEntry]
+    let sheets = ContextRenameSheets()
+    let preview = ContextRenameContent()
+    let galleryContent = ContextRenameContent()
+    var gallery: FileGalleryPreview?
+    var tasks: [Task<Void, Never>] = []
+    var queries: [Task<TagMetadataQuery.Result, any Error>] = []
+    var queryOwners: [TagMetadataQuery] = []
+
+    init(_ fixture: DetailsWidthFixture) throws {
+        self.fixture = fixture
+        let folder = try fixture.folder("ContextGuards")
+        self.folder = folder
+        entries = try ["First.txt", "Second.txt"].map { name in
+            let url = folder.appendingPathComponent(name)
+            try Data([65]).write(to: url)
+            return FileEntry(url: url, id: url.path, name: name,
+                isDirectory: false, isPackage: false, isSymbolicLink: false, isPlaceholder: false,
+                size: 1, modified: .distantPast, created: .distantPast,
+                kind: "Cached text file", typeIdentifier: "public.plain-text", tags: [])
+        }
+        controller = fixture.window(commitFactory: {
+            GitCommitDetails(reader: { _, _, _ in nil }, debounce: {})
+        }, readDirectory: { _, _, receive in
+            await receive(DirectorySnapshot(entries: [], finished: true, skipped: 0))
+        }, quickLookPanelAccess: QuickLookPanelAccess(
+            create: { Issue.record("Context guards must not create Quick Look"); return nil },
+            existing: { nil }), gitReader: { _ in nil })
+        controller.filePreview.availability = { [preview] in preview.available($0) }
+        controller.filePreview.makeContent = { [preview] in preview.make($0, in: $1) }
+        controller.fileCommandSheet = { [sheets] in sheets.present($0, parent: $1, completion: $2) }
+        controller.fileApplicationOpen = { _, _, _ in Issue.record("Unexpected application dispatch") }
+        controller.fileApplicationPicker = { _, _, _ in Issue.record("Unexpected application picker") }
+        controller.fileApplicationSetDefault = { _, _, _ in Issue.record("Unexpected default application change") }
+    }
+
+    func prepare() async throws {
+        controller.browser.setAutomaticallyFitsDetailsColumns(false)
+        controller.navigate(folder)
+        await controller.listingTask?.value
+        await controller.gitTask?.value
+        try #require(controller.browser.entries.isEmpty && controller.browser.selected.isEmpty)
+        controller.browser.viewMode = .gallery
+        let gallery = try #require(contextRenameViews(controller.browser.view)
+            .compactMap { $0 as? FileGalleryPreview }.first)
+        self.gallery = gallery
+        gallery.availability = { [galleryContent] in galleryContent.available($0) }
+        gallery.makeContent = { [galleryContent] in galleryContent.make($0, in: $1) }
+        gallery.iconForFile = { [galleryContent] in galleryContent.icon($0) }
+        controller.browser.viewMode = .details
+        let parent = try #require(controller.window)
+        parent.orderFront(nil)
+        try #require(parent.isVisible && controller.browser.table.window === parent)
+        try #require(controller.splits.splitViewItems.first {
+            $0.viewController === controller.filePreview
+        }?.isCollapsed == true)
+        controller.browser.display(entries, directory: folder)
+        let primary = try #require(controller.search.searchField as? PaneSearchField)
+        try #require(primary.activate != nil)
+        primary.activate?()
+        try #require(controller.commandBrowser === controller.browser && !controller.secondaryIsActive)
+        try #require(controller.commandRoute == .folder(folder.standardizedFileURL) && controller.fileCommandsAllowed)
+        try #require(controller.browser.acceptedColumnFolder == folder.standardizedFileURL)
+        try #require(!fixture.application.isOperating && fixture.application.ejecting.isEmpty)
+        try #require(fixture.application.undoStack.isEmpty && sheets.presentations.isEmpty)
+    }
+
+    func menu(select count: Int) throws -> NSMenu {
+        controller.browser.select(urls: entries.prefix(count).map(\.url))
+        let table = controller.browser.table
+        try #require(table.prepareContext != nil)
+        let row: Int
+        if count == 0 { row = -1 }
+        else { row = try #require(table.selectedRowIndexes.first) }
+        table.prepareContext?(row)
+        let menu = try #require(table.menu)
+        try #require(menu.delegate === controller.browser)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        try #require(controller.commandSelection == Array(entries.prefix(count)))
+        try #require(menu.items.allSatisfy { $0.action != #selector(ExplorerWindow.batchRenameItems(_:)) })
+        return menu
+    }
+
+    func rename(in menu: NSMenu) throws -> NSMenuItem {
+        let items = menu.items.filter { $0.action == #selector(ExplorerWindow.renameItem(_:)) }
+        try #require(items.count == 1)
+        let item = try #require(items.first)
+        try #require(item.title == "Rename…" && item.target === controller)
+        return item
+    }
+
+    func retainWork() {
+        tasks += [controller.listingTask, controller.gitTask, controller.browser.detailsFitTask,
+            controller.browser.automaticDetailsFitTask, fixture.application.operationTask].compactMap { $0 }
+        tasks += Array(controller.address.folderTasks.values)
+        let search = controller.scopedTagSearch
+        if let task = search.queryTask { queries.append(task) }
+        if let task = search.deliveryTask { tasks.append(task) }
+        if let query = search.queryOwner {
+            queryOwners.append(query)
+            if let task = query.pendingMetadataWork { tasks.append(task) }
+        }
+    }
+
+    func cleanup() async {
+        await sheets.cleanup()
+        retainWork()
+        controller.cancelTagPreparation()
+        controller.scopedTagSearch.stop()
+        controller.address.cancelPendingWork()
+        controller.sidebar.cancelPendingNavigation()
+        controller.browser.suspendFolderSurface()
+        for query in queryOwners { query.cancel() }
+        for query in queries { query.cancel() }
+        for task in tasks { task.cancel() }
+        controller.filePreview.closePresentation()
+        controller.filePreview.clearPreview()
+        gallery?.clearPreview()
+        for query in queries { _ = await query.result }
+        for task in tasks { await task.value }
+        await controller.drainTagPreparation()
+        await controller.browser.gitCommitDetails.shutdown()
+    }
+
+    func filesUnchanged() throws {
+        for entry in entries { try #require(try Data(contentsOf: entry.url) == Data([65])) }
+        try #require(Set(try FileManager.default.contentsOfDirectory(at: folder,
+            includingPropertiesForKeys: nil)) == Set(entries.map(\.url)))
+        try #require(fixture.application.undoStack.isEmpty && !fixture.application.isOperating)
+    }
+}
+
+@MainActor
+private func withContextRenameGuardOwner(
+    _ body: @MainActor (ContextRenameGuardOwner) async throws -> Void
+) async throws {
+    try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+    try await withDetailsWidthFixture { fixture in
+        let owner = try ContextRenameGuardOwner(fixture)
+        do {
+            try await owner.prepare()
+            try await body(owner)
+        } catch {
+            await owner.cleanup()
+            throw error
+        }
+        await owner.cleanup()
+    }
+}
+
+extension AppKitWindowTests {
+@MainActor
+struct ContextRenameGuardTests {
+    @Test func emptySingletonAndBusyMenusPreserveRenameAdmission() async throws {
+        try await withContextRenameGuardOwner { c in
+            let controller = c.controller
+            let empty = try c.menu(select: 0)
+            try #require(empty.items.allSatisfy { $0.action != #selector(ExplorerWindow.renameItem(_:)) })
+            controller.renameItem(nil)
+            try #require(c.sheets.presentations.isEmpty)
+            let menu = try c.menu(select: 1)
+            let rename = try c.rename(in: menu)
+            try #require(rename.isEnabled)
+            let selection = controller.commandSelection
+            let history = controller.history
+            let options = controller.options
+            let identity = controller.commandIdentity
+            let content = [c.preview.counts, c.galleryContent.counts]
+            menu.performActionForItem(at: menu.index(of: rename))
+            try #require(c.sheets.presentations.count == 1)
+            let presentation = try #require(c.sheets.presentations.first)
+            let alert = presentation.alert
+            let parent = try #require(controller.window)
+            try #require(presentation.parent === parent && parent.attachedSheet === alert.window)
+            try #require(alert.window.sheetParent === parent && alert.window.isSheet)
+            try #require(alert.messageText == "Rename First.txt" && alert.buttons.map(\.title) == ["Save", "Cancel"])
+            let accessory = try #require(alert.accessoryView)
+            let fields = contextRenameViews(accessory).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+            try #require(fields.count == 1)
+            let field = try #require(fields.first as? RenameNameField)
+            try #require(field.accessibilityLabel() == "Name" && field.stringValue == "First.txt")
+            try #require(alert.window.initialFirstResponder === field && field.window === alert.window)
+            if field.currentEditor() == nil { try #require(alert.window.makeFirstResponder(field)) }
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            try #require(editor.isFieldEditor && editor.window === alert.window && editor.string == "First.txt")
+            try #require(alert.window.firstResponder === editor && alert.buttons[0].isEnabled)
+            try await c.sheets.cancel(presentation)
+            try #require(c.sheets.responses == [.alertSecondButtonReturn])
+            try #require(controller.commandSelection == selection && controller.commandIdentity == identity)
+            try #require(controller.history == history && controller.options == options)
+            try #require(controller.browser.viewMode == .details && controller.commandBrowser === controller.browser)
+            try #require([c.preview.counts, c.galleryContent.counts] == content)
+            try c.filesUnchanged()
+            for count in [1, 2] {
+                let busyMenu = try c.menu(select: count)
+                try #require(try c.rename(in: busyMenu).isEnabled)
+                c.fixture.application.runOperation(refreshAll: false) { try await Task.sleep(for: .seconds(5)) }
+                let operation = try #require(c.fixture.application.operationTask)
+                c.tasks.append(operation)
+                try #require(c.fixture.application.isOperating)
+                busyMenu.delegate?.menuNeedsUpdate?(busyMenu)
+                busyMenu.update()
+                let disabled = try c.rename(in: busyMenu)
+                try #require(!disabled.isEnabled && !controller.validateMenuItem(disabled))
+                controller.renameItem(disabled)
+                try #require(c.sheets.presentations.count == 1 && parent.sheets.isEmpty)
+                operation.cancel()
+                await operation.value
+                try #require(!c.fixture.application.isOperating)
+                busyMenu.update()
+                try #require(try c.rename(in: busyMenu).isEnabled)
+                try #require(controller.commandSelection == Array(c.entries.prefix(count)))
+                try #require(controller.history == history && controller.options == options)
+                try #require(controller.commandIdentity == identity && controller.commandBrowser === controller.browser)
+                try #require(controller.commandRoute == .folder(c.folder.standardizedFileURL))
+                try c.filesUnchanged()
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func originalMenuDispatchRejectsScopedOrClosedOwner(_ close: Bool) async throws {
+        try await withContextRenameGuardOwner { c in
+            let controller = c.controller
+            let menu = try c.menu(select: 2)
+            let rename = try c.rename(in: menu)
+            try #require(rename.isEnabled && c.sheets.presentations.isEmpty)
+            let identity = controller.commandIdentity
+            c.retainWork()
+            if close {
+                // Drive the owned close lifecycle, without claiming a physical window event.
+                controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+                try #require(controller.isClosed)
+            } else {
+                let scope = try ScopedTagLocation(tag: "Owned", roots: [c.folder])
+                controller.navigate(.scopedTag(scope))
+                c.retainWork()
+                try #require(controller.commandRoute == .scopedTag(scope))
+            }
+            try #require(!controller.fileCommandsAllowed && controller.commandSelection.isEmpty)
+            try #require(controller.commandIdentity != identity)
+            let history = controller.history
+            let options = controller.options
+            let content = [c.preview.counts, c.galleryContent.counts]
+            // Dispatch the original mounted item with its original target; no menu refresh or replacement.
+            try #require(menu.items.contains { $0 === rename } && rename.target === controller && rename.isEnabled)
+            menu.performActionForItem(at: menu.index(of: rename))
+            try #require(c.sheets.presentations.isEmpty && c.sheets.responses.isEmpty)
+            try #require(controller.window?.sheets.isEmpty == true)
+            try #require(controller.history == history && controller.options == options)
+            try #require([c.preview.counts, c.galleryContent.counts] == content)
+            try c.filesUnchanged()
+        }
+    }
+}
+}

@@ -44,9 +44,6 @@ extension ExplorerWindow {
             for (title, action) in [("Cut", #selector(cut(_:))), ("Copy", #selector(copy(_:))), ("Paste", #selector(paste(_:))), ("Rename…", #selector(renameItem(_:))), ("Duplicate", #selector(duplicateItems(_:))), ("Move to Trash…", #selector(trashItems(_:)))] {
                 menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             }
-            if selected.count > 1 {
-                menu.addItem(withTitle: "Rename Selected Items…", action: #selector(batchRenameItems(_:)), keyEquivalent: "")
-            }
             menu.addItem(withTitle: "Compress to ZIP", action: #selector(compressItems(_:)), keyEquivalent: "")
             if selected.count == 1, selected[0].url.pathExtension.lowercased() == "zip", !selected[0].isDirectory {
                 menu.addItem(withTitle: "Extract ZIP to New Folder", action: #selector(extractArchive(_:)), keyEquivalent: "")
