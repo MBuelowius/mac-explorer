@@ -559,9 +559,19 @@ extension AppKitWindowTests.CommonRenameTests {
                 let before = c.sheets.presentations.count
                 if route == "button" || route == "overflow" {
                     try c.activate(secondary)
+                    if route == "overflow" {
+                        let presentation = try #require(bar.makeCustomizationMenu().items
+                            .first { $0.title == "Presentation" }?.submenu)
+                        for command in presentation.items {
+                            let menu = try #require(command.submenu)
+                            menu.update()
+                            let label = try #require(menu.items.firstIndex { $0.title == "Show Label" })
+                            if menu.items[label].state == .off { menu.performActionForItem(at: label) }
+                        }
+                    }
+                    parent.setContentSize(NSSize(width: route == "overflow" ? 1100 : 1800, height: 900))
                     controller.validateCommands()
                     parent.contentView?.layoutSubtreeIfNeeded()
-                    bar.frame.size.width = route == "overflow" ? 40 : 1600
                     bar.needsLayout = true
                     bar.layoutSubtreeIfNeeded()
                     if route == "button" {
