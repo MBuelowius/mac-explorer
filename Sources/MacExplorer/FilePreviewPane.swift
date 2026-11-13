@@ -236,7 +236,6 @@ final class FilePreviewPane: NSViewController {
     private func removeEditTagsButton() {
         guard let button = editTagsButton else { return }
         editTagsButton = nil
-        selectionStack?.removeArrangedSubview(button)
         button.removeFromSuperview()
     }
 
