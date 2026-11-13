@@ -221,7 +221,8 @@ struct CommandBarCustomizationTests {
             }
             #expect(try commandButton("share", in: bar).isEnabled)
             bar.update(hasLocation: true, selectionCount: 2, canPaste: false, isOperating: false)
-            #expect(try commandButton("rename", in: bar).isHidden)
+            #expect(try !commandButton("rename", in: bar).isHidden)
+            #expect(try commandButton("rename", in: bar).isEnabled)
             #expect(try !commandButton("paste", in: bar).isEnabled)
             bar.update(hasLocation: true, selectionCount: 0, canPaste: false, isOperating: false)
             for id in ["cut", "copy", "rename", "share", "trash"] {

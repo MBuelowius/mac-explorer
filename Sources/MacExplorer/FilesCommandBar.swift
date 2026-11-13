@@ -149,7 +149,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             let selected = selectionCount > 0
             switch id {
             case .cut, .copy, .share, .trash: commands[index].visible = hasLocation && selected
-            case .rename: commands[index].visible = hasLocation && selectionCount == 1
+            case .rename: commands[index].visible = hasLocation && selected
             default: commands[index].visible = !commands[index].context || hasLocation
             }
             if hiddenCommands.contains(id) { commands[index].visible = false }
@@ -157,7 +157,7 @@ final class FilesCommandBar: NSView, NSMenuDelegate {
             case .new: commands[index].button.isEnabled = hasLocation && !isOperating
             case .paste: commands[index].button.isEnabled = hasLocation && canPaste && !isOperating
             case .cut, .trash: commands[index].button.isEnabled = hasLocation && selected && !isOperating
-            case .rename: commands[index].button.isEnabled = hasLocation && selectionCount == 1 && !isOperating
+            case .rename: commands[index].button.isEnabled = hasLocation && selected && !isOperating
             case .copy, .share: commands[index].button.isEnabled = hasLocation && selected
             case .selection, .sort, .filter, .layout: commands[index].button.isEnabled = hasLocation
             default: commands[index].button.isEnabled = true

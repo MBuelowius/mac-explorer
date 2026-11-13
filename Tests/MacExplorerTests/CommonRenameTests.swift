@@ -302,3 +302,456 @@ struct CommonRenameTests {
     }
 }
 }
+
+@MainActor
+private final class CommonRenameOperation {
+    var task: Task<Void, Never>?
+}
+
+@MainActor
+private final class CommonRenameOwner {
+    let fixture: DetailsWidthFixture
+    let controller: ExplorerWindow
+    let pane: CompanionPane
+    let secondary: Bool
+    let folders: [URL]
+    let entries: [[FileEntry]]
+    let sheets = CommonRenameSheets()
+    let preview = CommonRenameContent()
+    let galleryContent = CommonRenameContent()
+    let completedOperation = CommonRenameOperation()
+    var galleries: [FileGalleryPreview] = []
+    var retiredPanes: [CompanionPane] = []
+    var retainedTasks: [Task<Void, Never>] = []
+    var retainedQueries: [Task<TagMetadataQuery.Result, any Error>] = []
+    var retainedQueryOwners: [TagMetadataQuery] = []
+    var browser: FileBrowser { secondary ? pane.browser : controller.browser }
+    var folder: URL { folders[secondary ? 1 : 0] }
+    var originals: [FileEntry] { Array(entries[secondary ? 1 : 0].prefix(2)) }
+    let read: DirectoryReadOperation
+
+    init(_ fixture: DetailsWidthFixture, secondary: Bool) throws {
+        self.fixture = fixture
+        self.secondary = secondary
+        let folders = try [fixture.folder("Primary"), fixture.folder("Companion")]
+        self.folders = folders
+        entries = try folders.map { folder in
+            try ["Alpha.txt", "Zulu.txt", "Later.txt"].map { name in
+                let url = folder.appendingPathComponent(name)
+                try Data(name.utf8).write(to: url)
+                return FileEntry(url: url, id: url.path, name: name, isDirectory: false,
+                    isPackage: false, isSymbolicLink: false, isPlaceholder: false, size: 1,
+                    modified: .distantPast, created: .distantPast, kind: "Cached text file",
+                    typeIdentifier: "public.plain-text", tags: [])
+            }
+        }
+        let read: DirectoryReadOperation = { _, _, receive in
+            await receive(DirectorySnapshot(entries: [], finished: true, skipped: 0))
+        }
+        self.read = read
+        let controller = fixture.window(commitFactory: {
+            GitCommitDetails(reader: { _, _, _ in nil }, debounce: {})
+        }, readDirectory: read, quickLookPanelAccess: QuickLookPanelAccess(
+            create: { Issue.record("Common Rename must not create Quick Look"); return nil },
+            existing: { nil }), gitReader: { _ in nil })
+        self.controller = controller
+        controller.openCompanion(.folder(folders[1]), readDirectory: read)
+        pane = try #require(controller.companion)
+        let sheets = self.sheets
+        let preview = self.preview
+        let completedOperation = self.completedOperation
+        let app = fixture.application
+        controller.fileCommandSheet = { [weak app] alert, parent, completion in
+            sheets.present(alert, parent: parent) { response in
+                completion(response)
+                completedOperation.task = app?.operationTask
+            }
+        }
+        controller.filePreview.availability = { preview.available($0) }
+        controller.filePreview.makeContent = { preview.make($0, in: $1) }
+    }
+
+    func prepare() async throws {
+        controller.browser.setAutomaticallyFitsDetailsColumns(false)
+        pane.browser.setAutomaticallyFitsDetailsColumns(false)
+        pane.address.readFolders = { _, _ in [] }
+        controller.navigate(folders[0])
+        await controller.listingTask?.value
+        await controller.gitTask?.value
+        await pane.task?.value
+        await pane.gitTask?.value
+        let content = galleryContent
+        for browser in [controller.browser, pane.browser] {
+            try #require(browser.entries.isEmpty && browser.selected.isEmpty)
+            browser.viewMode = .gallery
+            let gallery = try #require(commonRenameViews(browser.view).compactMap { $0 as? FileGalleryPreview }.first)
+            gallery.availability = { content.available($0) }
+            gallery.makeContent = { content.make($0, in: $1) }
+            gallery.iconForFile = { content.icon($0) }
+            galleries.append(gallery)
+            browser.viewMode = .details
+        }
+        let parent = try #require(controller.window)
+        parent.setContentSize(NSSize(width: 1800, height: 900))
+        parent.orderFront(nil)
+        try #require(parent.isVisible)
+        try #require(controller.splits.splitViewItems.first { $0.viewController === controller.filePreview }?.isCollapsed == true)
+        controller.browser.display(entries[0], directory: folders[0])
+        pane.browser.display(entries[1], directory: folders[1])
+        controller.browser.select(urls: entries[0].prefix(secondary ? 1 : 2).map(\.url))
+        pane.browser.select(urls: entries[1].prefix(secondary ? 2 : 1).map(\.url))
+        try activate(secondary)
+        try #require(controller.commandSelection == originals)
+        try #require(controller.browser.acceptedColumnFolder == folders[0].standardizedFileURL
+            && pane.browser.acceptedColumnFolder == folders[1].standardizedFileURL)
+        try #require(fixture.application.undoStack.isEmpty && !fixture.application.isOperating
+            && fixture.application.ejecting.isEmpty)
+    }
+
+    func activate(_ companion: Bool) throws {
+        let callback = try #require(companion ? pane.activate : (controller.search.searchField as? PaneSearchField)?.activate)
+        callback()
+    }
+
+    func sheet() throws -> CommonRenameSheets.Presentation {
+        let presentation = try #require(sheets.presentations.last)
+        let parent = try #require(controller.window)
+        try #require(presentation.parent === parent && parent.attachedSheet === presentation.alert.window)
+        try #require(presentation.alert.window.sheetParent === parent)
+        try #require(presentation.alert.messageText == "Rename 2 Items")
+        try #require(presentation.alert.buttons.map(\.title) == ["Rename", "Cancel"])
+        return presentation
+    }
+
+    func edit(_ label: String, to value: String, in alert: NSAlert) throws {
+        let accessory = try #require(alert.accessoryView)
+        let field = try #require(commonRenameViews(accessory).compactMap { $0 as? NSTextField }
+            .first { $0.isEditable && $0.accessibilityLabel() == label })
+        // Commit scenarios drive the existing field delegate; no backend or preview-value injection.
+        field.stringValue = value
+        let delegate = try #require(field.delegate)
+        delegate.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+
+    func finishRename(_ presentation: CommonRenameSheets.Presentation) async throws {
+        let count = sheets.responses.count + 1
+        presentation.alert.buttons[0].performClick(nil)
+        let completed = await sheets.waitForResponses(count)
+        try #require(completed && sheets.responses.last == .alertFirstButtonReturn)
+        presentation.alert.window.orderOut(nil)
+    }
+
+    func retainWork() {
+        retainedTasks += [controller.listingTask, controller.gitTask,
+            controller.browser.detailsFitTask, controller.browser.automaticDetailsFitTask,
+            fixture.application.operationTask].compactMap { $0 }
+        retainedTasks += Array(controller.address.folderTasks.values)
+        let panes = [pane] + retiredPanes + (controller.companion.map { [$0] } ?? [])
+        for pane in panes {
+            retainedTasks += [pane.task, pane.gitTask, pane.browser.detailsFitTask,
+                pane.browser.automaticDetailsFitTask].compactMap { $0 }
+            retainedTasks += Array(pane.address.folderTasks.values)
+        }
+        for search in [controller.scopedTagSearch] + panes.map(\.scopedTagSearch) {
+            if let task = search.queryTask { retainedQueries.append(task) }
+            if let task = search.deliveryTask { retainedTasks.append(task) }
+            if let query = search.queryOwner {
+                retainedQueryOwners.append(query)
+                if let task = query.pendingMetadataWork { retainedTasks.append(task) }
+            }
+        }
+    }
+
+    func cleanup() async {
+        await sheets.cleanup()
+        controller.fileCommandSheet = { _, _, _ in Issue.record("Sheet requested after owner teardown") }
+        controller.cancelTagPreparation()
+        var tasks = retainedTasks + [controller.listingTask, controller.gitTask,
+            controller.browser.detailsFitTask, controller.browser.automaticDetailsFitTask,
+            fixture.application.operationTask].compactMap { $0 }
+        tasks += Array(controller.address.folderTasks.values)
+        let panes = [pane] + retiredPanes + (controller.companion.map { [$0] } ?? [])
+        var queries = retainedQueries
+        var queryOwners = retainedQueryOwners
+        for search in [controller.scopedTagSearch] + panes.map(\.scopedTagSearch) {
+            fixture.track(search)
+            if let task = search.queryTask { queries.append(task) }
+            if let task = search.deliveryTask { tasks.append(task) }
+            if let query = search.queryOwner {
+                queryOwners.append(query)
+                if let task = query.pendingMetadataWork { tasks.append(task) }
+            }
+            search.stop()
+        }
+        controller.address.cancelPendingWork()
+        controller.sidebar.cancelPendingNavigation()
+        for pane in panes {
+            tasks += [pane.task, pane.gitTask, pane.browser.detailsFitTask,
+                pane.browser.automaticDetailsFitTask].compactMap { $0 }
+            tasks += Array(pane.address.folderTasks.values)
+            pane.stop()
+            pane.browser.suspendFolderSurface()
+        }
+        controller.browser.suspendFolderSurface()
+        for query in queryOwners { query.cancel() }
+        for query in queries { query.cancel() }
+        for task in tasks { task.cancel() }
+        controller.filePreview.closePresentation()
+        controller.filePreview.clearPreview()
+        for gallery in galleries { gallery.clearPreview() }
+        for task in tasks { await task.value }
+        for query in queries { _ = await query.result }
+        await controller.drainTagPreparation()
+        for pane in panes {
+            await pane.drainGitStatus()
+            await pane.browser.gitCommitDetails.shutdown()
+        }
+        await controller.browser.gitCommitDetails.shutdown()
+        controller.filePreview.availability = { _ in .local }
+        controller.filePreview.makeContent = { _, _ in nil }
+        for gallery in galleries {
+            gallery.availability = { _ in .local }
+            gallery.makeContent = { _, _ in nil }
+            gallery.iconForFile = { _ in nil }
+        }
+        retainedTasks = []
+        retainedQueries = []
+        retainedQueryOwners = []
+        completedOperation.task = nil
+        retiredPanes = []
+        galleries = []
+    }
+}
+
+@MainActor
+private func withCommonRenameOwner(_ secondary: Bool,
+    body: @MainActor (CommonRenameOwner) async throws -> Void) async throws {
+    try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+    try await withDetailsWidthFixture { fixture in
+        let context = try CommonRenameOwner(fixture, secondary: secondary)
+        do {
+            try await context.prepare()
+            try await body(context)
+        } catch {
+            await context.cleanup()
+            throw error
+        }
+        await context.cleanup()
+    }
+}
+
+extension AppKitWindowTests.CommonRenameTests {
+    @Test(arguments: [false, true])
+    func installedControlsAndPaneCallbacksAdmitBatch(_ secondary: Bool) async throws {
+        try await withCommonRenameOwner(secondary) { c in
+            let controller = c.controller
+            let parent = try #require(controller.window)
+            let root = try #require(parent.contentView)
+            let bar = try #require(commonRenameViews(root).compactMap { $0 as? FilesCommandBar }.first)
+            for route in ["button", "overflow", "table", "collection", "columns"] {
+                c.browser.viewMode = route == "collection" ? .icons : route == "columns" ? .columns : .details
+                try c.activate(secondary)
+                let selection = controller.commandSelection
+                let histories = [controller.history, c.pane.history]
+                let options = [controller.options, c.pane.options]
+                let selections = [controller.browser.selected, c.pane.browser.selected]
+                let content = [c.preview.counts, c.galleryContent.counts]
+                let before = c.sheets.presentations.count
+                if route == "button" || route == "overflow" {
+                    try c.activate(secondary)
+                    controller.validateCommands()
+                    parent.contentView?.layoutSubtreeIfNeeded()
+                    bar.frame.size.width = route == "overflow" ? 40 : 1600
+                    bar.needsLayout = true
+                    bar.layoutSubtreeIfNeeded()
+                    if route == "button" {
+                        let button = try #require(commonRenameViews(bar).compactMap { $0 as? NSButton }
+                            .first { $0.identifier?.rawValue == "rename" })
+                        try #require(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
+                        button.performClick(nil)
+                    } else {
+                        bar.menuNeedsUpdate(bar.overflowMenu)
+                        bar.overflowMenu.update()
+                        let index = try #require(bar.overflowMenu.items.firstIndex { $0.representedObject as? String == "rename" })
+                        try #require(bar.overflowMenu.items[index].isEnabled)
+                        try #require(bar.overflowMenu.items[index].target === controller)
+                        bar.overflowMenu.performActionForItem(at: index)
+                    }
+                } else {
+                    try c.activate(!secondary)
+                    let callback = try #require(route == "collection" ? c.browser.collection.rename : c.browser.table.rename)
+                    callback()
+                }
+                try #require(c.sheets.presentations.count == before + 1)
+                let sheet = try c.sheet()
+                try #require(controller.commandBrowser === c.browser && controller.secondaryIsActive == secondary)
+                try #require(controller.commandSelection == selection)
+                try await c.sheets.cancel(sheet)
+                #expect([controller.history, c.pane.history] == histories && [controller.options, c.pane.options] == options)
+                #expect([controller.browser.selected, c.pane.browser.selected] == selections)
+                #expect([c.preview.counts, c.galleryContent.counts] == content)
+                #expect(c.fixture.application.undoStack.isEmpty && !c.fixture.application.isOperating)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func blockedOwnersAndRetainedInstalledCallbacksStayPassive(_ secondary: Bool) async throws {
+        try await withCommonRenameOwner(secondary) { c in
+            let owner = c.controller
+            let app = c.fixture.application
+            let before = c.sheets.presentations.count
+            c.browser.select(urls: [])
+            owner.renameItem(nil)
+            #expect(c.sheets.presentations.count == before)
+            c.browser.select(urls: c.originals.map(\.url))
+            try #require(owner.commandSelection.count == 2)
+            // The task is admitted synchronously; cancellation releases its bounded fake work.
+            app.runOperation(refreshAll: false) { try await Task.sleep(for: .seconds(5)) }
+            let operation = try #require(app.operationTask)
+            try #require(app.isOperating)
+            owner.renameItem(nil)
+            #expect(c.sheets.presentations.count == before)
+            operation.cancel()
+            await operation.value
+            try #require(!app.isOperating)
+            let scope = try ScopedTagLocation(tag: "Owned", roots: [c.folder])
+            c.retainWork()
+            if secondary { c.pane.navigate(.scopedTag(scope)) } else { owner.navigate(.scopedTag(scope)) }
+            try #require(owner.commandRoute == .scopedTag(scope) && !owner.fileCommandsAllowed)
+            owner.renameItem(nil)
+            #expect(c.sheets.presentations.count == before)
+            c.retainWork()
+            if secondary { c.pane.navigate(.home) } else { owner.showHome() }
+            try #require(owner.commandRoute == .home && owner.commandSelection.isEmpty)
+            owner.renameItem(nil)
+            #expect(c.sheets.presentations.count == before)
+            if secondary { c.pane.navigate(c.folder) } else { owner.navigate(c.folder) }
+            await (secondary ? c.pane.task : owner.listingTask)?.value
+            await (secondary ? c.pane.gitTask : owner.gitTask)?.value
+            c.browser.display(c.entries[secondary ? 1 : 0], directory: c.folder)
+            c.browser.select(urls: c.originals.map(\.url))
+            try c.activate(secondary)
+            try #require(owner.commandSelection.count == 2)
+            let table = try #require(c.pane.browser.table.rename)
+            let collection = try #require(c.pane.browser.collection.rename)
+            c.retainWork()
+            c.pane.stop()
+            table(); collection()
+            #expect(c.sheets.presentations.count == before)
+            c.retiredPanes.append(c.pane)
+            owner.openCompanion(.folder(c.folders[1]), readDirectory: c.read)
+            let replacement = try #require(owner.companion)
+            replacement.address.readFolders = { _, _ in [] }
+            replacement.browser.setAutomaticallyFitsDetailsColumns(false)
+            await replacement.task?.value
+            await replacement.gitTask?.value
+            try #require(replacement !== c.pane && c.pane.isClosed)
+            table(); collection()
+            #expect(c.sheets.presentations.count == before)
+            let retainedPrimary = try #require(owner.browser.table.rename)
+            // Invoke the real close lifecycle; this is not proof of an OS close event.
+            try #require(!app.isOperating && app.ejecting.isEmpty)
+            try #require(app.applicationShouldTerminate(NSApp) == .terminateNow)
+            c.retainWork()
+            owner.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: owner.window))
+            try #require(owner.isClosed)
+            owner.renameItem(nil)
+            retainedPrimary()
+            #expect(c.sheets.presentations.count == before)
+            #expect(app.undoStack.isEmpty && !app.isOperating)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func commitUsesCapturedSourcesAfterSameOwnerSelectionChanges(_ secondary: Bool) async throws {
+        try await withCommonRenameOwner(secondary) { c in
+            let owner = c.controller
+            let selection = owner.commandSelection
+            let identity = owner.commandIdentity
+            let histories = [owner.history, c.pane.history]
+            owner.renameItem(nil)
+            let sheet = try c.sheet()
+            try #require(owner.commandSelection == selection && owner.commandIdentity == identity)
+            try c.edit("Prefix", to: "Renamed-", in: sheet.alert)
+            try #require(sheet.alert.buttons[0].isEnabled)
+            let accessory = try #require(sheet.alert.accessoryView)
+            let output = try #require(commonRenameViews(accessory).compactMap { $0 as? NSTextView }
+                .first { $0.accessibilityLabel() == "Rename preview: original and new names" })
+            let capturedPreview = selection.map { "\($0.name) → Renamed-\($0.name)" }.joined(separator: "\n")
+            try #require(output.string == capturedPreview)
+            let later = c.entries[secondary ? 1 : 0][2]
+            c.browser.select(urls: [later.url])
+            try #require(owner.commandSelection == [later] && owner.commandIdentity == identity)
+            #expect(output.string == capturedPreview)
+            c.retainWork()
+            try await c.finishRename(sheet)
+            let operation = try #require(c.completedOperation.task)
+            await operation.value
+            #expect([owner.history, c.pane.history] == histories)
+            #expect(owner.commandBrowser === c.browser && owner.secondaryIsActive == secondary)
+            for entry in selection {
+                let destination = entry.url.deletingLastPathComponent().appendingPathComponent("Renamed-" + entry.name)
+                #expect(!FileManager.default.fileExists(atPath: entry.url.path))
+                #expect(try Data(contentsOf: destination) == Data(entry.name.utf8))
+            }
+            #expect(try Data(contentsOf: later.url) == Data(later.name.utf8))
+            #expect(!FileManager.default.fileExists(atPath: c.folder.appendingPathComponent("Renamed-" + later.name).path))
+            let undo = try #require(c.fixture.application.undoStack.last)
+            #expect(c.fixture.application.undoStack.count == 1 && undo.count == 2)
+            #expect(Set(undo.compactMap(\.recordedMoveDestination)) == Set(selection.map(\.url)))
+            #expect(Set(undo.map(\.recordedLocation)) == Set(selection.map {
+                $0.url.deletingLastPathComponent().appendingPathComponent("Renamed-" + $0.name)
+            }))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func collisionCancelAndStaleIdentityRefuseWrites(_ secondary: Bool) async throws {
+        try await withCommonRenameOwner(secondary) { c in
+            let owner = c.controller
+            let selection = owner.commandSelection
+            let histories = [owner.history, c.pane.history]
+            let options = [owner.options, c.pane.options]
+            let occupied = c.folder.appendingPathComponent("Taken-" + selection[0].name)
+            try Data("Occupied".utf8).write(to: occupied)
+            owner.renameItem(nil)
+            let collision = try c.sheet()
+            try c.edit("Prefix", to: "Taken-", in: collision.alert)
+            #expect(!collision.alert.buttons[0].isEnabled)
+            let accessory = try #require(collision.alert.accessoryView)
+            let labels = commonRenameViews(accessory).compactMap { $0 as? NSTextField }.map(\.stringValue)
+            #expect(labels.contains { $0.contains("conflicts with another item") })
+            try await c.sheets.cancel(collision)
+            #expect(owner.commandSelection == selection && [owner.history, c.pane.history] == histories)
+            #expect([owner.options, c.pane.options] == options)
+            #expect(c.fixture.application.undoStack.isEmpty && !c.fixture.application.isOperating)
+            owner.renameItem(nil)
+            let cancelled = try c.sheet()
+            try c.edit("Prefix", to: "Cancelled-", in: cancelled.alert)
+            try #require(cancelled.alert.buttons[0].isEnabled)
+            try await c.sheets.cancel(cancelled)
+            #expect(owner.commandSelection == selection && [owner.history, c.pane.history] == histories)
+            owner.renameItem(nil)
+            let stale = try c.sheet()
+            let identity = owner.commandIdentity
+            try c.edit("Prefix", to: "Stale-", in: stale.alert)
+            try #require(stale.alert.buttons[0].isEnabled)
+            let destination = try c.fixture.folder("New identity")
+            c.retainWork()
+            if secondary { c.pane.navigate(destination) } else { owner.navigate(destination) }
+            await (secondary ? c.pane.task : owner.listingTask)?.value
+            await (secondary ? c.pane.gitTask : owner.gitTask)?.value
+            try #require(owner.commandIdentity != identity)
+            try await c.finishRename(stale)
+            #expect(c.fixture.application.operationTask == nil && c.fixture.application.undoStack.isEmpty)
+            for entry in selection {
+                #expect(try Data(contentsOf: entry.url) == Data(entry.name.utf8))
+                for prefix in ["Taken-", "Cancelled-", "Stale-"] where prefix != "Taken-" || entry != selection[0] {
+                    #expect(!FileManager.default.fileExists(atPath: c.folder.appendingPathComponent(prefix + entry.name).path))
+                }
+            }
+            #expect(try Data(contentsOf: occupied) == Data("Occupied".utf8))
+        }
+    }
+}

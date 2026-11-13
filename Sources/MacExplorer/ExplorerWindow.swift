@@ -1973,7 +1973,12 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
     }
     @objc func renameItem(_ sender: Any?) {
         guard fileCommandsAllowed else { return }
-        guard commandSelection.count == 1, !application.isOperating else { return }
+        guard !application.isOperating else { return }
+        if commandSelection.count > 1 {
+            batchRenameItems(sender)
+            return
+        }
+        guard commandSelection.count == 1 else { return }
         let item = commandSelection[0]
         let extensionLength = (item.name as NSString).pathExtension.utf16.count
         let fullLength = item.name.utf16.count
@@ -2260,7 +2265,7 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         case #selector(extractArchive(_:)): return selected.count == 1 && selected[0].url.pathExtension.lowercased() == "zip" && !selected[0].isDirectory && current != nil && !operating
         case #selector(batchRenameItems(_:)): return selected.count > 1 && !operating
         case #selector(unpinFolder(_:)): return current != nil && application.favorites.contains(current!)
-        case #selector(renameItem(_:)): return selected.count == 1 && !operating
+        case #selector(renameItem(_:)): return !selected.isEmpty && !operating
         case #selector(calculateChecksum(_:)): return selected.count == 1 && !selected[0].isDirectory
         case #selector(showProperties(_:)): return !selected.isEmpty
         case #selector(openFolderInPane(_:)): return selected.count == 1 && selected[0].canBrowse
