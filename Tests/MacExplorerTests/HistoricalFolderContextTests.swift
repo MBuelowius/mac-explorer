@@ -356,3 +356,229 @@ struct HistoricalFolderContextTests {
     }
 }
 }
+
+extension AppKitWindowTests.HistoricalFolderContextTests {
+    @Test(arguments: [false, true])
+    func ordinaryHistoricalSelectionNavigatesAfterContext(_ secondary: Bool) async throws {
+        try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+        try await withDetailsWidthFixture { details in
+            let c = try HistoricalFolderFixture(details)
+            do {
+                try await c.prepare()
+                let owner = c.owner
+                let pane = try #require(owner.companion)
+                let index = secondary ? 1 : 0
+                let otherIndex = secondary ? 0 : 1
+                let root = secondary ? pane.browser : owner.browser
+                let other = secondary ? owner.browser : pane.browser
+                _ = try await c.installHistory(secondary: !secondary, alreadySelectedTarget: false)
+                let primarySearch = try #require(owner.search.searchField as? PaneSearchField)
+                let activatePrimary = try #require(primarySearch.activate)
+                let activateCompanion = try #require(pane.activate)
+                let window = try #require(c.window)
+                let contents = try c.files.map { try Data(contentsOf: $0.url) }
+                let calls = c.contentCalls
+
+                for requestCount in [1, 3] {
+                    let child = try await c.installHistory(secondary: secondary, alreadySelectedTarget: false)
+                    if secondary { activatePrimary() } else { activateCompanion() }
+                    try #require(owner.commandBrowser === other)
+                    window.contextResponder = child.collection
+                    let row = try #require(child.entries.firstIndex { $0.url == c.targets[index] })
+                    let path = IndexPath(item: row, section: 0)
+                    try #require(child.iconGrouping == .none && child.numberOfSections(in: child.collection) == 1)
+                    try #require(!child.collection.selectionIndexPaths.contains(path))
+                    let menu = try #require(child.collection.menu)
+                    let histories = [owner.history, pane.history]
+                    let identities = [owner.navigationIdentity, pane.navigationIdentity]
+                    let routes = [owner.history.location, pane.route]
+                    let accepted = [owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder]
+                    let options = [owner.options, pane.options]
+                    let otherSelection = other.selected
+                    let rootChildren = root.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init)
+                    let otherChildren = other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init)
+                    let reads = await c.reads.snapshot()
+                    try #require(routes == c.currents.map { .folder($0.standardizedFileURL) })
+                    try #require(accepted == c.currents.map { $0.standardizedFileURL })
+
+                    for _ in 0..<requestCount {
+                        c.captureTasks()
+                        child.collection.prepareContext?(path)
+                        menu.delegate?.menuNeedsUpdate?(menu)
+                        menu.update()
+                        c.captureTasks()
+                        await c.settle()
+                        let contextReads = await c.reads.snapshot()
+                        #expect(contextReads == reads)
+                        #expect([owner.navigationIdentity, pane.navigationIdentity] == identities)
+                        #expect([owner.history, pane.history] == histories)
+                        #expect([owner.history.location, pane.route] == routes)
+                        #expect([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder] == accepted)
+                        #expect(root.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == rootChildren)
+                        #expect(root.entries == [c.files[index]])
+                        #expect(child.selected == [c.folders[index][1]] && root.selected == child.selected)
+                        #expect(owner.commandBrowser === root && owner.secondaryIsActive == secondary)
+                        #expect(owner.commandSelection == child.selected && owner.inspector.entries == child.selected)
+                        #expect(owner.commandRoute == .folder(c.currents[index].standardizedFileURL))
+                        #expect(menu.items.contains {
+                            $0.action == #selector(ExplorerWindow.renameItem(_:)) && $0.target === owner && $0.isEnabled
+                        })
+                        try #require([owner.history, pane.history][otherIndex] == histories[otherIndex])
+                        try #require([owner.navigationIdentity, pane.navigationIdentity][otherIndex] == identities[otherIndex])
+                        try #require([owner.history.location, pane.route][otherIndex] == routes[otherIndex])
+                        try #require([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder][otherIndex] == accepted[otherIndex])
+                        try #require(other.selected == otherSelection)
+                        try #require(other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == otherChildren)
+                        try #require([owner.options, pane.options] == options)
+                    }
+
+                    try #require(child.parent === root && child.view.window === window)
+                    try #require(root.children.contains { $0 === child })
+                    let ordinaryReads = await c.reads.snapshot()
+                    let ordinaryIdentity = secondary ? pane.navigationIdentity : owner.navigationIdentity
+                    // The installed ordinary callback must run after every context scope has returned.
+                    c.captureTasks()
+                    child.select(urls: [c.targets[index]])
+                    c.captureTasks()
+                    await c.settle()
+                    let afterReads = await c.reads.snapshot()
+                    #expect(Array(afterReads.dropFirst(ordinaryReads.count)) == [c.targets[index].standardizedFileURL])
+                    #expect((secondary ? pane.navigationIdentity : owner.navigationIdentity) != ordinaryIdentity)
+                    #expect((secondary ? pane.route : owner.history.location) == .folder(c.targets[index].standardizedFileURL))
+                    #expect((secondary ? pane.history : owner.history) != histories[index])
+                    #expect(root.acceptedColumnFolder == c.targets[index].standardizedFileURL)
+                    try #require([owner.history, pane.history][otherIndex] == histories[otherIndex])
+                    try #require([owner.navigationIdentity, pane.navigationIdentity][otherIndex] == identities[otherIndex])
+                    try #require([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder][otherIndex] == accepted[otherIndex])
+                    try #require([owner.history.location, pane.route][otherIndex] == routes[otherIndex])
+                    try #require(other.selected == otherSelection)
+                    try #require(other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == otherChildren)
+                    try #require([owner.options, pane.options] == options)
+                    try #require(root.viewMode == .columns && other.viewMode == .columns)
+                    try #require(c.contentCalls == calls && c.sheetCalls == 0 && window.sheets.isEmpty)
+                    try #require(!details.application.isOperating && details.application.operationTask == nil)
+                    try #require(details.application.undoStack.isEmpty && details.application.ejecting.isEmpty)
+                    try #require(try c.files.map { try Data(contentsOf: $0.url) } == contents)
+                }
+            } catch {
+                await c.cleanup()
+                throw error
+            }
+            await c.cleanup()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func blankAndMultipleHistoricalContextRetainCurrentRoute(_ secondary: Bool) async throws {
+        try #require(ProcessInfo.processInfo.environment["MAC_EXPLORER_APPKIT_TEST_HOST"] == "1")
+        try await withDetailsWidthFixture { details in
+            let c = try HistoricalFolderFixture(details)
+            do {
+                try await c.prepare()
+                let owner = c.owner
+                let pane = try #require(owner.companion)
+                let index = secondary ? 1 : 0
+                let otherIndex = secondary ? 0 : 1
+                let root = secondary ? pane.browser : owner.browser
+                let other = secondary ? owner.browser : pane.browser
+                _ = try await c.installHistory(secondary: !secondary, alreadySelectedTarget: false)
+                let child = try await c.installHistory(secondary: secondary, alreadySelectedTarget: false)
+                let window = try #require(c.window)
+                window.contextResponder = child.collection
+                let primarySearch = try #require(owner.search.searchField as? PaneSearchField)
+                let activatePrimary = try #require(primarySearch.activate)
+                let activateCompanion = try #require(pane.activate)
+                let histories = [owner.history, pane.history]
+                let identities = [owner.navigationIdentity, pane.navigationIdentity]
+                let routes = [owner.history.location, pane.route]
+                let accepted = [owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder]
+                let options = [owner.options, pane.options]
+                let otherSelection = other.selected
+                let rootChildren = root.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init)
+                let otherChildren = other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init)
+                let contents = try c.files.map { try Data(contentsOf: $0.url) }
+                let calls = c.contentCalls
+                let reads = await c.reads.snapshot()
+                try #require(routes == c.currents.map { .folder($0.standardizedFileURL) })
+                try #require(accepted == c.currents.map { $0.standardizedFileURL })
+                // Two folders project a cached multi-selection without the one-folder open path.
+                child.select(urls: c.folders[index].map(\.url))
+                await c.settle()
+                try #require(child.selected == c.folders[index] && root.selected == child.selected)
+                try #require(child.collection.selectionIndexPaths.count == 2)
+                try #require(child.iconGrouping == .none && child.numberOfSections(in: child.collection) == 1)
+                let row = try #require(child.entries.firstIndex { $0.url == c.targets[index] })
+                let path = IndexPath(item: row, section: 0)
+                let menu = try #require(child.collection.menu)
+
+                let contextPaths: [IndexPath?] = [path, path, nil, nil]
+                for contextPath in contextPaths {
+                    if secondary { activatePrimary() } else { activateCompanion() }
+                    try #require(owner.commandBrowser === other)
+                    let expected = contextPath == nil ? [] : c.folders[index]
+                    c.captureTasks()
+                    child.collection.prepareContext?(contextPath)
+                    menu.delegate?.menuNeedsUpdate?(menu)
+                    menu.update()
+                    c.captureTasks()
+                    await c.settle()
+                    let afterReads = await c.reads.snapshot()
+                    #expect(afterReads == reads)
+                    #expect([owner.navigationIdentity, pane.navigationIdentity] == identities)
+                    #expect([owner.history, pane.history] == histories)
+                    #expect([owner.history.location, pane.route] == routes)
+                    #expect([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder] == accepted)
+                    #expect(root.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == rootChildren)
+                    #expect(child.parent === root && child.view.window === window)
+                    #expect(root.entries == [c.files[index]])
+                    #expect(child.selected == expected && root.selected == expected)
+                    #expect(child.collection.selectionIndexPaths.count == expected.count)
+                    #expect(owner.commandBrowser === root && owner.secondaryIsActive == secondary)
+                    #expect(owner.commandSelection == expected && owner.inspector.entries == expected)
+                    #expect(owner.commandRoute == .folder(c.currents[index].standardizedFileURL))
+                    #expect(!menu.items.isEmpty)
+                    #expect(menu.items.contains { $0.action == #selector(ExplorerWindow.renameItem(_:)) } == !expected.isEmpty)
+                    try #require([owner.history, pane.history][otherIndex] == histories[otherIndex])
+                    try #require([owner.navigationIdentity, pane.navigationIdentity][otherIndex] == identities[otherIndex])
+                    try #require([owner.history.location, pane.route][otherIndex] == routes[otherIndex])
+                    try #require([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder][otherIndex] == accepted[otherIndex])
+                    try #require(other.selected == otherSelection)
+                    try #require(other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == otherChildren)
+                    try #require([owner.options, pane.options] == options)
+                    try #require(root.viewMode == .columns && other.viewMode == .columns)
+                    try #require(c.contentCalls == calls && c.sheetCalls == 0 && window.sheets.isEmpty)
+                    try #require(!details.application.isOperating && details.application.operationTask == nil)
+                    try #require(details.application.undoStack.isEmpty && details.application.ejecting.isEmpty)
+                    try #require(try c.files.map { try Data(contentsOf: $0.url) } == contents)
+                }
+
+                try #require(child.parent === root && child.view.window === window)
+                let ordinaryReads = await c.reads.snapshot()
+                c.captureTasks()
+                child.select(urls: [c.targets[index]])
+                c.captureTasks()
+                await c.settle()
+                let afterReads = await c.reads.snapshot()
+                #expect(Array(afterReads.dropFirst(ordinaryReads.count)) == [c.targets[index].standardizedFileURL])
+                #expect((secondary ? pane.navigationIdentity : owner.navigationIdentity) != identities[index])
+                #expect((secondary ? pane.route : owner.history.location) == .folder(c.targets[index].standardizedFileURL))
+                #expect(root.acceptedColumnFolder == c.targets[index].standardizedFileURL)
+                try #require([owner.history, pane.history][otherIndex] == histories[otherIndex])
+                try #require([owner.navigationIdentity, pane.navigationIdentity][otherIndex] == identities[otherIndex])
+                try #require([owner.browser.acceptedColumnFolder, pane.browser.acceptedColumnFolder][otherIndex] == accepted[otherIndex])
+                try #require([owner.history.location, pane.route][otherIndex] == routes[otherIndex])
+                try #require(other.selected == otherSelection)
+                try #require(other.children.compactMap { $0 as? FileBrowser }.map(ObjectIdentifier.init) == otherChildren)
+                try #require([owner.options, pane.options] == options)
+                try #require(c.contentCalls == calls && c.sheetCalls == 0 && window.sheets.isEmpty)
+                try #require(!details.application.isOperating && details.application.operationTask == nil)
+                try #require(details.application.undoStack.isEmpty && details.application.ejecting.isEmpty)
+                try #require(try c.files.map { try Data(contentsOf: $0.url) } == contents)
+            } catch {
+                await c.cleanup()
+                throw error
+            }
+            await c.cleanup()
+        }
+    }
+}

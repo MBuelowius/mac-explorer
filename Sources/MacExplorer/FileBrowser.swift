@@ -847,6 +847,8 @@ final class FileBrowser: NSViewController, NSTableViewDataSource, NSTableViewDel
         }
         collection.prepareContext = { [weak self] index in
             guard let self else { return }
+            self.preparingContext = true
+            defer { self.preparingContext = false }
             if let index, !self.collection.selectionIndexPaths.contains(index) { self.collection.selectionIndexPaths = [index] }
             else if index == nil { self.collection.selectionIndexPaths = [] }
             self.updateIconSelection()
