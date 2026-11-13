@@ -1078,7 +1078,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
         inspector.update([])
         filePreview.updateSelection([])
         quickLookURLs = []
-        quickLookPanelAccess.existing()?.orderOut(nil)
+        if let panel = quickLookPanelAccess.existing(), panel.currentController as AnyObject? === self {
+            panel.orderOut(nil)
+        }
     }
 
     private func synchronizeInspectorSelection() {
@@ -1177,7 +1179,9 @@ final class ExplorerWindow: NSWindowController, NSWindowDelegate,
             }
         }
         if quickLookURLs.contains(where: { $0.isWithin(url) }) {
-            quickLookPanelAccess.create()?.orderOut(nil)
+            if let panel = quickLookPanelAccess.existing(), panel.currentController as AnyObject? === self {
+                panel.orderOut(nil)
+            }
             quickLookURLs = []
         }
     }
