@@ -58,6 +58,26 @@ enum AppLifecycleHelper {
         ioc.register(ILocalizationService.self, LocalizationService())
         ioc.register(IAppThemeModeService.self, factory: { AppThemeModeService(settings: appearanceSettings) })
         ioc.register(IResourcesService.self, ResourcesService(appearance: appearanceSettings, general: generalSettings))
+        let multiPanes = MultiPanesContext()
+        ioc.register(IMultiPanesContext.self, multiPanes)
+        ioc.register(IWindowContext.self, WindowContext(settingsFileURL: directory.appending(path: "user_settings.json")))
+        ioc.register(IMultitaskingContext.self, MultitaskingContext())
+        ioc.register(IContentPageContext.self, ContentPageContext(context: multiPanes, ioc: ioc))
+        ioc.register(IDisplayPageContext.self, DisplayPageContext(
+            context: multiPanes, settings: ioc.getRequiredService(ILayoutSettingsService.self)
+        ))
+        ioc.register(IHomePageContext.self, factory: { [unowned ioc] in
+            HomePageContext(homeFolder: ioc.getRequiredService(IHomeFolder.self))
+        })
+        ioc.register(IShelfContext.self, ShelfContext())
+        ioc.register(ISidebarContext.self, factory: { [unowned ioc] in
+            SidebarContext(quickAccess: ioc.getRequiredService(IQuickAccessService.self))
+        })
+        ioc.register(ITagsContext.self, TagsContext())
+        ioc.register(ICommandManager.self, factory: { [unowned ioc] in CommandManager(ioc: ioc) })
+        ioc.register(IModifiableCommandManager.self, factory: { [unowned ioc] in
+            ModifiableCommandManager(commands: ioc.getRequiredService(ICommandManager.self))
+        })
         return ioc
     }
 }

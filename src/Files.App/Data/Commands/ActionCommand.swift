@@ -1,0 +1,43 @@
+// Copyright (c) Files Community
+// Licensed under the MIT License.
+
+import Observation
+
+@MainActor
+@Observable
+final class ActionCommand: IRichCommand {
+    let code: CommandCodes
+    let action: any IAction
+    let defaultHotKeys: HotKeyCollection
+
+    var hotKeys: HotKeyCollection { didSet { isCustomHotKeys = true } }
+    private(set) var isCustomHotKeys = false
+
+    var label: String { action.label }
+    var extendedLabel: String { action.extendedLabel }
+    var description: String { action.description }
+    var glyph: RichGlyph { action.glyph }
+    var accessKey: String { action.accessKey }
+    var automationId: String { action.automationId }
+    var category: ActionCategory { action.category }
+    var isToggle: Bool { action is any IToggleAction }
+    var isOn: Bool { (action as? any IToggleAction)?.isOn == true }
+    var isExecutable: Bool { action.isExecutable }
+    var isAccessibleGlobally: Bool { action.isAccessibleGlobally }
+
+    init(_ code: CommandCodes, _ action: any IAction) {
+        self.code = code
+        self.action = action
+        defaultHotKeys = HotKeyCollection(action.hotKey, action.secondHotKey, action.thirdHotKey, action.mediaHotKey)
+        hotKeys = defaultHotKeys
+    }
+
+    func executeAsync(_ parameter: Any? = nil) async throws {
+        if isExecutable { try await action.executeAsync(parameter) }
+    }
+
+    func applyKeyBindings(_ bindings: HotKeyCollection, isCustom: Bool) {
+        hotKeys = bindings
+        isCustomHotKeys = isCustom
+    }
+}
