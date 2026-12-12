@@ -5,15 +5,19 @@ let package = Package(
     name: "MacExplorer",
     defaultLocalization: "en",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "MacExplorer", targets: ["FilesApp"])],
+    products: [
+        .executable(name: "MacExplorer", targets: ["FilesApp"]),
+        .library(name: "FilesStorage", targets: ["FilesStorage"])
+    ],
     targets: [
         .executableTarget(
             name: "FilesApp",
-            dependencies: ["FilesAppControls"],
+            dependencies: ["FilesAppControls", "FilesStorage"],
             path: "src/Files.App",
             resources: [.process("Strings")]
         ),
         .target(name: "FilesAppControls", path: "src/Files.App.Controls"),
+        .target(name: "FilesStorage", path: "src/Files.Storage"),
         .testTarget(
             name: "FilesAppTests",
             dependencies: ["FilesApp"],
