@@ -27,6 +27,13 @@ final class Ioc {
         return services[key] as? Service
     }
 
+    func getCommandService<Service>(_ type: Service.Type) throws -> Service {
+        guard let service = getService(type) else {
+            throw CommandServiceUnavailable(service: String(describing: type))
+        }
+        return service
+    }
+
     func getRequiredService<Service>(_ type: Service.Type) -> Service {
         guard let service = getService(type) else {
             preconditionFailure("Service not registered: \(type)")

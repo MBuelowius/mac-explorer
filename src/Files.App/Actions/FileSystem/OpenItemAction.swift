@@ -1,0 +1,103 @@
+// Copyright (c) Files Community
+// Licensed under the MIT License.
+
+import AppKit
+
+struct OpenItemAction: IAction {
+    unowned let ioc: Ioc
+
+    private var content: any IContentPageContext { ioc.getRequiredService(IContentPageContext.self) }
+
+    private var folders: any IFoldersSettingsService { ioc.getRequiredService(IFoldersSettingsService.self) }
+
+    private var tabs: any IMultitaskingContext { ioc.getRequiredService(IMultitaskingContext.self) }
+
+    var label: String { "Open".getLocalizedResource() }
+
+    var description: String { "OpenItemDescription".getLocalizedFormatResource(content.selectedItems.count) }
+
+    var category: ActionCategory { .open }
+
+    var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.OpenFile") }
+
+    var hotKey: HotKey { HotKey(.o, .ctrl) }
+
+    var isExecutable: Bool {
+        content.shellPage != nil && content.hasSelection
+    }
+
+    static func openFile(_ path: String) throws {
+        let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(string: path)
+        guard let url, NSWorkspace.shared.open(url) else { throw CocoaError(.fileReadUnknown) }
+    }
+
+    // macOS: WinUI item navigation and Launcher -> the active pane, tab controller and NSWorkspace.
+    func executeAsync(_ parameter: Any?) async throws {
+        guard let page = content.shellPage else { return }
+        let items = content.selectedItems
+        for item in items {
+            let targetPath = (item as? any IShortcutItem)?.targetPath
+            let path = try targetPath ?? item.getRequiredPath()
+            if item.isFolder && !item.isPackage {
+                if folders.openFoldersInNewTab, let tabBar = tabs.control {
+                    await tabBar.addNewTab(path, select: false)
+                } else {
+                    page.navigateToPath(path)
+                }
+            } else {
+                try Self.openFile(path)
+            }
+        }
+    }
+}
+
+struct OpenParentFolderAction: IAction {
+    unowned let ioc: Ioc
+
+    private var content: any IContentPageContext { ioc.getRequiredService(IContentPageContext.self) }
+
+    var label: String { "BaseLayoutItemContextFlyoutOpenParentFolderText".getLocalizedResource() }
+
+    var description: String { "OpenParentFolderDescription".getLocalizedResource() }
+
+    var category: ActionCategory { .open }
+
+    var glyph: RichGlyph { RichGlyph("\u{E197}") }
+
+    var isExecutable: Bool {
+        content.shellPage != nil && content.hasSelection && content.pageType == .searchResults
+    }
+
+    // macOS: WinUI navigation arguments with selected paths -> shell navigation and selection.
+    func executeAsync(_ parameter: Any?) async throws {
+        guard let page = content.shellPage, let path = content.selectedItem?.itemPath else { return }
+        page.navigateToPath(URL(fileURLWithPath: path).deletingLastPathComponent().path)
+        await page.selectItem(path)
+    }
+}
+
+struct OpenItemWithApplicationPickerAction: IAction {
+    unowned let ioc: Ioc
+
+    private var content: any IContentPageContext { ioc.getRequiredService(IContentPageContext.self) }
+
+    var label: String { "OpenWith".getLocalizedResource() }
+
+    var description: String { "OpenItemWithApplicationPickerDescription".getLocalizedFormatResource(content.selectedItems.count) }
+
+    var category: ActionCategory { .open }
+
+    var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.OpenWith") }
+
+    var isExecutable: Bool {
+        content.pageType != .recycleBin && content.selectedItem.map {
+            (!$0.isFolder && !$0.isShortcut && (!$0.isExecutable || $0.isScriptFile)) || ($0.isFolder && $0.isArchive)
+        } == true
+    }
+
+    func executeAsync(_ parameter: Any?) async throws {
+        guard let path = content.selectedItem?.itemPath else { return }
+        let service = try ioc.getCommandService(NavigationHelpers.self)
+        try await service.openSelectedItemsAsync([path], withApplicationPicker: true)
+    }
+}

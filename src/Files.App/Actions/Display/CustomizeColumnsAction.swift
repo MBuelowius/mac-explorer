@@ -1,0 +1,24 @@
+// Copyright (c) Files Community
+// SPDX-License-Identifier: MPL-2.0
+
+struct CustomizeColumnsAction: IAction {
+    unowned let ioc: Ioc
+
+    private var content: any IContentPageContext { ioc.getRequiredService(IContentPageContext.self) }
+
+    var label: String { "CustomizeColumns".getLocalizedResource() }
+
+    var description: String { "CustomizeColumnsDescription".getLocalizedResource() }
+
+    var category: ActionCategory { .layout }
+
+    var isExecutable: Bool {
+        content.shellPage?.pageLayoutType == .details
+    }
+
+    func executeAsync(_ parameter: Any?) async throws {
+        guard let page = content.shellPage else { return }
+        let service = try ioc.getCommandService(DetailsLayoutPage.self)
+        try await service.customizeColumnsAsync(page)
+    }
+}

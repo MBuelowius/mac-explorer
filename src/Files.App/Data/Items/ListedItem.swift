@@ -3,6 +3,7 @@
 
 import AppKit
 import FilesStorage
+import FilesShared
 import Observation
 
 @MainActor
@@ -91,6 +92,8 @@ class ListedItem: IListedItem, IGroupableItem {
     var hasTags: Bool { !fileTags.isEmpty }
 
     var isFolder: Bool { primaryItemAttribute == .folder }
+    var isArchive: Bool { FileExtensionHelpers.isZipFile(fileExtension ?? itemPath) }
+    var isScriptFile: Bool { FileExtensionHelpers.isScriptFile(fileExtension ?? itemPath) }
     var isRecycleBinItem: Bool { self is RecycleBinItem }
     var isShortcut: Bool { self is any IShortcutItem }
     var isLinkItem: Bool { (self as? any IShortcutItem)?.isUrl == true }
