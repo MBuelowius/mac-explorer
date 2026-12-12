@@ -1,7 +1,7 @@
 // Copyright (c) Files Community
 // SPDX-License-Identifier: MPL-2.0
 
-enum SortOption: Int, Codable {
+enum SortOption: Int, Codable, Sendable {
     case name = 0
     case dateModified = 1
     case dateCreated = 2
