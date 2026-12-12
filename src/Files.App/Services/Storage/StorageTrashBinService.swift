@@ -77,7 +77,8 @@ final class StorageTrashBinService: IStorageTrashBinService {
             throw CocoaError(.fileWriteUnsupportedScheme, userInfo: [NSURLErrorKey: url])
         }
         try Task.checkCancellation()
-        try updateOrigins { $0[identity] = Origin(path: url.path, dateDeleted: .now) }
+        let origin = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent).path
+        try updateOrigins { $0[identity] = Origin(path: origin, dateDeleted: .now) }
         let trashed: URL
         do {
             trashed = try await Self.moveToTrash(url)
@@ -224,6 +225,12 @@ final class StorageTrashBinService: IStorageTrashBinService {
     private static func restore(_ item: URL, from trash: URL, to destination: URL, identity: String) async throws {
         try requireTrashDirectory(trash)
         guard Self.identity(of: item) == identity else { throw CocoaError(.fileNoSuchFile) }
-        try FileManager.default.moveItem(at: item, to: destination)
+        // Refuse a symlink anywhere in the destination's parent path, so a swapped shared folder can't redirect the restore.
+        let parent = open(destination.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY)
+        guard parent >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        defer { close(parent) }
+        guard renameatx_np(AT_FDCWD, item.path, parent, destination.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
     }
 }
