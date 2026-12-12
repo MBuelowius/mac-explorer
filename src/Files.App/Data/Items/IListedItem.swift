@@ -21,6 +21,8 @@ protocol IListedItem: AnyObject {
     var fileSize: String? { get }
     var fileSizeBytes: Int64 { get set }
     var fileTags: [String] { get set }
+    var fileTagsUI: [TagViewModel]? { get }
+    var isPinned: Bool { get }
     var fileImage: NSImage? { get set }
     var folderRelativeId: String? { get set }
     var itemFile: (any BaseStorageFile)? { get set }

@@ -39,8 +39,10 @@ final class DriveItem: ExpandableSidebarItemBase, INavigationControlItem, IFolde
     private(set) var maxSpace: Int64 = 0
     private(set) var freeSpace: Int64 = 0
     private(set) var filesystem = ""
+    override var expansionPath: String? { path }
     var text: String { name }
     var section: SectionType { isNetwork ? .network : .drives }
+    var isPinned: Bool { Ioc.default.getService(IQuickAccessService.self)?.isItemPinned(id) == true }
     var isRemovable: Bool { type == .removable || type == .cdRom }
     var isNetwork: Bool { type == .network }
     var maxSpaceText: String { ByteCountFormatter.string(fromByteCount: maxSpace, countStyle: .file) }
@@ -83,6 +85,14 @@ final class DriveItem: ExpandableSidebarItemBase, INavigationControlItem, IFolde
 
     func updatePropertiesAsync() async throws {
         apply(try await Self.volumeProperties(URL(fileURLWithPath: id, isDirectory: true)))
+    }
+
+    func updateFrom(_ updated: DriveItem) {
+        deviceID = updated.deviceID
+        type = updated.type
+        filesystem = updated.filesystem
+        maxSpace = updated.maxSpace
+        freeSpace = updated.freeSpace
     }
 
     func loadThumbnailAsync() async throws {

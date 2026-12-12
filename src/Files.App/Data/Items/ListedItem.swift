@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesStorage
 import Observation
 
 @MainActor
@@ -52,13 +53,36 @@ class ListedItem: IListedItem, IGroupableItem {
         self.folderRelativeId = folderRelativeId
     }
 
-    var name: String? { itemNameRaw }
+    var name: String? {
+        guard let itemNameRaw, !isFolder,
+              Ioc.default.getService(IFoldersSettingsService.self)?.showFileExtensions == false else { return itemNameRaw }
+        let withoutExtension = (itemNameRaw as NSString).deletingPathExtension
+        return withoutExtension.isEmpty ? itemNameRaw : withoutExtension
+    }
 
-    // macOS: WinRT date and byte-size labels -> localized Foundation formatting.
-    var itemDateModified: String? { itemDateModifiedReal?.formatted(date: .abbreviated, time: .shortened) }
-    var itemDateCreated: String? { itemDateCreatedReal?.formatted(date: .abbreviated, time: .shortened) }
-    var itemDateAccessed: String? { itemDateAccessedReal?.formatted(date: .abbreviated, time: .shortened) }
-    var fileSize: String? { isSizeKnown ? ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file) : nil }
+    var isPinned: Bool {
+        guard let itemPath else { return false }
+        return Ioc.default.getService(IQuickAccessService.self)?.isItemPinned(itemPath) == true
+    }
+
+    var fileTagsUI: [TagViewModel]? {
+        Ioc.default.getService(IFileTagsSettingsService.self)?.getTagsByIds(fileTags)
+    }
+
+    private static let defaultDateFormatter = SystemDateTimeFormatter()
+    var dateTimeFormatter: any IDateTimeFormatter {
+        Ioc.default.getService(IDateTimeFormatter.self) ?? Self.defaultDateFormatter
+    }
+
+    // macOS: WinRT date and byte-size labels -> the user date formatter and ByteCountFormatter.
+    var itemDateModified: String? { itemDateModifiedReal.map(dateTimeFormatter.toShortLabel) }
+    var itemDateCreated: String? { itemDateCreatedReal.map(dateTimeFormatter.toShortLabel) }
+    var itemDateAccessed: String? { itemDateAccessedReal.map(dateTimeFormatter.toShortLabel) }
+    var fileSize: String? {
+        guard isSizeKnown else { return nil }
+        let format = Ioc.default.getService(IFoldersSettingsService.self)?.sizeUnitFormat ?? .binaryUnits
+        return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: format == .binaryUnits ? .binary : .decimal)
+    }
     var fileSizeDisplay: String { fileSize ?? "ItemSizeNotCalculated".getLocalizedResource() }
     var showViewSizeButton: Bool { isFolder && !isSizeKnown && !isCalculatingSize }
     var showCalculatingText: Bool { isCalculatingSize }
@@ -80,6 +104,25 @@ class ListedItem: IListedItem, IGroupableItem {
         return FileManager.default.isExecutableFile(atPath: itemPath)
     }
 
+    func setFileTagsAsync(_ uids: [String]) async throws {
+        let path = try getRequiredPath()
+        let storage = Ioc.default.getRequiredService(IStorageService.self)
+        guard let storable = try await storage.tryGetStorableAsync(path) else { throw CocoaError(.fileNoSuchFile) }
+        let tags = Ioc.default.getRequiredService(IFileTagsService.self)
+        try await tags.setFileTagAsync(storable, uids)
+        if itemPath == path { fileTags = try FileTagsHelper.readFileTag(path) }
+    }
+
+    func calculateSize(using provider: any ISizeProvider) async throws {
+        guard isFolder, !isDriveRoot, !isCalculatingSize, let itemPath else { return }
+        isCalculatingSize = true
+        defer { isCalculatingSize = false }
+        let size = try await provider.updateAsync(itemPath)
+        guard self.itemPath == itemPath, let size else { return }
+        fileSizeBytes = size
+        isSizeKnown = true
+    }
+
     func updateContainsFilesFolders() async throws {
         guard isFolder, let itemPath else { return }
         let contains = try await FolderHelpers.checkForFilesFolders(itemPath)
@@ -94,7 +137,7 @@ final class RecycleBinItem: ListedItem {
     var itemDateDeletedReal: Date?
     var itemOriginalPath: String?
 
-    var itemDateDeleted: String? { itemDateDeletedReal?.formatted(date: .abbreviated, time: .shortened) }
+    var itemDateDeleted: String? { itemDateDeletedReal.map(dateTimeFormatter.toShortLabel) }
     var itemOriginalFolder: String? {
         guard let itemOriginalPath, itemOriginalPath.hasPrefix("/") else { return itemOriginalPath }
         return URL(fileURLWithPath: itemOriginalPath).deletingLastPathComponent().path
@@ -144,7 +187,7 @@ class GitItem: ListedItem, IGitItem {
     var gitLastCommitSha: String?
     var gitLastCommitFullSha: String?
 
-    var gitLastCommitDateHumanized: String? { gitLastCommitDate?.formatted(date: .abbreviated, time: .shortened) }
+    var gitLastCommitDateHumanized: String? { gitLastCommitDate.map(dateTimeFormatter.toShortLabel) }
 }
 
 @MainActor

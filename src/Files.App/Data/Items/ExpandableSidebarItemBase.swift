@@ -3,18 +3,31 @@
 
 import Combine
 import FilesStorage
+import FilesShared
 import Foundation
 import Observation
 
 @MainActor
 @Observable
 class ExpandableSidebarItemBase: IExpandableSidebarFolder {
-    var isExpandableFolder = false
+    var expansionPath: String? { nil }
+    var isExpandableFolder = false {
+        didSet {
+            if isExpandableFolder, !oldValue, isExpanded { queueReload() }
+            if !isExpandableFolder, oldValue { stopWatchingSubfoldersAndDescendants() }
+        }
+    }
     var hasUnrealizedChildren = false
     var isLeafWithChildren: Bool { isExpandableFolder }
     var isExpanded = false {
         didSet {
-            if !isExpanded { stopWatchingSubfoldersAndDescendants() }
+            guard isExpanded != oldValue else { return }
+            if isExpanded {
+                observeSettings()
+                queueReload()
+            } else {
+                stopWatchingSubfoldersAndDescendants()
+            }
         }
     }
 
@@ -25,6 +38,40 @@ class ExpandableSidebarItemBase: IExpandableSidebarFolder {
     @ObservationIgnored private var subscription: AnyCancellable?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var settingsChanges: AnyCancellable?
+    @ObservationIgnored private var expansionTask: Task<Void, Never>?
+
+    private func observeSettings() {
+        guard settingsChanges == nil, let settings = Ioc.default.getService(IFoldersSettingsService.self) else { return }
+        settingsChanges = settings.propertyChanged.sink { [weak self] key in
+            guard key == "ShowHiddenItems" || key == "ShowDotFiles", let self else { return }
+            if isExpanded {
+                queueReload()
+            } else {
+                childItems.clear()
+                isLoaded = false
+                hasUnrealizedChildren = isExpandableFolder
+            }
+        }
+    }
+
+    private func queueReload() {
+        guard isExpanded, isExpandableFolder, let path = expansionPath else { return }
+        let settings = Ioc.default.getService(IFoldersSettingsService.self)
+        let showHidden = settings?.showHiddenItems ?? false
+        let showDot = settings?.showDotFiles ?? true
+        expansionTask?.cancel()
+        expansionTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await self?.reloadSubfoldersAsync(path, showHidden: showHidden, showDot: showDot)
+            } catch is CancellationError {
+                return
+            } catch {
+                FileLoggerProvider().createLogger("Sidebar").warning("Could not refresh sidebar subfolders")
+            }
+        }
+    }
 
     // macOS: FileSystemWatcher child events -> vnode invalidation and a fresh directory snapshot.
     func loadSubfoldersAsync(
@@ -79,6 +126,8 @@ class ExpandableSidebarItemBase: IExpandableSidebarFolder {
     }
 
     func stopWatchingSubfoldersAndDescendants() {
+        expansionTask?.cancel()
+        expansionTask = nil
         stopWatchingSubfolders()
         for case let child as ExpandableSidebarItemBase in childItems.items {
             child.stopWatchingSubfoldersAndDescendants()

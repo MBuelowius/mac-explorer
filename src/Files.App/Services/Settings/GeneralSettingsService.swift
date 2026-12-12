@@ -66,6 +66,28 @@ final class GeneralSettingsService: BaseObservableJsonSettings, IGeneralSettings
         set { set(newValue, key: "PreviousArchiveExtractionLocations") }
     }
 
+    // macOS: Windows shell Quick Access pins -> the PinnedFolders key in general settings.
+    var pinnedFolders: [String] {
+        return get(QuickAccessService.defaultPinnedFolders.map(\.path), key: "PinnedFolders")
+    }
+
+    func updatePinnedFolders(_ update: (inout [String]) -> Void) throws {
+        let key = "PinnedFolders"
+        let previous = pinnedFolders
+        var updated = previous
+        guard jsonSettingsDatabase.update({ settings in
+            if let value = settings[key] {
+                updated = try jsonSettingsSerializer.deserializeFromElement([String].self, value)
+            }
+            update(&updated)
+            settings[key] = try jsonSettingsSerializer.serializeToElement(updated)
+        }) else { throw CocoaError(.fileWriteUnknown) }
+        if updated != previous {
+            raiseOnSettingChangedEvent(SettingChangedEventArgs(settingName: key, newValue: updated))
+            onSharedSettingChanged(key)
+        }
+    }
+
     var dateTimeFormat: DateTimeFormats {
         get { get(.application, key: "DateTimeFormat") }
         set { set(newValue, key: "DateTimeFormat") }

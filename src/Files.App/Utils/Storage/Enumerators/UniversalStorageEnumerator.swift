@@ -2,55 +2,91 @@
 // Licensed under the MIT License.
 
 import FilesStorage
+import FilesShared
 import Foundation
 
 @MainActor
 enum UniversalStorageEnumerator {
     static func listEntries(
         _ rootFolder: any BaseStorageFolder,
-        showHidden: Bool = true, showDotFiles: Bool = true, countLimit: Int = -1,
+        showHidden: Bool? = nil, showDotFiles: Bool? = nil, countLimit: Int = -1,
         intermediateAction: (([ListedItem]) async -> Void)? = nil
     ) async throws -> [ListedItem] {
         try Task.checkCancellation()
         guard countLimit != 0 else { return [] }
-        var batch: [ListedItem] = []
-        var batchLimit = 8
-        var count = 0
+        let preferences = Ioc.default.getService(IFoldersSettingsService.self)
+        let showHidden = showHidden ?? preferences?.showHiddenItems ?? true
+        let showDotFiles = showDotFiles ?? preferences?.showDotFiles ?? true
+        let sizeProvider = Ioc.default.getService(ISizeProvider.self)
+        let calculateFolderSizes = preferences?.calculateFolderSizes == true
 
-        func append(_ item: any IStorageItem, makeItem: () -> ListedItem) async {
-            guard (showHidden || !item.attributes.isHidden), (showDotFiles || !item.name.hasPrefix(".")) else { return }
-            batch.append(makeItem())
-            count += 1
-            if let intermediateAction, batch.count == batchLimit {
-                await intermediateAction(batch)
-                batch.removeAll(keepingCapacity: true)
-                batchLimit = 300
-            }
-        }
+        return try await withThrowingTaskGroup(of: Void.self) { @MainActor sizeTasks in
+            var batch: [ListedItem] = []
+            var batchLimit = 8
+            var count = 0
+            var activeSizeTasks = 0
 
-        if let folder = rootFolder.folder {
-            for try await entry in folder.getStorablesAsync() {
-                try Task.checkCancellation()
-                if let folder = entry as? MacOSFolder {
-                    await append(SystemStorageFolder(folder)) { MacOSStorageEnumerator.getFolder(folder) }
-                } else if let file = entry as? MacOSFile {
-                    await append(NativeStorageFile(file)) { MacOSStorageEnumerator.getFile(file) }
-                }
-                if countLimit >= 0 && count >= countLimit { break }
-            }
-        } else {
-            for item in try await rootFolder.getItemsAsync(startIndex: 0, maxItemsToRetrieve: .max) {
-                try Task.checkCancellation()
+            @MainActor func append(_ item: any IStorageItem) async throws {
+                guard (showHidden || !item.attributes.isHidden), (showDotFiles || !item.name.hasPrefix(".")) else { return }
+                let listed: ListedItem
                 if let folder = item as? any BaseStorageFolder {
-                    await append(folder) { addFolderAsync(folder) }
+                    listed = addFolderAsync(folder)
                 } else if let file = item as? any BaseStorageFile {
-                    await append(file) { addFileAsync(file) }
+                    listed = addFileAsync(file)
+                } else {
+                    return
                 }
-                if countLimit >= 0 && count >= countLimit { break }
+
+                batch.append(listed)
+                count += 1
+                if let path = listed.itemPath, listed.isFolder, !listed.isDriveRoot, item.storable != nil, let sizeProvider {
+                    if let size = sizeProvider.tryGetSize(path) {
+                        listed.fileSizeBytes = size
+                        listed.isSizeKnown = true
+                    }
+                    if calculateFolderSizes {
+                        if activeSizeTasks >= 8 {
+                            _ = try await sizeTasks.next()
+                            activeSizeTasks -= 1
+                        }
+                        sizeTasks.addTask {
+                            do { try await listed.calculateSize(using: sizeProvider) }
+                            catch is CancellationError { throw CancellationError() }
+                            catch {
+                                FileLoggerProvider().createLogger("Storage").warning("Could not calculate a folder size")
+                            }
+                        }
+                        activeSizeTasks += 1
+                    }
+                }
+                if let intermediateAction, batch.count == batchLimit {
+                    await intermediateAction(batch)
+                    batch.removeAll(keepingCapacity: true)
+                    batchLimit = 300
+                }
             }
+
+            if let folder = rootFolder.folder {
+                for try await entry in folder.getStorablesAsync() {
+                    try Task.checkCancellation()
+                    if let folder = entry as? MacOSFolder {
+                        try await append(SystemStorageFolder(folder))
+                    } else if let file = entry as? MacOSFile {
+                        try await append(NativeStorageFile(file))
+                    }
+                    if countLimit >= 0 && count >= countLimit { break }
+                }
+            } else {
+                for item in try await rootFolder.getItemsAsync(startIndex: 0, maxItemsToRetrieve: .max) {
+                    try Task.checkCancellation()
+                    try await append(item)
+                    if countLimit >= 0 && count >= countLimit { break }
+                }
+            }
+            try await sizeTasks.waitForAll()
+            try Task.checkCancellation()
+            return batch
         }
-        try Task.checkCancellation()
-        return batch
     }
 
     static func addFolderAsync(_ folder: any BaseStorageFolder) -> ListedItem {
@@ -67,7 +103,14 @@ enum UniversalStorageEnumerator {
     private static func makeListedItem(_ item: any IStorageItem) -> ListedItem {
         let attributes = item.attributes
         let result: ListedItem
-        if attributes.isAlias || attributes.isSymbolicLink {
+        if let trash = Ioc.default.getService(IStorageTrashBinService.self),
+           !item.path.isEmpty, trash.isUnderTrashBin(item.path) {
+            let recycled = RecycleBinItem(folderRelativeId: item.folderRelativeId)
+            let url = URL(fileURLWithPath: item.path)
+            recycled.itemOriginalPath = trash.originalPath(for: url)
+            recycled.itemDateDeletedReal = trash.dateDeleted(for: url)
+            result = recycled
+        } else if attributes.isAlias || attributes.isSymbolicLink {
             let shortcut = ShortcutItem(folderRelativeId: item.folderRelativeId)
             shortcut.targetPath = item.storable?.targetPath
             result = shortcut
@@ -81,7 +124,11 @@ enum UniversalStorageEnumerator {
         result.isAlias = attributes.isAlias
         result.isSymbolicLink = attributes.isSymbolicLink
         result.isDriveRoot = attributes.isVolume
-        result.fileTags = attributes.tags
+        if item.storable != nil {
+            result.fileTags = (try? FileTagsHelper.readFileTag(item.path)) ?? []
+        }
+        let preferences = Ioc.default.getService(IFoldersSettingsService.self)
+        result.needsDelayedThumbnailLoad = !attributes.isDirectory && (preferences?.showThumbnails ?? true)
         result.opacity = attributes.isHidden ? 0.4 : 1
         result.itemNameRaw = attributes.isDirectory ? item.displayName : item.name
         result.itemPath = item.path.isEmpty ? nil : item.path
@@ -89,8 +136,10 @@ enum UniversalStorageEnumerator {
         result.itemDateModifiedReal = properties.dateModified
         result.itemDateCreatedReal = properties.dateCreated
         result.itemDateAccessedReal = properties.dateAccessed
-        result.fileSizeBytes = properties.size ?? 0
-        result.isSizeKnown = properties.size != nil
+        if !attributes.isDirectory, let size = properties.size {
+            result.fileSizeBytes = size
+            result.isSizeKnown = true
+        }
         return result
     }
 }

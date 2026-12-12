@@ -19,6 +19,8 @@ protocol IGeneralSettingsService: IBaseSettingsService, Observable {
     var pathHistoryList: [String]? { get set }
     var previousSearchQueriesList: [String]? { get set }
     var previousArchiveExtractionLocations: [String]? { get set }
+    var pinnedFolders: [String] { get }
+    func updatePinnedFolders(_ update: (inout [String]) -> Void) throws
     var dateTimeFormat: DateTimeFormats { get set }
     var alwaysOpenDualPaneInNewTab: Bool { get set }
     var alwaysSwitchToNewlyOpenedTab: Bool { get set }

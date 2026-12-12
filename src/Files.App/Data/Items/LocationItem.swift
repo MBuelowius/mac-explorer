@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 import AppKit
+import Combine
+import FilesShared
 import Observation
 
 @MainActor
@@ -20,6 +22,11 @@ class LocationItem: ExpandableSidebarItemBase, INavigationControlItem {
     var menuOptions: ContextMenuOptions?
     var isHeader = false
     var toolTip: String?
+    override var expansionPath: String? { path }
+    var isPinned: Bool {
+        guard let path else { return false }
+        return Ioc.default.getService(IQuickAccessService.self)?.isItemPinned(path) == true
+    }
 
     var children: BulkConcurrentObservableCollection<any INavigationControlItem>? {
         isExpandableFolder || !childItems.items.isEmpty ? childItems : nil
@@ -43,5 +50,39 @@ class LocationItem: ExpandableSidebarItemBase, INavigationControlItem {
         item.icon = sharedIcon
         item.menuOptions = ContextMenuOptions(isLocationItem: true, showProperties: true)
         return item
+    }
+}
+
+@MainActor
+@Observable
+final class RecycleBinLocationItem: LocationItem {
+    private(set) var spaceUsed: Int64?
+    private let trash: any IStorageTrashBinService
+    @ObservationIgnored private var subscription: AnyCancellable?
+    @ObservationIgnored private var refresh: Task<Void, Never>?
+
+    init(trash: any IStorageTrashBinService = Ioc.default.getRequiredService(IStorageTrashBinService.self)) {
+        self.trash = trash
+        // macOS: the Recycle Bin shell location -> the home-volume Trash directory.
+        let title = "MacOS.Trash".getLocalizedResource()
+        super.init(text: title, path: trash.trashURL.path, section: .pinned)
+        isExpandableFolder = false
+        isDefaultLocation = true
+        icon = NSImage(systemSymbolName: "trash", accessibilityDescription: title)
+        menuOptions = ContextMenuOptions(isLocationItem: true, showEmptyRecycleBin: true)
+        subscription = trash.stateChanged.sink { [weak self] in self?.refreshSpaceUsed() }
+        do { try trash.startWatching() }
+        catch { FileLoggerProvider().createLogger("Trash").warning("Could not watch the home Trash") }
+        refreshSpaceUsed()
+    }
+
+    private func refreshSpaceUsed() {
+        refresh?.cancel()
+        refresh = Task { [weak self, trash] in
+            let size = try? await trash.getSizeAsync()
+            guard !Task.isCancelled, let self else { return }
+            spaceUsed = size
+            toolTip = size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        }
     }
 }

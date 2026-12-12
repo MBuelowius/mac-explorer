@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import FilesStorage
 import Foundation
 
 @MainActor
@@ -14,16 +15,49 @@ enum AppLifecycleHelper {
         let context = userSettings.getSharingContext()
 
         ioc.register(IUserSettingsService.self, userSettings)
-        ioc.register(IAppearanceSettingsService.self, AppearanceSettingsService(sharingContext: context))
-        ioc.register(IGeneralSettingsService.self, GeneralSettingsService(sharingContext: context))
-        ioc.register(IFoldersSettingsService.self, FoldersSettingsService(sharingContext: context))
+        let appearanceSettings = AppearanceSettingsService(sharingContext: context)
+        let generalSettings = GeneralSettingsService(sharingContext: context)
+        let foldersSettings = FoldersSettingsService(sharingContext: context)
+        let fileTagsSettings = FileTagsSettingsService(directory: directory)
+        ioc.register(IAppearanceSettingsService.self, appearanceSettings)
+        ioc.register(IGeneralSettingsService.self, generalSettings)
+        ioc.register(IFoldersSettingsService.self, foldersSettings)
         ioc.register(IDevToolsSettingsService.self, DevToolsSettingsService(sharingContext: context))
         ioc.register(IApplicationSettingsService.self, ApplicationSettingsService(sharingContext: context))
         ioc.register(IInfoPaneSettingsService.self, InfoPaneSettingsService(sharingContext: context))
         ioc.register(ILayoutSettingsService.self, LayoutSettingsService(sharingContext: context))
         ioc.register(IAppSettingsService.self, AppSettingsService(sharingContext: context))
         ioc.register(IActionsSettingsService.self, ActionsSettingsService(sharingContext: context))
-        ioc.register(IFileTagsSettingsService.self, FileTagsSettingsService(directory: directory))
+        ioc.register(IFileTagsSettingsService.self, fileTagsSettings)
+
+        let storage = MacOSStorageService()
+        let trash = StorageTrashBinService(directory: directory)
+        let removableDrives = RemovableDrivesService()
+        let dateFormatters = DateTimeFormatterFactory()
+        let sizes = UserSizeProvider(settings: foldersSettings)
+        ioc.register(IStorageService.self, storage)
+        ioc.register(IQuickAccessService.self, factory: { QuickAccessService(settings: generalSettings) })
+        ioc.register(QuickAccessManager.self, factory: { [unowned ioc] in
+            QuickAccessManager(quickAccessService: ioc.getRequiredService(IQuickAccessService.self))
+        })
+        ioc.register(IHomeFolder.self, factory: { [unowned ioc] in
+            let quickAccess = ioc.getRequiredService(IQuickAccessService.self)
+            return HomeFolder { await quickAccess.getPinnedFoldersAsync() }
+        })
+        ioc.register(IStorageTrashBinService.self, trash)
+        ioc.register(RecycleBinLocationItem.self, factory: { RecycleBinLocationItem(trash: trash) })
+        ioc.register(IRemovableDrivesService.self, removableDrives)
+        ioc.register(INetworkService.self, NetworkService(watcher: removableDrives.createWatcher()))
+        ioc.register(DrivesViewModel.self, DrivesViewModel(removableDrivesService: removableDrives, folderSizeProvider: sizes))
+        ioc.register(IDateTimeFormatterFactory.self, dateFormatters)
+        ioc.register(IDateTimeFormatter.self, factory: { UserDateTimeFormatter(settings: generalSettings, factory: dateFormatters) })
+        ioc.register(ISizeProvider.self, sizes)
+        ioc.register(IFileTagsService.self, FileTagsService(settings: fileTagsSettings, storage: storage, trash: trash, directory: directory))
+        ioc.register(FileTagsManager.self, FileTagsManager(settings: fileTagsSettings))
+        ioc.register(IThreadingService.self, ThreadingService())
+        ioc.register(ILocalizationService.self, LocalizationService())
+        ioc.register(IAppThemeModeService.self, factory: { AppThemeModeService(settings: appearanceSettings) })
+        ioc.register(IResourcesService.self, ResourcesService(appearance: appearanceSettings, general: generalSettings))
         return ioc
     }
 }

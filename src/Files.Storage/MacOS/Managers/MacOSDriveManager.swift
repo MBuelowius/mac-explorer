@@ -40,14 +40,19 @@ public final class MacOSDriveManager {
     public func stop() { subscriptions = [] }
 
     @concurrent
-    public static func mountedVolumeURLs() async throws -> [URL] {
+    public static func mountedVolumeURLs(network: Bool? = nil) async throws -> [URL] {
         try Task.checkCancellation()
         let volumes = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: [.volumeLocalizedNameKey, .volumeIsLocalKey],
             options: [.skipHiddenVolumes]
         ) ?? []
         try Task.checkCancellation()
-        return volumes
+        guard let network else { return volumes }
+        return try volumes.filter { url in
+            try Task.checkCancellation()
+            let local = try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal
+            return local == !network
+        }
     }
 
     private nonisolated static func deviceEvent(_ notification: Notification) -> DeviceEventArgs? {

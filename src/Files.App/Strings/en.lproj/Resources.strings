@@ -1556,3 +1556,4 @@
 "MacOS.Minimize" = "Minimize";
 "MacOS.QuitApplication" = "Quit %@";
 "MacOS.Zoom" = "Zoom";
+"MacOS.Trash" = "Trash";

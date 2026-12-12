@@ -8,7 +8,7 @@ import Foundation
 @MainActor
 enum MacOSStorageEnumerator {
     static func listEntries(
-        _ path: String, showHidden: Bool = true, showDotFiles: Bool = true, countLimit: Int = -1,
+        _ path: String, showHidden: Bool? = nil, showDotFiles: Bool? = nil, countLimit: Int = -1,
         intermediateAction: (([ListedItem]) async -> Void)? = nil
     ) async throws -> [ListedItem] {
         let root = try await SystemStorageFolder.fromPathAsync(path)

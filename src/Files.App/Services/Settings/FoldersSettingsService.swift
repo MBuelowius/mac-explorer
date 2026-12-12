@@ -2,9 +2,23 @@
 // Licensed under the MIT License.
 
 import Foundation
+import Observation
 
 @MainActor
 final class FoldersSettingsService: BaseObservableJsonSettings, IFoldersSettingsService {
+    private let observation = ObservationRegistrar()
+
+    override func onSharedSettingChanged(_ name: String) {
+        switch name {
+        case "ShowFileExtensions":
+            observation.withMutation(of: self, keyPath: \.showFileExtensions) {}
+        case "SizeUnitFormat":
+            observation.withMutation(of: self, keyPath: \.sizeUnitFormat) {}
+        default: break
+        }
+        super.onSharedSettingChanged(name)
+    }
+
     override init(sharingContext: any ISettingsSharingContext) {
         super.init(sharingContext: sharingContext)
         migrateLegacySingleClickSettings()
@@ -63,7 +77,10 @@ final class FoldersSettingsService: BaseObservableJsonSettings, IFoldersSettings
     }
 
     var showFileExtensions: Bool {
-        get { get(true, key: "ShowFileExtensions") }
+        get {
+            observation.access(self, keyPath: \.showFileExtensions)
+            return get(true, key: "ShowFileExtensions")
+        }
         set { set(newValue, key: "ShowFileExtensions") }
     }
 
@@ -98,7 +115,10 @@ final class FoldersSettingsService: BaseObservableJsonSettings, IFoldersSettings
     }
 
     var sizeUnitFormat: SizeUnitTypes {
-        get { get(.binaryUnits, key: "SizeUnitFormat") }
+        get {
+            observation.access(self, keyPath: \.sizeUnitFormat)
+            return get(.binaryUnits, key: "SizeUnitFormat")
+        }
         set { set(newValue, key: "SizeUnitFormat") }
     }
 

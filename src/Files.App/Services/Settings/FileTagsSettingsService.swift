@@ -4,9 +4,11 @@
 import Combine
 import FilesShared
 import Foundation
+import Observation
 
 @MainActor
-final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService {
+final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService, Observable {
+    private let observation = ObservationRegistrar()
     let onSettingImportedEvent = PassthroughSubject<Void, Never>()
     let onTagsUpdated = PassthroughSubject<Void, Never>()
 
@@ -26,6 +28,7 @@ final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService 
 
     var fileTagList: [TagViewModel] {
         get {
+            observation.access(self, keyPath: \.fileTagList)
             let tags = get(Self.defaultFileTags, key: "FileTagList").filter { $0.name != nil }
             for tag in tags {
                 // macOS: Windows.UI.Color.ToString -> uppercase ARGB hex stored with the original JSON field.
@@ -45,7 +48,10 @@ final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService 
     }
 
     override func onSharedSettingChanged(_ name: String) {
-        if name == "FileTagList" { onTagsUpdated.send(()) }
+        if name == "FileTagList" {
+            observation.withMutation(of: self, keyPath: \.fileTagList) {}
+            onTagsUpdated.send(())
+        }
     }
 
     func getTagById(_ uid: String) -> TagViewModel? {

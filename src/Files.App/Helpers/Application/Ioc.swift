@@ -7,15 +7,28 @@ final class Ioc {
     static let `default` = Ioc()
 
     private var services: [ObjectIdentifier: Any] = [:]
+    private var factories: [ObjectIdentifier: @MainActor () -> Any] = [:]
 
     func register<Service>(_ type: Service.Type, _ instance: Service) {
         let key = ObjectIdentifier(type)
-        precondition(services[key] == nil, "Service already registered: \(type)")
+        precondition(services[key] == nil && factories[key] == nil, "Service already registered: \(type)")
         services[key] = instance
     }
 
+    func register<Service>(_ type: Service.Type, factory: @escaping @MainActor () -> Service) {
+        let key = ObjectIdentifier(type)
+        precondition(services[key] == nil && factories[key] == nil, "Service already registered: \(type)")
+        factories[key] = factory
+    }
+
+    func getService<Service>(_ type: Service.Type) -> Service? {
+        let key = ObjectIdentifier(type)
+        if let factory = factories.removeValue(forKey: key) { services[key] = factory() }
+        return services[key] as? Service
+    }
+
     func getRequiredService<Service>(_ type: Service.Type) -> Service {
-        guard let service = services[ObjectIdentifier(type)] as? Service else {
+        guard let service = getService(type) else {
             preconditionFailure("Service not registered: \(type)")
         }
         return service

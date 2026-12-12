@@ -9,7 +9,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let applicationName = "MacOS.ApplicationName".getLocalizedResource()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AppLifecycleHelper.configureHost()
+        let host = AppLifecycleHelper.configureHost()
+        _ = host.getRequiredService(IAppThemeModeService.self)
         // macOS: OnLaunched creates and activates the WinUI window -> the AppKit delegate installs menus and opens the first window.
         installMenu(in: NSApplication.shared)
         newWindow(nil)
@@ -224,7 +225,7 @@ extension App {
     }
 }
 
-private extension NSColor {
+extension NSColor {
     convenience init(argb: UInt32) {
         self.init(
             srgbRed: CGFloat((argb >> 16) & 0xFF) / 255,
