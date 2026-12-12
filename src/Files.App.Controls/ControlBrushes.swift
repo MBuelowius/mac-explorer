@@ -15,13 +15,7 @@ extension NSAppearance {
     func filesColor(_ light: UInt32, _ dark: UInt32, contrast: NSColor) -> NSColor {
         // macOS: WinUI HighContrast brush aliases -> AppKit accessibility appearances and semantic colors.
         if filesHighContrast { return contrast }
-        let argb = filesAppearance == .darkAqua ? dark : light
-        return NSColor(
-            srgbRed: CGFloat((argb >> 16) & 255) / 255,
-            green: CGFloat((argb >> 8) & 255) / 255,
-            blue: CGFloat(argb & 255) / 255,
-            alpha: CGFloat((argb >> 24) & 255) / 255
-        )
+        return NSColor(argb: filesAppearance == .darkAqua ? dark : light)
     }
 
     var filesPointerOver: NSColor {
@@ -30,5 +24,17 @@ extension NSAppearance {
 
     var filesPressed: NSColor {
         filesColor(0x06000000, 0x0AFFFFFF, contrast: .selectedContentBackgroundColor)
+    }
+}
+
+
+public extension NSColor {
+    convenience init(argb: UInt32) {
+        self.init(
+            srgbRed: CGFloat((argb >> 16) & 0xFF) / 255,
+            green: CGFloat((argb >> 8) & 0xFF) / 255,
+            blue: CGFloat(argb & 0xFF) / 255,
+            alpha: CGFloat((argb >> 24) & 0xFF) / 255
+        )
     }
 }

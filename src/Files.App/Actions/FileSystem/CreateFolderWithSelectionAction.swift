@@ -18,6 +18,8 @@ struct CreateFolderWithSelectionAction: IAction {
         content.shellPage != nil && ![.recycleBin, .zipFolder].contains(content.pageType) && content.hasSelection
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)

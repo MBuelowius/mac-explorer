@@ -29,6 +29,8 @@ struct PasteItemAction: IAction {
     }
 
     // macOS: WinUI clipboard availability -> NSPasteboard file URL availability.
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage, let path = page.workingDirectory else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)

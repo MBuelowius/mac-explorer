@@ -93,7 +93,7 @@ public final class Toolbar: NSView {
     private func configure(_ button: ToolbarButton, for item: ToolbarItem) {
         button.minimumSize = toolbarSize.buttonSize
         button.iconSize = item.iconSize
-        button.showsLabel = labelMode != .iconsOnly || item.themedIcon == nil
+        button.showsLabel = item.showsLabel ?? (labelMode != .iconsOnly || item.themedIcon == nil)
         if labelMode == .labelsOnly { button.themedIcon = nil }
         button.isEnabled = item.isEnabled
         button.content = item.content
@@ -182,7 +182,13 @@ public final class Toolbar: NSView {
         let overflowX = max(padding, right - overflowWidth)
         let itemLimit = showOverflow ? max(padding, overflowX - (visible.isEmpty ? 0 : separatorWidth + 2 * spacing)) : right
         for index in itemViews.indices {
-            let view = itemViews[index].1
+            let (item, view) = itemViews[index]
+            if item.isTrailingAligned, visible.contains(index),
+               index == itemViews.indices.first(where: { visible.contains($0) && itemViews[$0].0.isTrailingAligned }) {
+                let remainingWidth = itemViews.indices.filter { $0 >= index && visible.contains($0) }
+                    .reduce(CGFloat.zero) { $0 + widths[$1] + spacing } - spacing
+                x = max(x, itemLimit - remainingWidth)
+            }
             view.isHidden = !visible.contains(index)
             if !view.isHidden {
                 let width = min(widths[index], max(0, itemLimit - x))

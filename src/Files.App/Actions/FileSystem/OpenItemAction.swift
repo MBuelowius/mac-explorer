@@ -95,6 +95,8 @@ struct OpenItemWithApplicationPickerAction: IAction {
         } == true
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(NavigationHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.selectedItem?.itemPath else { return }
         let service = try ioc.getCommandService(NavigationHelpers.self)

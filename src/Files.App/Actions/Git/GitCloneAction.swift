@@ -18,6 +18,8 @@ struct GitCloneAction: IAction {
         content.canCreateItem && !content.isGitRepository
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(IDialogService.self)

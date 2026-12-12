@@ -16,6 +16,8 @@ struct CustomizeToolbarAction: IAction {
         window.canShowDialog
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(ToolbarCustomizationDialog.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         let service = try ioc.getCommandService(ToolbarCustomizationDialog.self)
         try await service.show(window.window)

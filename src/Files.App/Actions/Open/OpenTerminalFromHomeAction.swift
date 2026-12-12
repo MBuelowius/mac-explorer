@@ -6,7 +6,7 @@ struct OpenTerminalFromHomeAction: IAction {
 
     private var home: any IHomePageContext { ioc.getRequiredService(IHomePageContext.self) }
 
-    var label: String { "OpenTerminal".getLocalizedResource() }
+    var label: String { "MacOS.OpenTerminal".getLocalizedResource() }
 
     var description: String { "OpenTerminalDescription".getLocalizedResource() }
 

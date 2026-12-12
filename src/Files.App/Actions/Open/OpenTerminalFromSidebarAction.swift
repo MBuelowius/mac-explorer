@@ -6,7 +6,7 @@ struct OpenTerminalFromSidebarAction: IAction {
 
     private var sidebar: any ISidebarContext { ioc.getRequiredService(ISidebarContext.self) }
 
-    var label: String { "OpenTerminal".getLocalizedResource() }
+    var label: String { "MacOS.OpenTerminal".getLocalizedResource() }
 
     var description: String { "OpenTerminalDescription".getLocalizedResource() }
 

@@ -27,6 +27,11 @@ final class Ioc {
         return services[key] as? Service
     }
 
+    func isServiceRegistered<Service>(_ type: Service.Type) -> Bool {
+        let key = ObjectIdentifier(type)
+        return services[key] != nil || factories[key] != nil
+    }
+
     func getCommandService<Service>(_ type: Service.Type) throws -> Service {
         guard let service = getService(type) else {
             throw CommandServiceUnavailable(service: String(describing: type))

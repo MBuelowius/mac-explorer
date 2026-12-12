@@ -24,6 +24,8 @@ struct DeleteItemFromShelfAction: IAction {
         shelf.hasSelection && content.shellPage != nil
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(IFilesystemHelpers.self)

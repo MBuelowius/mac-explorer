@@ -1557,3 +1557,9 @@
 "MacOS.QuitApplication" = "Quit %@";
 "MacOS.Zoom" = "Zoom";
 "MacOS.Trash" = "Trash";
+"MacOS.Go" = "Go";
+"MacOS.View" = "View";
+"MacOS.HideApplication" = "Hide %@";
+"MacOS.HideOthers" = "Hide Others";
+"MacOS.ShowAll" = "Show All";
+"MacOS.OpenTerminal" = "Open in Terminal";

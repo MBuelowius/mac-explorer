@@ -1,83 +1,61 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
-import Foundation
-import FilesAppControls
+import Combine
 
 @MainActor
 final class MainPageViewModel {
-    struct TabItem {
-        let header: String
-        let path: URL
-    }
+    let appearance = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
+    private let general = Ioc.default.getRequiredService(IGeneralSettingsService.self)
+    private let appSettings = Ioc.default.getRequiredService(IAppSettingsService.self)
+    private var sessionChanges: AnyCancellable?
 
-    private let fileManager = FileManager.default
-    let appInstances: [TabItem]
-    private(set) var tabStripSelectedIndex = 0
-
-    var selectedTabItem: TabItem {
-        appInstances[tabStripSelectedIndex]
-    }
-
-    var isSidebarPaneOpen = true
-    let sidebarWidth: CGFloat = 255
-
-    init() {
-        // macOS: Files' Home uses a virtual shell location -> the Home tab displays the user's macOS home path.
-        self.appInstances = [
-            TabItem(header: "Home".getLocalizedResource(), path: fileManager.homeDirectoryForCurrentUser)
-        ]
-    }
-
-    func navigateToNumberedTabKeyboardAccelerator(_ number: Int) -> Bool {
-        let index = number == 9 ? appInstances.count - 1 : number - 1
-        guard appInstances.indices.contains(index) else { return false }
-        tabStripSelectedIndex = index
-        return true
-    }
-
-    var homeSidebarItem: SidebarView.Item {
-        SidebarView.Item(
-            title: appInstances[0].header,
-            symbolName: "house",
-            url: fileManager.homeDirectoryForCurrentUser
-        )
-    }
-
-    var pinnedSidebarItems: [SidebarView.Item] {
-        // macOS: Windows Known Folders -> Foundation's user-domain standard directories.
-        let folders: [(FileManager.SearchPathDirectory, String, String)] = [
-            (.desktopDirectory, "Desktop", "desktopcomputer"),
-            (.documentDirectory, "Documents", "doc"),
-            (.downloadsDirectory, "Downloads", "arrow.down.circle"),
-            (.musicDirectory, "Music", "music.note"),
-            (.picturesDirectory, "Pictures", "photo"),
-            (.moviesDirectory, "Videos", "film")
-        ]
-        return folders.compactMap { directory, key, symbol in
-            guard let url = fileManager.urls(for: directory, in: .userDomainMask).first else {
-                return nil
+    func loadTabs(in tabBar: TabBar, initialPath: String?, restoreSession: Bool) {
+        let previous = general.lastSessionTabList ?? []
+        let savedIndex = previous.indices.contains(general.lastSessionSelectedTabIndex)
+            ? general.lastSessionSelectedTabIndex : previous.count - 1
+        if let initialPath {
+            addPaths([initialPath], in: tabBar)
+        } else if restoreSession {
+            let explicitlyRestore = appSettings.restoreTabsOnStartup
+            if explicitlyRestore { appSettings.restoreTabsOnStartup = false }
+            if !explicitlyRestore && general.openSpecificPageOnStartup, let paths = general.tabsOnStartupList {
+                addPaths(paths, in: tabBar)
+            } else if explicitlyRestore || general.continueLastSessionOnStartUp {
+                if previous.indices.contains(savedIndex), let focused = TabBarItemParameter.deserialize(previous[savedIndex]) {
+                    tabBar.addTab(focused, select: true)
+                }
+                var insertionIndex = 0
+                for (index, serialized) in previous.enumerated() where index != savedIndex {
+                    guard let arguments = TabBarItemParameter.deserialize(serialized) else { continue }
+                    tabBar.addTab(arguments, select: false, at: index < savedIndex ? insertionIndex : nil)
+                    if index < savedIndex { insertionIndex += 1 }
+                }
+            } else {
+                tabBar.pushRecentTabs(previous.compactMap(TabBarItemParameter.deserialize))
             }
-            return SidebarView.Item(title: key.getLocalizedResource(), symbolName: symbol, url: url)
+        }
+        if tabBar.items.isEmpty { addPaths(["Home"], in: tabBar) }
+        sessionChanges = tabBar.sessionChanged.sink { [weak self, weak tabBar] in
+            guard let tabBar, tabBar.window?.isKeyWindow == true else { return }
+            self?.saveSession(tabBar)
         }
     }
 
-    var driveSidebarItems: [SidebarView.Item] {
-        // macOS: Windows drive enumeration -> mounted volume URLs and the system's localized volume names.
-        let volumes = fileManager.mountedVolumeURLs(
-            includingResourceValuesForKeys: [.volumeLocalizedNameKey],
-            options: [.skipHiddenVolumes]
-        ) ?? []
-        let items = volumes.map { url in
-            let name = (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName
-                ?? fileManager.displayName(atPath: url.path)
-            return SidebarView.Item(title: name, symbolName: "externaldrive", url: url)
-        }
-        return items.sorted { lhs, rhs in
-            if lhs.url.path == "/" || rhs.url.path == "/" {
-                return lhs.url.path == "/" && rhs.url.path != "/"
-            }
-            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+    func saveSession(_ tabBar: TabBar) {
+        guard !tabBar.items.isEmpty else { return }
+        let tabs = tabBar.items.compactMap { $0.contentFrame?.session.serialize() }
+        if general.lastSessionTabList != tabs { general.lastSessionTabList = tabs }
+        let selected = tabBar.currentTabIndex ?? 0
+        if general.lastSessionSelectedTabIndex != selected { general.lastSessionSelectedTabIndex = selected }
+    }
+
+    private func addPaths(_ paths: [String], in tabBar: TabBar) {
+        for path in paths {
+            tabBar.addTab(.init(
+                leftPane: path, rightPane: general.alwaysOpenDualPaneInNewTab ? "Home" : nil,
+                arrangement: general.shellPaneArrangementOption, activePane: 0
+            ), select: true)
         }
     }
 }

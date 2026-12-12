@@ -24,6 +24,8 @@ struct RenameAction: IAction {
         content.shellPage != nil && content.hasSelection && ![.none, .home, .recycleBin, .zipFolder, .releaseNotes, .settings].contains(content.pageType)
     }
 
+    var isServiceAvailable: Bool { content.selectedItems.count < 2 || ioc.isServiceRegistered(IDialogService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         if content.selectedItems.count > 1 {

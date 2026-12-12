@@ -13,6 +13,7 @@ public class ToolbarButton: NSButton {
         }
     }
     public var themedIcon: String? { didSet { iconView.style = themedIcon; updateContents() } }
+    public var iconImage: NSImage? { didSet { updateContents() } }
     public var iconSize: CGFloat = 16 { didSet { iconView.iconSize = iconSize; updateContents() } }
     public var showsLabel = true { didSet { updateContents() } }
     public var click: (() -> Void)?
@@ -89,7 +90,7 @@ public class ToolbarButton: NSButton {
     }
     private var contentWidth: CGFloat {
         if let content { return max(0, content.fittingSize.width, content.frame.width) }
-        return max(themedIcon == nil ? 0 : iconSize, symbolName == nil ? 0 : symbolPointSize)
+        return max(themedIcon == nil && iconImage == nil ? 0 : iconSize, symbolName == nil ? 0 : symbolPointSize)
     }
     private var trailingWidth: CGFloat { trailingSymbolName == nil ? 0 : 8 }
     private var entriesWidth: CGFloat {
@@ -145,7 +146,7 @@ public class ToolbarButton: NSButton {
             NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
         }
         iconView.frame = frame(width: fullContentWidth, height: iconSize)
-        symbolView.frame = frame(width: fullContentWidth, height: symbolPointSize)
+        symbolView.frame = frame(width: fullContentWidth, height: iconImage == nil ? symbolPointSize : iconSize)
         if let content {
             content.frame = frame(width: fullContentWidth, height: max(16, content.fittingSize.height))
         }
@@ -156,10 +157,10 @@ public class ToolbarButton: NSButton {
     }
 
     private func updateContents() {
-        iconView.isHidden = themedIcon == nil || content != nil
-        symbolView.isHidden = symbolName == nil || content != nil
+        iconView.isHidden = themedIcon == nil || iconImage != nil || content != nil
+        symbolView.isHidden = (symbolName == nil && iconImage == nil) || content != nil
         trailingSymbolView.isHidden = trailingSymbolName == nil
-        symbolView.image = symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        symbolView.image = iconImage ?? symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         symbolView.symbolConfiguration = .init(pointSize: symbolPointSize, weight: .regular)
         trailingSymbolView.image = trailingSymbolName.flatMap {
             NSImage(systemSymbolName: $0, accessibilityDescription: nil)

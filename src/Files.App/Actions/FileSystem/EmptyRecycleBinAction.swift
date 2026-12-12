@@ -24,6 +24,8 @@ struct EmptyRecycleBinAction: IAction {
         window.canShowDialog && ((content.pageType == .recycleBin && content.hasItem) || trash.hasItems())
     }
 
+    var isServiceAvailable: Bool { folders.deleteConfirmationPolicy == .never || ioc.isServiceRegistered(IDialogService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         if folders.deleteConfirmationPolicy != .never {
             let dialog = try ioc.getCommandService(IDialogService.self)

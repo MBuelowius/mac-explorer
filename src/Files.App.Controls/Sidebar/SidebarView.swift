@@ -4,47 +4,6 @@
 import AppKit
 
 public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    public struct Item {
-        public let title: String
-        public let symbolName: String
-        public let url: URL
-
-        public init(title: String, symbolName: String, url: URL) {
-            self.title = title
-            self.symbolName = symbolName
-            self.url = url
-        }
-    }
-
-    private final class ScaffoldItem: ISidebarItemPresentationModel {
-        let text: String
-        let image: String?
-        let path: String?
-        let children: [any ISidebarItemModel]?
-        var isExpanded = true
-
-        init(_ text: String, image: String? = nil, path: String? = nil, children: [ScaffoldItem]? = nil) {
-            self.text = text
-            self.image = image
-            self.path = path
-            self.children = children
-        }
-
-        convenience init(_ item: Item) {
-            self.init(item.title, image: item.symbolName, path: item.url.path)
-        }
-
-        var iconElement: NSView? {
-            guard let image, let symbol = NSImage(systemSymbolName: image, accessibilityDescription: nil) else {
-                return nil
-            }
-            let view = NSImageView(image: symbol)
-            view.symbolConfiguration = .init(pointSize: 14, weight: .regular)
-            view.contentTintColor = .secondaryLabelColor
-            return view
-        }
-    }
-
     public var innerContent: NSView {
         didSet {
             oldValue.removeFromSuperview()
@@ -194,19 +153,6 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     public func setDisplayMode(isMinimal: Bool, isPaneOpen: Bool) {
         displayMode = isMinimal ? .minimal : .expanded
         self.isPaneOpen = isPaneOpen
-    }
-
-    public func setMenuItems(home: Item, pinnedTitle: String, pinned: [Item], drivesTitle: String, drives: [Item]) {
-        let homeItem = ScaffoldItem(home)
-        let pinnedItems = pinned.map(ScaffoldItem.init)
-        let driveItems = drives.map(ScaffoldItem.init)
-        let selectedPath = selectedItem?.path
-        menuItemsSource = [
-            homeItem,
-            ScaffoldItem(pinnedTitle, image: "pin", children: pinnedItems),
-            ScaffoldItem(drivesTitle, image: "externaldrive", children: driveItems)
-        ]
-        selectedItem = (pinnedItems + driveItems).first { $0.path == selectedPath } ?? homeItem
     }
 
     public var verticalScrollOffset: CGFloat { pane.scrollViewer.contentView.bounds.minY }

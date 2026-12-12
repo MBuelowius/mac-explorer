@@ -16,6 +16,8 @@ struct CustomizeColumnsAction: IAction {
         content.shellPage?.pageLayoutType == .details
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(DetailsLayoutPage.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(DetailsLayoutPage.self)

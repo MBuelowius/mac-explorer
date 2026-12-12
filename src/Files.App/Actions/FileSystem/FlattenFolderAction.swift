@@ -20,6 +20,8 @@ struct FlattenFolderAction: IAction {
         general.showFlattenOptions && content.shellPage != nil && content.selectedItem.map { $0.isFolder && !$0.isArchive } == true
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.selectedItem?.itemPath else { return }
         guard let page = content.shellPage else { return }

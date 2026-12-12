@@ -24,6 +24,8 @@ struct CreateFileAction: IAction {
         content.canCreateItem && window.canShowDialog
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)

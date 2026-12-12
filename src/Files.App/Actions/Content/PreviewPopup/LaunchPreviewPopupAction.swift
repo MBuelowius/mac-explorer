@@ -18,6 +18,8 @@ struct LaunchPreviewPopupAction: IAction {
         content.selectedItem?.itemPath != nil && content.shellPage?.isRenamingItem == false
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IPreviewPopupService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.selectedItem?.itemPath else { return }
         let service = try ioc.getCommandService(IPreviewPopupService.self)

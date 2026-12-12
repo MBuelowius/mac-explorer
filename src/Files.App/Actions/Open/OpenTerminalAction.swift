@@ -8,7 +8,7 @@ struct OpenTerminalAction: IAction {
 
     private var content: any IContentPageContext { ioc.getRequiredService(IContentPageContext.self) }
 
-    var label: String { "OpenTerminal".getLocalizedResource() }
+    var label: String { "MacOS.OpenTerminal".getLocalizedResource() }
 
     var description: String { "OpenTerminalDescription".getLocalizedResource() }
 

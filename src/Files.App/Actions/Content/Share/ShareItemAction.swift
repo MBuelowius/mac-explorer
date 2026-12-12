@@ -23,6 +23,8 @@ struct ShareItemAction: IAction {
             && content.hasSelection && content.selectedItems.allSatisfy { $0.itemPath?.hasPrefix("/") == true }
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(ShareItemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(ShareItemHelpers.self)

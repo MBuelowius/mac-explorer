@@ -22,6 +22,8 @@ struct CutItemFromShelfAction: IAction {
         shelf.hasSelection && content.shellPage != nil
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(TransferHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(TransferHelpers.self)

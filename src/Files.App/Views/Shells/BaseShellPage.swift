@@ -1,0 +1,245 @@
+// Copyright (c) Files Community
+// Licensed under the MIT License.
+
+import AppKit
+import Combine
+
+@MainActor
+class BaseShellPage: NSView, IShellPage {
+    enum PageType: String {
+        case home = "HomePage"
+        case details = "DetailsLayoutPage"
+        case grid = "GridLayoutPage"
+        case columns = "ColumnsLayoutPage"
+        case column = "ColumnLayoutPage"
+        case releaseNotes = "ReleaseNotesPage"
+        case settings = "SettingsPage"
+    }
+
+    struct NavigationArguments {
+        let navPathParam: String
+        let associatedTabInstance: BaseShellPage
+        let searchQuery: String?
+        let selectItem: String?
+    }
+
+    // macOS: WinUI Frame.Navigate(Type, args) -> registered AppKit view initializers with navigation arguments.
+    static var pageInitializers: [PageType: (NavigationArguments) -> NSView] = [:]
+    let itemDisplayFrame = NSView()
+    private(set) var currentPageType: PageType?
+    private var displayedLocation: ShellViewModel.Location?
+    let shellViewModel: ShellViewModel
+    let propertyChanged = PassthroughSubject<String, Never>()
+    let contentChanged = PassthroughSubject<Void, Never>()
+    weak var owner: ShellPanesPage?
+    var paneHolder: (any IShellPanesPage)? { owner }
+    private var changes: Set<AnyCancellable> = []
+    private var layoutByPath: [String: LayoutTypes] = [:]
+    var isRenamingItem = false { didSet { propertyChanged.send("isRenamingItem") } }
+    var renameRequested: (() -> Void)?
+
+    init(history: NavigationHistory<ShellViewModel.Location>, layouts: [String: LayoutTypes] = [:]) {
+        shellViewModel = ShellViewModel(history: history)
+        layoutByPath = layouts
+        super.init(frame: .zero)
+        shellViewModel.propertyChanged.sink { [weak self] key in self?.propertyChanged.send(key) }.store(in: &changes)
+        shellViewModel.contentChanged.sink { [weak self] in
+            self?.navigateContentFrame()
+            self?.contentChanged.send()
+        }.store(in: &changes)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    var pageType: ContentPageTypes { shellViewModel.location.type }
+    var pageLayoutType: LayoutTypes {
+        switch pageType {
+        case .none, .home, .releaseNotes, .settings: .none
+        default: displayedLayoutType
+        }
+    }
+
+    var layoutType: LayoutTypes {
+        get {
+            if let layout = layoutByPath[shellViewModel.location.path] { return layout }
+            switch Ioc.default.getRequiredService(ILayoutSettingsService.self).defaultLayoutMode {
+            case .detailsView: return .details
+            case .listView: return .list
+            case .cardsView: return .cards
+            case .gridView: return .grid
+            case .columnView: return .columns
+            case .adaptive: return .adaptive
+            }
+        }
+        set {
+            layoutByPath[shellViewModel.location.path] = newValue
+            navigateContentFrame()
+            propertyChanged.send("layoutType")
+        }
+    }
+
+    var displayedLayoutType: LayoutTypes {
+        if layoutType == .adaptive || (layoutType == .columns && (pageType == .searchResults || shellViewModel.location.path.hasPrefix("tag:"))) {
+            return .details
+        }
+        return layoutType
+    }
+
+    var folder: ListedItem? { shellViewModel.folder }
+    var workingDirectory: String? { shellViewModel.workingDirectory }
+    var hasItem: Bool { !listedItems.isEmpty }
+    var listedItems: [ListedItem] { shellViewModel.listedItems }
+    var selectedItems: [ListedItem] { shellViewModel.selectedItems }
+    var canRefresh: Bool { shellViewModel.canRefresh }
+    var canNavigateBackward: Bool { shellViewModel.canNavigateBackward }
+    var canNavigateForward: Bool { shellViewModel.canNavigateForward }
+    var canNavigateToParent: Bool { shellViewModel.canNavigateToParent }
+    var isGitRepository: Bool { gitRepositoryPath != nil }
+    var gitRepositoryPath: String? { nil }
+    var gitBranchName: String? { nil }
+    var solutionFilePath: String? { nil }
+    var isCurrentPane: Bool { owner?.activePaneOrColumn === self && window?.isKeyWindow == true }
+    var isColumnView: Bool { self is ColumnShellPage }
+    var canToggleSelection: Bool {
+        guard let responder = window?.firstResponder as? NSView, !(responder is NSTextView) else { return false }
+        return responder === self || responder.isDescendant(of: itemDisplayFrame)
+    }
+    var storageHistoryHelpers: StorageHistoryHelpers? { Ioc.default.getService(StorageHistoryHelpers.self) }
+
+    var sortOption: SortOption {
+        get { shellViewModel.sortOption }
+        set { shellViewModel.sortOption = newValue }
+    }
+    var sortDirection: SortDirection {
+        get { shellViewModel.sortDirection }
+        set { shellViewModel.sortDirection = newValue }
+    }
+    var groupOption: GroupOption {
+        get { shellViewModel.groupOption }
+        set { shellViewModel.groupOption = newValue }
+    }
+    var groupDirection: SortDirection {
+        get { shellViewModel.groupDirection }
+        set { shellViewModel.groupDirection = newValue }
+    }
+    var groupByDateUnit: GroupByDateUnit {
+        get { shellViewModel.groupByDateUnit }
+        set { shellViewModel.groupByDateUnit = newValue }
+    }
+    var sortDirectoriesAlongsideFiles: Bool {
+        get { shellViewModel.sortDirectoriesAlongsideFiles }
+        set { shellViewModel.sortDirectoriesAlongsideFiles = newValue }
+    }
+    var sortFilesFirst: Bool {
+        get { shellViewModel.sortFilesFirst }
+        set { shellViewModel.sortFilesFirst = newValue }
+    }
+
+    func whenIsCurrent() async { await shellViewModel.loadTask?.value }
+    func refreshIfNoWatcherExistsAsync() async { await shellViewModel.refreshIfNoWatcherExistsAsync() }
+    func refreshClick() async {
+        shellViewModel.refreshItems()
+        await shellViewModel.loadTask?.value
+    }
+    func backClick() { shellViewModel.backClick() }
+    func forwardClick() { shellViewModel.forwardClick() }
+    func upClick() { shellViewModel.upClick() }
+
+    func updatePathUIToWorkingDirectoryAsync(_ newWorkingDir: String?, singleItemOverride: String?) async {
+        if let newWorkingDir { navigateToPath(newWorkingDir) }
+        if let singleItemOverride { await selectItem(singleItemOverride) }
+    }
+
+    func navigateToPath(_ path: String) {
+        guard let location = ShellViewModel.location(for: path, relativeTo: workingDirectory) else { return }
+        shellViewModel.navigate(to: location)
+    }
+
+    func navigateHome() { shellViewModel.navigate(to: .home) }
+    func navigateToReleaseNotes() { shellViewModel.navigate(to: .init(path: "ReleaseNotes", type: .releaseNotes)) }
+    func navigateToSettings(_ selectItem: String?) {
+        shellViewModel.navigate(to: .init(path: "Settings", type: .settings, settingsItem: selectItem))
+    }
+    func removeLastPageFromBackStack() { shellViewModel.removeLastPageFromBackStack() }
+    func resetNavigationStackLayoutMode() {
+        layoutByPath.removeAll()
+        navigateContentFrame()
+        propertyChanged.send("layoutType")
+    }
+
+    func submitSearch(_ query: String) {
+        guard let workingDirectory, !query.isEmpty else { return }
+        shellViewModel.navigate(to: .init(path: workingDirectory, type: .searchResults, query: query))
+    }
+    func focusSearch() { owner?.navigationToolbar?.focusSearch() }
+    func editPath(initialText: String?) { owner?.navigationToolbar?.editPath(initialText: initialText) }
+    func focusFilterHeader() {}
+    func openCommandPalette() { owner?.navigationToolbar?.openCommandPalette() }
+    func clearSelection() { shellViewModel.setSelection([]) }
+    func invertSelection() {
+        shellViewModel.setSelection(Set(listedItems.compactMap(\.itemPath)).subtracting(selectedItems.compactMap(\.itemPath)))
+    }
+    func selectAllItems() { shellViewModel.setSelection(Set(listedItems.compactMap(\.itemPath))) }
+    func toggleSelection() { selectedItems.isEmpty ? selectAllItems() : clearSelection() }
+    func startRename() { renameRequested?() }
+    func selectItem(_ path: String) async {
+        let location = shellViewModel.location
+        await shellViewModel.loadTask?.value
+        if shellViewModel.location == location { shellViewModel.setSelection([path]) }
+    }
+    func refreshTagGroups() async { await refreshClick() }
+    func updateOpenTabsPreferences() { resetNavigationStackLayoutMode() }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool {
+        owner?.activate(self)
+        return true
+    }
+
+    func contentPageType() -> PageType {
+        switch pageType {
+        case .home: .home
+        case .releaseNotes: .releaseNotes
+        case .settings: .settings
+        default:
+            if isColumnView { .column }
+            else {
+                switch displayedLayoutType {
+                case .details, .none, .adaptive: .details
+                case .list, .cards, .grid: .grid
+                case .columns: .columns
+                }
+            }
+        }
+    }
+
+    func navigateContentFrame() {
+        let type = contentPageType()
+        let location = shellViewModel.location
+        guard currentPageType != type || displayedLocation != location else { return }
+        renameRequested = nil
+        if isRenamingItem { isRenamingItem = false }
+        currentPageType = type
+        displayedLocation = location
+        itemDisplayFrame.subviews.forEach { $0.removeFromSuperview() }
+        if let create = Self.pageInitializers[type] {
+            itemDisplayFrame.fill(with: create(.init(
+                navPathParam: location.path, associatedTabInstance: self,
+                searchQuery: location.query, selectItem: location.settingsItem
+            )))
+        }
+    }
+
+    func duplicate() -> ModernShellPage {
+        let page = ModernShellPage(history: shellViewModel.history, layouts: layoutByPath)
+        page.sortOption = sortOption
+        page.sortDirection = sortDirection
+        page.groupOption = groupOption
+        page.groupDirection = groupDirection
+        page.groupByDateUnit = groupByDateUnit
+        page.sortDirectoriesAlongsideFiles = sortDirectoriesAlongsideFiles
+        page.sortFilesFirst = sortFilesFirst
+        return page
+    }
+}

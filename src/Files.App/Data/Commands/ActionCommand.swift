@@ -22,7 +22,8 @@ final class ActionCommand: IRichCommand {
     var category: ActionCategory { action.category }
     var isToggle: Bool { action is any IToggleAction }
     var isOn: Bool { (action as? any IToggleAction)?.isOn == true }
-    var isExecutable: Bool { action.isExecutable }
+    var isServiceAvailable: Bool { action.isServiceAvailable }
+    var isExecutable: Bool { isServiceAvailable && action.isExecutable }
     var isAccessibleGlobally: Bool { action.isAccessibleGlobally }
 
     init(_ code: CommandCodes, _ action: any IAction) {

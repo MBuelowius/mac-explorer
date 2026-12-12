@@ -23,6 +23,8 @@ struct CreateShortcutAction: IAction {
     }
 
     // macOS: Windows shortcuts -> the file operations service’s macOS alias creation.
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)

@@ -11,7 +11,7 @@ let package = Package(
             name: "FilesApp",
             dependencies: ["FilesAppControls", "FilesShared", "FilesStorage"],
             path: "src/Files.App",
-            resources: [.process("Strings")]
+            resources: [.process("Strings"), .copy("Assets/FluentIcons/SidebarSections")]
         ),
         .target(name: "FilesAppControls", path: "src/Files.App.Controls"),
         .target(name: "FilesShared", path: "src/Files.Shared"),

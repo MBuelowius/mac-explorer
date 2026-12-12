@@ -25,6 +25,8 @@ class BaseRotateAction: IAction {
             }
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(BitmapHelper.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         let paths = try content.selectedItems.map { try $0.getRequiredPath() }
         let page = content.shellPage

@@ -24,6 +24,8 @@ struct RestoreRecycleBinAction: IAction {
         window.canShowDialog && content.pageType == .recycleBin && content.hasSelection
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         let items = content.selectedItems.compactMap { $0 as? RecycleBinItem }
         let paths = try items.map { URL(fileURLWithPath: try $0.getRequiredPath()) }

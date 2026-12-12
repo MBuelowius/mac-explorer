@@ -20,6 +20,8 @@ struct RestoreAllRecycleBinAction: IAction {
         window.canShowDialog && trash.hasItems()
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         let dialog = try ioc.getCommandService(IDialogService.self)
         guard try await dialog.confirmAsync(title: "ConfirmRestoreBinDialogTitle".getLocalizedResource(),

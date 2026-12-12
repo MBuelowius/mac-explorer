@@ -16,6 +16,8 @@ struct GitInitAction: IAction {
         content.folder?.itemPath.map { $0 != "/" } == true && !content.isGitRepository
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(GitHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.folder?.itemPath else { return }
         let service = try ioc.getCommandService(GitHelpers.self)

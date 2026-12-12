@@ -2,145 +2,291 @@
 // Licensed under the MIT License.
 
 import AppKit
+import Combine
 import FilesAppControls
 
-final class MainPage: NSView {
+@MainActor
+final class MainPage: NSView, NSMenuDelegate {
     private let viewModel: MainPageViewModel
-    private let tabControl: TabBar
-    private let navToolbar: NavigationToolbar
+    private let sidebarViewModel = SidebarViewModel()
+    private let tabControl = TabBar()
+    private let navToolbar = NavigationToolbar()
+    private let toolbar = Toolbar()
+    private let pageContent = NSView()
     private let sidebarControl: SidebarView
-    private var isMinimalSidebar: Bool?
+    private let innerContent = NSView()
+    private var toolbarHeight: NSLayoutConstraint?
+    private var toolbarSpacing: NSLayoutConstraint?
+    private let contentContext = Ioc.default.getRequiredService(IMultiPanesContext.self)
+    private let sidebarContext = Ioc.default.getRequiredService(ISidebarContext.self)
+    private let tabsContext = Ioc.default.getRequiredService(IMultitaskingContext.self)
+    private let homeContext = Ioc.default.getRequiredService(IHomePageContext.self)
+    private let shelfContext = Ioc.default.getRequiredService(IShelfContext.self)
+    private let tagsContext = Ioc.default.getRequiredService(ITagsContext.self)
+    private var changes: Set<AnyCancellable> = []
+    private var paneChanges: AnyCancellable?
+    private var pageChanges: Set<AnyCancellable> = []
+    private weak var displayedTab: ShellPanesPage?
+    private var isMinimalPaneOpen = false
+    private weak var rightClickedSidebarItem: (any INavigationControlItem)?
+    private var selectedTaggedItems: [(path: String, isFolder: Bool)] = []
 
-    init(viewModel: MainPageViewModel) {
+    init(viewModel: MainPageViewModel, initialPath: String?, restoreSession: Bool) {
         self.viewModel = viewModel
-        tabControl = TabBar(selectedTabItem: viewModel.selectedTabItem)
-        navToolbar = NavigationToolbar(currentPath: viewModel.selectedTabItem.path)
-
-        let innerContent = Self.makeInnerContent()
         sidebarControl = SidebarView(
-            innerContent: innerContent,
-            openPaneLength: viewModel.sidebarWidth,
+            innerContent: innerContent, openPaneLength: viewModel.appearance.sidebarWidth,
             paneBackgroundBrush: App.brush("App.Theme.Sidebar.BackgroundBrush"),
             accessibilityLabel: "Sidebar".getLocalizedResource()
         )
         super.init(frame: .zero)
 
-        let root = ShellSurface(fillColor: App.brush("App.Theme.BackgroundBrush"))
-        fill(with: root)
-        for row in [tabControl, navToolbar, sidebarControl] {
-            root.addSubview(row)
-            row.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                row.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-                row.trailingAnchor.constraint(equalTo: root.trailingAnchor)
-            ])
+        for view in [tabControl, navToolbar, sidebarControl] {
+            addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
+            view.trailingAnchor.constraint(equalTo: trailingAnchor).isActive = true
         }
-
         NSLayoutConstraint.activate([
-            tabControl.topAnchor.constraint(equalTo: root.topAnchor),
+            tabControl.topAnchor.constraint(equalTo: topAnchor),
             tabControl.heightAnchor.constraint(equalToConstant: 44),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
-            sidebarControl.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        navToolbar.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
-        sidebarControl.onLightDismiss = { [weak self] in self?.toggleSidebar() }
-        updateSidebarItems()
-
-        let volumeEvents = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
-            volumeEvents.addObserver(self, selector: #selector(mountedVolumesChanged(_:)), name: name, object: nil)
+        for view in [toolbar, pageContent] {
+            innerContent.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.leadingAnchor.constraint(equalTo: innerContent.leadingAnchor).isActive = true
+            view.trailingAnchor.constraint(equalTo: innerContent.trailingAnchor).isActive = true
         }
+        let toolbarHeight = toolbar.heightAnchor.constraint(equalToConstant: toolbar.intrinsicContentSize.height)
+        let toolbarSpacing = pageContent.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 4)
+        self.toolbarHeight = toolbarHeight
+        self.toolbarSpacing = toolbarSpacing
+        NSLayoutConstraint.activate([
+            toolbar.topAnchor.constraint(equalTo: innerContent.topAnchor), toolbarHeight, toolbarSpacing,
+            pageContent.bottomAnchor.constraint(equalTo: innerContent.bottomAnchor, constant: -8),
+            pageContent.widthAnchor.constraint(greaterThanOrEqualToConstant: 208),
+            pageContent.heightAnchor.constraint(greaterThanOrEqualToConstant: 100)
+        ])
+
+        tabControl.propertyChanged.sink { [weak self] key in
+            if key == "currentTabIndex" || key == "items" { self?.displayCurrentTab() }
+        }.store(in: &changes)
+        sidebarViewModel.changed.sink { [weak self] in self?.reloadSidebar() }.store(in: &changes)
+        viewModel.appearance.propertyChanged.sink { [weak self] key in
+            guard let self else { return }
+            if key == "SidebarWidth" { sidebarControl.openPaneLength = viewModel.appearance.sidebarWidth }
+            updateSidebarDisplayMode()
+            updateToolbarVisibility()
+        }.store(in: &changes)
+        sidebarControl.paneLengthChanged = { [weak self] in self?.viewModel.appearance.sidebarWidth = $0 }
+        sidebarControl.displayModeChanged = { [weak self] mode in
+            guard let self, mode != .minimal else { return }
+            viewModel.appearance.isSidebarOpen = mode == .expanded
+            updateSidebarDisplayMode()
+        }
+        sidebarControl.onLightDismiss = { [weak self] in self?.setMinimalSidebarOpen(false) }
+        navToolbar.onToggleSidebar = { [weak self] in
+            if let self { self.setMinimalSidebarOpen(!self.isMinimalPaneOpen) }
+        }
+        sidebarControl.itemInvoked = { [weak self] args in
+            guard let self, let path = args.item.path else { return }
+            if args.pointerEvent?.buttonNumber == 2 || args.pointerEvent?.modifierFlags.contains(.command) == true {
+                Task { _ = await self.tabControl.addNewTab(path, select: self.tabControl.general.alwaysSwitchToNewlyOpenedTab) }
+            } else {
+                displayedTab?.activePaneOrColumn?.navigateToPath(path)
+                displayedTab?.focusActivePane()
+            }
+            if sidebarControl.displayMode == .minimal { setMinimalSidebarOpen(false) }
+        }
+        sidebarControl.itemContextInvoked = { [weak self] args in self?.sidebarMenu(for: args.item) }
+        sidebarControl.itemDragOver = { [weak self] args in
+            self?.sidebarViewModel.canReorderPinnedItem(args) == true ? .move : []
+        }
+        sidebarControl.itemDropped = { [weak self] args in self?.sidebarViewModel.reorderPinnedItem(args) ?? false }
+
+        reloadSidebar()
+        updateToolbarVisibility()
+        viewModel.loadTabs(in: tabControl, initialPath: initialPath, restoreSession: restoreSession)
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is unavailable")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     override func layout() {
-        let isMinimal = bounds.width < 641
-        if isMinimalSidebar != isMinimal {
-            isMinimalSidebar = isMinimal
-            viewModel.isSidebarPaneOpen = !isMinimal
-            applySidebarDisplayMode()
-        }
         super.layout()
+        updateSidebarDisplayMode()
     }
 
-    func navigateToNumberedTabKeyboardAccelerator(_ number: Int) {
-        if viewModel.navigateToNumberedTabKeyboardAccelerator(number) {
-            navToolbar.setCurrentPath(viewModel.selectedTabItem.path)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        reloadSidebar()
+    }
+
+    func selectNumberedTab(_ number: Int) -> Bool { tabControl.selectNumberedTab(number) }
+    func saveSession() { viewModel.saveSession(tabControl) }
+
+    func bindContexts() {
+        tabsContext.control = tabControl
+        contentContext.updatePage(displayedTab)
+        sidebarContext.rightClickedItem = rightClickedSidebarItem
+        sidebarContext.canToggleSidebar = sidebarControl.displayMode != .minimal
+        homeContext.rightClickedItem = nil
+        homeContext.itemContextFlyoutMenu = nil
+        homeContext.selectedTaggedItems = []
+        shelfContext.selectedItems = []
+        tagsContext.taggedItems = selectedTaggedItems
+        updateActivePane()
+    }
+
+    func unbindContexts() {
+        guard tabsContext.control === tabControl else { return }
+        tabsContext.control = nil
+        contentContext.updatePage(nil)
+        sidebarContext.rightClickedItem = nil
+        sidebarContext.canToggleSidebar = false
+        homeContext.rightClickedItem = nil
+        homeContext.itemContextFlyoutMenu = nil
+        homeContext.selectedTaggedItems = []
+        shelfContext.selectedItems = []
+        tagsContext.taggedItems = []
+    }
+
+    private func displayCurrentTab() {
+        let page = tabControl.currentTab?.contentFrame
+        guard page !== displayedTab else { return }
+        paneChanges = nil
+        displayedTab?.navigationToolbar = nil
+        pageContent.subviews.forEach { $0.removeFromSuperview() }
+        displayedTab = page
+        if let page {
+            page.navigationToolbar = navToolbar
+            pageContent.fill(with: page)
         }
-    }
-
-    private func toggleSidebar() {
-        viewModel.isSidebarPaneOpen.toggle()
-        applySidebarDisplayMode()
-    }
-
-    private func applySidebarDisplayMode() {
-        let isMinimal = isMinimalSidebar == true
-        let isPaneOpen = viewModel.isSidebarPaneOpen
-        sidebarControl.setDisplayMode(isMinimal: isMinimal, isPaneOpen: isPaneOpen)
-        navToolbar.setSidebarToggleVisible(isMinimal, isSidebarOpen: isPaneOpen)
-    }
-
-    @objc private nonisolated func mountedVolumesChanged(_ notification: Notification) {
-        Task { @MainActor [weak self] in self?.updateSidebarItems() }
-    }
-
-    private func updateSidebarItems() {
-        sidebarControl.setMenuItems(
-            home: viewModel.homeSidebarItem,
-            pinnedTitle: "Pinned".getLocalizedResource(),
-            pinned: viewModel.pinnedSidebarItems,
-            drivesTitle: "Drives".getLocalizedResource(),
-            drives: viewModel.driveSidebarItems
-        )
-    }
-
-    private static func makeInnerContent() -> NSView {
-        let rootGrid = NSView()
-        let innerNavigationToolbar = Toolbar()
-        let pageContent = NSView()
-        // macOS: the translucent WinUI file-area brush -> the same brush composited over a solid surface for readable file content.
-        let pane = ShellSurface(
-            fillColor: App.brush("App.Theme.FileArea.BackgroundBrush"),
-            underlay: App.brush("SolidBackgroundFillColorBaseBrush"),
-            strokeColor: App.brush("CardStrokeColorDefaultBrush"),
-            cornerRadius: 8
-        )
-        let statusBar = StatusBar()
-
-        rootGrid.addSubview(innerNavigationToolbar)
-        rootGrid.addSubview(pane)
-        pane.addSubview(pageContent)
-        pane.addSubview(statusBar)
-        for view in [innerNavigationToolbar, pane, pageContent, statusBar] {
-            view.translatesAutoresizingMaskIntoConstraints = false
+        if window?.isKeyWindow == true { contentContext.updatePage(page) }
+        paneChanges = page?.propertyChanged.sink { [weak self] key in
+            if key == "activePaneOrColumn" { self?.updateActivePane() }
         }
+        updateActivePane()
+        if window?.isKeyWindow == true { page?.focusActivePane() }
+    }
 
-        NSLayoutConstraint.activate([
-            innerNavigationToolbar.topAnchor.constraint(equalTo: rootGrid.topAnchor),
-            innerNavigationToolbar.leadingAnchor.constraint(equalTo: rootGrid.leadingAnchor),
-            innerNavigationToolbar.trailingAnchor.constraint(equalTo: rootGrid.trailingAnchor),
-            pane.topAnchor.constraint(equalTo: innerNavigationToolbar.bottomAnchor, constant: 4),
-            pane.leadingAnchor.constraint(equalTo: rootGrid.leadingAnchor),
-            pane.trailingAnchor.constraint(equalTo: rootGrid.trailingAnchor),
-            pane.bottomAnchor.constraint(equalTo: rootGrid.bottomAnchor, constant: -8),
-            pageContent.topAnchor.constraint(equalTo: pane.topAnchor),
-            pageContent.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            pageContent.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            pageContent.widthAnchor.constraint(greaterThanOrEqualToConstant: 208),
-            pageContent.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
-            pageContent.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            statusBar.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: pane.bottomAnchor)
-        ])
+    private func updateActivePane() {
+        let pane = displayedTab?.activePaneOrColumn as? BaseShellPage
+        navToolbar.bind(pane)
+        toolbar.bind(pane)
+        pageChanges.removeAll()
+        pane?.contentChanged.sink { [weak self] in
+            self?.updateSidebarSelection()
+            self?.updateToolbarVisibility()
+        }.store(in: &pageChanges)
+        pane?.propertyChanged.sink { [weak self] key in
+            if key == "selectedItems" || key == "listedItems" { self?.updateTagsContext() }
+        }.store(in: &pageChanges)
+        updateSidebarSelection()
+        updateToolbarVisibility()
+        updateTagsContext()
+    }
 
-        return rootGrid
+    private func updateTagsContext() {
+        let pane = displayedTab?.activePaneOrColumn as? BaseShellPage
+        let isTagPage = pane?.shellViewModel.location.path.hasPrefix("tag:") == true
+        selectedTaggedItems = isTagPage ? (pane?.selectedItems ?? []).compactMap { item in
+            item.itemPath.map { (path: $0, isFolder: item.isFolder) }
+        } : []
+        if window?.isKeyWindow == true { tagsContext.taggedItems = selectedTaggedItems }
+    }
+
+    private func reloadSidebar() {
+        sidebarControl.menuItemsSource = sidebarViewModel.flatSidebarItems
+        updateSidebarSelection()
+    }
+
+    private func updateSidebarSelection() {
+        let path = (displayedTab?.activePaneOrColumn as? BaseShellPage)?.shellViewModel.location.path
+        sidebarControl.selectedItem = sidebarViewModel.selection(for: path)
+    }
+
+    private func setMinimalSidebarOpen(_ open: Bool) {
+        isMinimalPaneOpen = open
+        updateSidebarDisplayMode()
+    }
+
+    private func updateSidebarDisplayMode() {
+        let minimal = bounds.width < 641
+        let next: SidebarDisplayMode = minimal ? .minimal : viewModel.appearance.isSidebarOpen ? .expanded : .compact
+        if sidebarControl.displayMode != next {
+            sidebarControl.displayMode = next
+            if minimal { isMinimalPaneOpen = false }
+        }
+        let open = !minimal || isMinimalPaneOpen
+        if sidebarControl.isPaneOpen != open { sidebarControl.isPaneOpen = open }
+        if window?.isKeyWindow == true {
+            let canToggle = next != .minimal
+            if sidebarContext.canToggleSidebar != canToggle { sidebarContext.canToggleSidebar = canToggle }
+        }
+        navToolbar.setSidebarToggleVisible(minimal, isSidebarOpen: open)
+    }
+
+    private func updateToolbarVisibility() {
+        let type = displayedTab?.activePaneOrColumn?.pageType
+        let visible = viewModel.appearance.showToolbar && type != .settings && type != .releaseNotes
+        toolbar.isHidden = !visible
+        toolbarHeight?.constant = visible ? toolbar.intrinsicContentSize.height : 0
+        toolbarSpacing?.constant = visible ? 4 : 0
+    }
+
+    // macOS: WinUI sidebar item context flyouts -> native menus validating the right-clicked location.
+    private func sidebarMenu(for item: (any ISidebarItemModel)?) -> NSMenu? {
+        let location = (item as? SidebarViewModel.SidebarItem)?.location
+        rightClickedSidebarItem = location
+        sidebarContext.rightClickedItem = location
+        guard let location, let path = location.path, path != "Home" else {
+            if location != nil { return nil }
+            let menu = NSMenu()
+            let general = tabControl.general
+            let sections: [(String, ReferenceWritableKeyPath<any IGeneralSettingsService, Bool>)] = [
+                ("Pinned", \.showPinnedSection), ("Drives", \.showDrivesSection), ("SidebarCloudDrives", \.showCloudDrivesSection),
+                ("Network", \.showNetworkSection), ("FileTags", \.showFileTagsSection)
+            ]
+            for (resource, setting) in sections {
+                let item = menu.addItem(withTitle: resource.getLocalizedResource(), action: #selector(toggleSidebarSection(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = general[keyPath: setting] ? .on : .off
+                item.representedObject = setting
+            }
+            return menu
+        }
+        var codes: [CommandCodes] = [.openInNewTabFromSidebar, .openInNewWindowFromSidebar, .openInNewPaneFromSidebar, .openInOtherPaneFromSidebar]
+        if location is RecycleBinLocationItem {
+            codes += [.emptyRecycleBin]
+        } else if location.itemType != .fileTag {
+            codes += [.openTerminalFromSidebar, .copyItemFromSidebar]
+            if location.section == .pinned { codes += [.unpinFolderFromSidebar] }
+        }
+        let menu = App.commandMenu(codes, prepare: { [weak self, weak location] in
+            self?.sidebarContext.rightClickedItem = location
+            return { [weak self] in
+                guard let self, self.window?.isKeyWindow == true else { return }
+                self.sidebarContext.rightClickedItem = nil
+            }
+        })
+        menu.delegate = self
+        return menu
+    }
+
+    @objc private func toggleSidebarSection(_ item: NSMenuItem) {
+        guard let setting = item.representedObject as? ReferenceWritableKeyPath<any IGeneralSettingsService, Bool> else { return }
+        tabControl.general[keyPath: setting].toggle()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.rightClickedSidebarItem = nil
+            if self.window?.isKeyWindow == true { self.sidebarContext.rightClickedItem = nil }
+        }
     }
 }

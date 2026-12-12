@@ -1,0 +1,251 @@
+// Copyright (c) Files Community
+// Licensed under the MIT License.
+
+import Combine
+import FilesStorage
+import FilesShared
+import Foundation
+
+@MainActor
+final class ShellViewModel {
+    struct Location: Codable, Equatable {
+        var path: String
+        var type: ContentPageTypes
+        var query: String? = nil
+        var settingsItem: String? = nil
+
+        static let home = Self(path: "Home", type: .home)
+    }
+
+    let propertyChanged = PassthroughSubject<String, Never>()
+    let contentChanged = PassthroughSubject<Void, Never>()
+    private(set) var history: NavigationHistory<Location>
+    private(set) var folder: ListedItem?
+    private(set) var listedItems: [ListedItem] = []
+    private(set) var selectedItems: [ListedItem] = []
+    private(set) var groups: [GroupedCollection<ListedItem>] = []
+    private(set) var loadTask: Task<Void, Never>?
+    private(set) var isLoading = false
+    private(set) var loadError: String?
+    private var entries: [ListedItem] = []
+    private var selection: Set<String> = []
+    private var watcher: MacOSFolderChangeWatcher?
+    private var watcherChanges: AnyCancellable?
+    private var settingsChanges: AnyCancellable?
+    private var refreshPending = false
+
+    var location: Location { history.current }
+    var workingDirectory: String? { location.path.hasPrefix("/") ? location.path : nil }
+    var canRefresh: Bool { workingDirectory != nil || location.path.hasPrefix("tag:") }
+    var canNavigateBackward: Bool { !history.backStack.isEmpty }
+    var canNavigateForward: Bool { !history.forwardStack.isEmpty }
+    var canNavigateToParent: Bool { workingDirectory != nil || [.searchResults, .recycleBin].contains(location.type) }
+    var sortOption: SortOption = .name { didSet { applyFilesAndFoldersChanges() } }
+    var sortDirection: SortDirection = .ascending { didSet { applyFilesAndFoldersChanges() } }
+    var groupOption: GroupOption = .none { didSet { applyFilesAndFoldersChanges() } }
+    var groupDirection: SortDirection = .ascending { didSet { applyFilesAndFoldersChanges() } }
+    var groupByDateUnit: GroupByDateUnit = .month { didSet { applyFilesAndFoldersChanges() } }
+    var sortDirectoriesAlongsideFiles = false { didSet { applyFilesAndFoldersChanges() } }
+    var sortFilesFirst = false { didSet { applyFilesAndFoldersChanges() } }
+    var filesAndFoldersFilter = "" { didSet { applyFilesAndFoldersChanges() } }
+
+    init(history: NavigationHistory<Location>) {
+        self.history = history
+        let layout = Ioc.default.getRequiredService(ILayoutSettingsService.self)
+        sortOption = layout.defaultSortOption
+        sortDirection = layout.defaultDirectorySortDirection
+        groupOption = layout.defaultGroupOption
+        groupDirection = layout.defaultDirectoryGroupDirection
+        groupByDateUnit = layout.defaultGroupByDateUnit
+        sortDirectoriesAlongsideFiles = layout.defaultSortDirectoriesAlongsideFiles
+        sortFilesFirst = layout.defaultSortFilesFirst
+        settingsChanges = Ioc.default.getRequiredService(IFoldersSettingsService.self).propertyChanged.sink { [weak self] key in
+            if ["showHiddenItems", "showDotFiles", "calculateFolderSizes", "ShowHiddenItems", "ShowDotFiles", "CalculateFolderSizes"].contains(key) {
+                self?.refreshItems()
+            }
+        }
+        locationChanged()
+    }
+
+    isolated deinit { loadTask?.cancel() }
+
+    static func location(for input: String?, relativeTo directory: String? = nil) -> Location? {
+        guard let input, !input.isEmpty, input != "Home", input != "Home".getLocalizedResource() else { return .home }
+        switch input {
+        case "ReleaseNotes": return .init(path: input, type: .releaseNotes)
+        case "Settings": return .init(path: input, type: .settings)
+        case "Network": return .init(path: input, type: .folder)
+        default: break
+        }
+        if input.hasPrefix("tag:") { return .init(path: input, type: .folder) }
+        guard let url = URL.navigationURL(input, relativeTo: directory) else { return nil }
+        let trash = Ioc.default.getRequiredService(IStorageTrashBinService.self)
+        let type: ContentPageTypes = trash.isUnderTrashBin(url.path) ? .recycleBin : .folder
+        return .init(path: url.path, type: type)
+    }
+
+    func navigate(to next: Location) {
+        guard location != next else { return }
+        history.navigate(to: next)
+        locationChanged()
+    }
+
+    func backClick() {
+        guard canNavigateBackward else { return }
+        history.goBack()
+        locationChanged()
+    }
+
+    func forwardClick() {
+        guard canNavigateForward else { return }
+        history.goForward()
+        locationChanged()
+    }
+
+    func upClick() {
+        guard canNavigateToParent else { return }
+        if location.type == .searchResults, let path = workingDirectory, let destination = Self.location(for: path) {
+            navigate(to: destination)
+        } else if location.type != .recycleBin, let path = workingDirectory,
+                  let parent = URL(fileURLWithPath: path).navigationParent,
+                  let destination = Self.location(for: parent.path) {
+            navigate(to: destination)
+        } else {
+            navigate(to: .home)
+        }
+    }
+
+    func removeLastPageFromBackStack() {
+        history.removeLastPageFromBackStack()
+        propertyChanged.send("canNavigateBackward")
+    }
+
+    private func locationChanged() {
+        loadTask?.cancel()
+        watcherChanges = nil
+        watcher?.stopWatcher()
+        watcher = nil
+        refreshPending = false
+        folder = nil
+        entries = []
+        selection = []
+        filesAndFoldersFilter = ""
+        if let path = workingDirectory {
+            let watcher = MacOSFolderChangeWatcher(url: URL(fileURLWithPath: path, isDirectory: true))
+            do {
+                try watcher.startWatcher()
+                watcherChanges = watcher.folderChanged.sink { [weak self] _ in
+                    guard let self else { return }
+                    if isLoading { refreshPending = true } else { refreshItems() }
+                }
+                self.watcher = watcher
+            } catch {
+                FileLoggerProvider().createLogger("Storage").warning("Could not watch the current directory")
+            }
+        }
+        refreshItems()
+        propertyChanged.send("pageType")
+        contentChanged.send()
+    }
+
+    func refreshIfNoWatcherExistsAsync() async {
+        if watcher == nil, !isLoading { refreshItems() }
+        await loadTask?.value
+    }
+
+    func refreshItems() {
+        loadTask?.cancel()
+        let location = location
+        loadError = nil
+        isLoading = canRefresh
+        propertyChanged.send("isLoading")
+        guard canRefresh else {
+            loadTask = nil
+            return
+        }
+        loadTask = Task { [weak self] in
+            do {
+                let folder: (any BaseStorageFolder)?
+                let entries: [ListedItem]
+                if location.path.hasPrefix("tag:") {
+                    folder = nil
+                    let tags = Ioc.default.getRequiredService(IFileTagsService.self)
+                    let matches = try await tags.getItemsForTagAsync(String(location.path.dropFirst(4)))
+                    var tagged: [ListedItem] = []
+                    for item in matches {
+                        try Task.checkCancellation()
+                        if let folder = try? await SystemStorageFolder.fromPathAsync(item.storable.id) {
+                            tagged.append(UniversalStorageEnumerator.addFolderAsync(folder))
+                        } else if let file = try? await SystemStorageFile.fromPathAsync(item.storable.id) {
+                            tagged.append(UniversalStorageEnumerator.addFileAsync(file))
+                        }
+                    }
+                    entries = tagged
+                } else {
+                    let directory = try await SystemStorageFolder.fromPathAsync(location.path)
+                    folder = directory
+                    entries = try await UniversalStorageEnumerator.listEntries(directory)
+                }
+                try Task.checkCancellation()
+                guard let self else { return }
+                self.folder = folder.map(UniversalStorageEnumerator.addFolderAsync)
+                self.entries = entries
+                self.applyFilesAndFoldersChanges()
+                self.finishLoading()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.loadError = error.localizedDescription
+                self.entries = []
+                self.applyFilesAndFoldersChanges()
+                self.finishLoading()
+            }
+        }
+    }
+
+    private func finishLoading() {
+        isLoading = false
+        propertyChanged.send("isLoading")
+        if refreshPending {
+            refreshPending = false
+            refreshItems()
+        }
+    }
+
+    private func applyFilesAndFoldersChanges() {
+        let filter = [location.query ?? "", filesAndFoldersFilter].filter { !$0.isEmpty }
+        let filtered = entries.filter { item in
+            filter.allSatisfy { item.name?.localizedStandardContains($0) == true }
+        }
+        listedItems = SortingHelper.orderFileList(
+            filtered, sortOption, sortDirection, sortDirectoriesAlongsideFiles: sortDirectoriesAlongsideFiles,
+            sortFilesFirst: sortFilesFirst
+        )
+        if let key = GroupingHelper.getItemGroupKeySelector(groupOption, groupByDateUnit) {
+            let info = GroupingHelper.getGroupInfoSelector(groupOption, groupByDateUnit)
+            groups = Dictionary(grouping: listedItems) { key($0) ?? "" }.map { name, items in
+                let group = GroupedCollection(key: name, items: items)
+                info.initial?(group)
+                group.getExtendedGroupHeaderInfo = info.extended
+                return group
+            }.sorted { left, right in
+                let leftIndex = left.model.sortIndexOverride
+                let rightIndex = right.model.sortIndexOverride
+                if leftIndex != rightIndex {
+                    return groupDirection == .ascending ? leftIndex < rightIndex : leftIndex > rightIndex
+                }
+                let order = left.model.text.localizedStandardCompare(right.model.text)
+                return groupDirection == .ascending ? order == .orderedAscending : order == .orderedDescending
+            }
+        } else {
+            groups = []
+        }
+        setSelection(selection)
+        propertyChanged.send("listedItems")
+    }
+
+    func setSelection(_ paths: Set<String>) {
+        selectedItems = listedItems.filter { $0.itemPath.map(paths.contains) == true }
+        selection = Set(selectedItems.compactMap(\.itemPath))
+        propertyChanged.send("selectedItems")
+    }
+}

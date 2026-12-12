@@ -25,6 +25,8 @@ class BaseDecompressArchiveAction: BaseUIAction {
     var allowsOpenArchive: Bool { false }
     var destination: ArchiveExtractionDestination { .choose }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IStorageArchiveService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let paths = content.pageType == .zipFolder

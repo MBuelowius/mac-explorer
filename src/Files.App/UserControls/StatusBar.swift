@@ -7,8 +7,8 @@ final class StatusBar: NSView {
     private let directoryItemCount = NSTextField(labelWithString: "")
     private let selectedItemsCountString = NSTextField(labelWithString: "")
     private let itemSize = NSTextField(labelWithString: "")
-    private let selectedItemsCountDivider = ShellSurface(fillColor: App.brush("DividerStrokeColorDefaultBrush"))
-    private let itemSizeDivider = ShellSurface(fillColor: App.brush("DividerStrokeColorDefaultBrush"))
+    private let selectedItemsCountDivider = NSBox()
+    private let itemSizeDivider = NSBox()
 
     init() {
         super.init(frame: .zero)
@@ -28,12 +28,17 @@ final class StatusBar: NSView {
             field.textColor = App.brush("TextFillColorSecondaryBrush")
             field.lineBreakMode = .byTruncatingTail
         }
+        // macOS: WinUI Rectangle separators -> AppKit hairline boxes.
         for divider in [selectedItemsCountDivider, itemSizeDivider] {
+            divider.boxType = .custom
+            divider.borderWidth = 0
+            divider.fillColor = App.brush("DividerStrokeColorDefaultBrush")
             divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
             divider.heightAnchor.constraint(equalToConstant: 12).isActive = true
         }
 
-        let topDivider = ShellSurface(fillColor: App.brush("DividerStrokeColorDefaultBrush"))
+        let topDivider = NSBox()
+        topDivider.boxType = .separator
         addSubview(topDivider)
         addSubview(infoTextPanel)
         topDivider.translatesAutoresizingMaskIntoConstraints = false
@@ -57,7 +62,12 @@ final class StatusBar: NSView {
         fatalError("init(coder:) is unavailable")
     }
 
-    func setInfoText(directoryItemCount: String?, selectedItemsCount: String?, itemSize: String?) {
+    func update(from page: any IShellPage, format: StatusBarItemCountFormat) {
+        let model = StatusBarViewModel(page: page, format: format)
+        setInfoText(directoryItemCount: model.directoryItemCount, selectedItemsCount: model.selectedItemsCount, itemSize: model.itemSize)
+    }
+
+    private func setInfoText(directoryItemCount: String?, selectedItemsCount: String?, itemSize: String?) {
         let fields = [self.directoryItemCount, selectedItemsCountString, self.itemSize]
         for (field, text) in zip(fields, [directoryItemCount, selectedItemsCount, itemSize]) {
             field.stringValue = text ?? ""

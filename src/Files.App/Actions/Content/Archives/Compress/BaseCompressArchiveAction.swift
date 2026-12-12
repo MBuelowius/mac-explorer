@@ -27,6 +27,8 @@ class BaseCompressArchiveAction: BaseUIAction {
     }
     var format: ArchiveFormats? { nil }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IStorageArchiveService.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let directory = content.shellPage?.workingDirectory else { return }
         let destination = URL(fileURLWithPath: directory, isDirectory: true)

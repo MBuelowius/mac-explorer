@@ -25,6 +25,8 @@ struct OpenPropertiesAction: IAction {
             && (content.pageType != .searchResults || content.hasSelection)
     }
 
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(FilePropertiesHelpers.self) }
+
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(FilePropertiesHelpers.self)

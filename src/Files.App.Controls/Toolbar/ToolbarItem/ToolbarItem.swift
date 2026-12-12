@@ -16,6 +16,8 @@ public final class ToolbarItem {
     public var subItems: [ToolbarItem] = [] { didSet { changed.send() } }
     public var content: NSView? { didSet { changed.send() } }
     public var themedIcon: String? { didSet { changed.send() } }
+    public var isTrailingAligned = false { didSet { changed.send() } }
+    public var showsLabel: Bool? { didSet { changed.send() } }
     public var iconSize: CGFloat = 16 { didSet { changed.send() } }
     public var isChecked = false { didSet { if oldValue != isChecked { changed.send() } } }
     public var isIndeterminate = false { didSet { if oldValue != isIndeterminate { changed.send() } } }

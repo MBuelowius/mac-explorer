@@ -14,6 +14,7 @@ protocol IAction {
     var mediaHotKey: HotKey { get }
     var automationId: String { get }
     var isExecutable: Bool { get }
+    var isServiceAvailable: Bool { get }
     var isAccessibleGlobally: Bool { get }
     var category: ActionCategory { get }
     func executeAsync(_ parameter: Any?) async throws
@@ -29,6 +30,7 @@ extension IAction {
     var mediaHotKey: HotKey { .none }
     var automationId: String { "" }
     var isExecutable: Bool { true }
+    var isServiceAvailable: Bool { true }
     var isAccessibleGlobally: Bool { true }
     var category: ActionCategory { .unspecified }
 }
