@@ -9,6 +9,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let applicationName = "MacOS.ApplicationName".getLocalizedResource()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppLifecycleHelper.configureHost()
         // macOS: OnLaunched creates and activates the WinUI window -> the AppKit delegate installs menus and opens the first window.
         installMenu(in: NSApplication.shared)
         newWindow(nil)
