@@ -12,6 +12,7 @@ struct ToggleFullScreenAction: IToggleAction {
 
     var category: ActionCategory { .window }
 
+    // macOS: F11 is the system Show Desktop key -> Cmd+Control+F, the AppKit full-screen shortcut.
     var hotKey: HotKey { HotKey(.f, [.ctrl, .control]) }
 
     var isExecutable: Bool {

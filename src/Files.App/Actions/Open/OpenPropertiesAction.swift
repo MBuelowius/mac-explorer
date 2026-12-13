@@ -18,6 +18,7 @@ struct OpenPropertiesAction: IAction {
 
     var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.Properties") }
 
+    // macOS: Alt+Enter -> Cmd+I, Finder's Get Info.
     var hotKey: HotKey { HotKey(.i, .ctrl) }
 
     var isExecutable: Bool {

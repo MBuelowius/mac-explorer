@@ -12,6 +12,7 @@ struct ToggleShowHiddenItemsAction: IToggleAction {
 
     var category: ActionCategory { .show }
 
+    // macOS: Cmd+H hides the app -> Cmd+Shift+., Finder's Show Hidden Files.
     var hotKey: HotKey { HotKey(.oemPeriod, .ctrlShift) }
 
     var isOn: Bool { folders.showHiddenItems }

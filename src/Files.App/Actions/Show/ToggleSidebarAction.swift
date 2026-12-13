@@ -14,7 +14,8 @@ struct ToggleSidebarAction: IToggleAction {
 
     var category: ActionCategory { .show }
 
-    var hotKey: HotKey { HotKey(.s, .ctrlAlt) }
+    // macOS: Ctrl+B -> Control+Cmd+S, Finder's Show Sidebar.
+    var hotKey: HotKey { HotKey(.s, [.ctrl, .control]) }
 
     var isExecutable: Bool {
         sidebar.canToggleSidebar

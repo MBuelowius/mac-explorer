@@ -14,9 +14,10 @@ struct EditPathAction: IAction {
 
     var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.Omnibar.Path") }
 
+    // macOS: Finder's Go to Folder (Cmd+Shift+G) first, then Ctrl+L -> Cmd+L. Alt+D has no slot: Option-D types a character.
     var hotKey: HotKey { HotKey(.g, .ctrlShift) }
 
-    var secondHotKey: HotKey { .none }
+    var secondHotKey: HotKey { HotKey(.l, .ctrl) }
 
     var isExecutable: Bool {
         content.shellPage != nil

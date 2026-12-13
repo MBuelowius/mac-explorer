@@ -55,6 +55,7 @@ final class LayoutCardsAction: ToggleLayoutAction {
 
     override var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.IconLayout.Cards") }
 
+    // macOS: Cmd+Shift+3, 4, 5 and 6 are system screenshot keys and Cmd+1 to 9 select tabs, so Option is added for 3 to 6.
     override var hotKey: HotKey { HotKey(.number3, .ctrlAltShift) }
 
     override var layout: LayoutTypes { .cards }

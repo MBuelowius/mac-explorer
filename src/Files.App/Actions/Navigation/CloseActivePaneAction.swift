@@ -14,6 +14,7 @@ struct CloseActivePaneAction: IAction {
 
     var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.PanelLeftClose") }
 
+    // macOS: Cmd+Option+W is AppKit's Close All Windows, so Shift is added.
     var hotKey: HotKey { HotKey(.w, .ctrlAltShift) }
 
     var isExecutable: Bool {
