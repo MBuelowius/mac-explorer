@@ -1563,3 +1563,7 @@
 "MacOS.HideOthers" = "Hide Others";
 "MacOS.ShowAll" = "Show All";
 "MacOS.OpenTerminal" = "Open in Terminal";
+"MacOS.OpenStorageSettings" = "Open Storage Settings";
+"MacOS.ConnectToServer" = "Connect to Server";
+"MacOS.ConnectToServerDescription" = "Enter an SMB, AFP, or NFS server address.";
+"MacOS.Connect" = "Connect";

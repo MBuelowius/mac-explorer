@@ -45,6 +45,7 @@ enum AppLifecycleHelper {
             return HomeFolder { await quickAccess.getPinnedFoldersAsync() }
         })
         ioc.register(IStorageTrashBinService.self, trash)
+        ioc.register(IWindowsRecentItemsService.self, factory: { WindowsRecentItemsService(settings: generalSettings, trash: trash) })
         ioc.register(RecycleBinLocationItem.self, factory: { RecycleBinLocationItem(trash: trash) })
         ioc.register(IRemovableDrivesService.self, removableDrives)
         ioc.register(INetworkService.self, NetworkService(watcher: removableDrives.createWatcher()))
@@ -78,6 +79,7 @@ enum AppLifecycleHelper {
         ioc.register(IModifiableCommandManager.self, factory: { [unowned ioc] in
             ModifiableCommandManager(commands: ioc.getRequiredService(ICommandManager.self))
         })
+        BaseShellPage.pageInitializers[.home] = HomePage.init
         return ioc
     }
 }

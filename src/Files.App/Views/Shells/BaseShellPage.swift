@@ -91,7 +91,7 @@ class BaseShellPage: NSView, IShellPage {
     var hasItem: Bool { !listedItems.isEmpty }
     var listedItems: [ListedItem] { shellViewModel.listedItems }
     var selectedItems: [ListedItem] { shellViewModel.selectedItems }
-    var canRefresh: Bool { shellViewModel.canRefresh }
+    var canRefresh: Bool { currentPageType == .home || shellViewModel.canRefresh }
     var canNavigateBackward: Bool { shellViewModel.canNavigateBackward }
     var canNavigateForward: Bool { shellViewModel.canNavigateForward }
     var canNavigateToParent: Bool { shellViewModel.canNavigateToParent }
@@ -139,6 +139,10 @@ class BaseShellPage: NSView, IShellPage {
     func whenIsCurrent() async { await shellViewModel.loadTask?.value }
     func refreshIfNoWatcherExistsAsync() async { await shellViewModel.refreshIfNoWatcherExistsAsync() }
     func refreshClick() async {
+        if let home = itemDisplayFrame.subviews.first as? HomePage {
+            await home.refreshWidgets()
+            return
+        }
         shellViewModel.refreshItems()
         await shellViewModel.loadTask?.value
     }
