@@ -26,11 +26,11 @@ struct CreateShortcutFromDialogAction: IAction {
         content.canCreateItem && window.canShowDialog
     }
 
-    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemHelpers.self) }
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(UIFilesystemShortcutHelpers.self) }
 
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
-        let service = try ioc.getCommandService(UIFilesystemHelpers.self)
+        let service = try ioc.getCommandService(UIFilesystemShortcutHelpers.self)
         try await service.createShortcutFromDialogAsync(in: page)
     }
 }
