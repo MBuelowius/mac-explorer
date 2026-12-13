@@ -80,6 +80,13 @@ enum AppLifecycleHelper {
             ModifiableCommandManager(commands: ioc.getRequiredService(ICommandManager.self))
         })
         BaseShellPage.pageInitializers[.home] = HomePage.init
+        BaseShellPage.pageInitializers[.details] = { DetailsLayoutPage($0) }
+        BaseShellPage.pageInitializers[.grid] = { GridLayoutPage($0) }
+        BaseShellPage.pageInitializers[.columns] = { ColumnsLayoutPage($0) }
+        BaseShellPage.pageInitializers[.column] = { ColumnLayoutPage($0) }
+        ioc.register(DetailsLayoutPageCommands.self, DetailsLayoutPageCommandService())
+        ioc.register(NavigationHelpers.self, MacOSNavigationHelpers())
+        ioc.register(IPreviewPopupService.self, PreviewPopupService())
         return ioc
     }
 }

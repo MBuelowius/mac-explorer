@@ -1,10 +1,13 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import Combine
 import FilesStorage
 import FilesShared
 import Foundation
+import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 @MainActor
 final class ShellViewModel {
@@ -26,13 +29,15 @@ final class ShellViewModel {
     private(set) var groups: [GroupedCollection<ListedItem>] = []
     private(set) var loadTask: Task<Void, Never>?
     private(set) var isLoading = false
-    private(set) var loadError: String?
+    private(set) var adaptiveLayout: LayoutTypes = .details
+    private(set) var loadError: Error?
     private var entries: [ListedItem] = []
     private var selection: Set<String> = []
     private var watcher: MacOSFolderChangeWatcher?
     private var watcherChanges: AnyCancellable?
     private var settingsChanges: AnyCancellable?
     private var refreshPending = false
+    private let thumbnails = NSCache<NSString, NSImage>()
 
     var location: Location { history.current }
     var workingDirectory: String? { location.path.hasPrefix("/") ? location.path : nil }
@@ -51,6 +56,7 @@ final class ShellViewModel {
 
     init(history: NavigationHistory<Location>) {
         self.history = history
+        thumbnails.countLimit = 256
         let layout = Ioc.default.getRequiredService(ILayoutSettingsService.self)
         sortOption = layout.defaultSortOption
         sortDirection = layout.defaultDirectorySortDirection
@@ -60,8 +66,10 @@ final class ShellViewModel {
         sortDirectoriesAlongsideFiles = layout.defaultSortDirectoriesAlongsideFiles
         sortFilesFirst = layout.defaultSortFilesFirst
         settingsChanges = Ioc.default.getRequiredService(IFoldersSettingsService.self).propertyChanged.sink { [weak self] key in
-            if ["showHiddenItems", "showDotFiles", "calculateFolderSizes", "ShowHiddenItems", "ShowDotFiles", "CalculateFolderSizes"].contains(key) {
+            if ["ShowHiddenItems", "ShowDotFiles", "CalculateFolderSizes", "ShowThumbnails"].contains(key) {
                 self?.refreshItems()
+            } else if ["ShowFileExtensions", "SizeUnitFormat"].contains(key) {
+                self?.applyFilesAndFoldersChanges()
             }
         }
         locationChanged()
@@ -128,9 +136,17 @@ final class ShellViewModel {
         refreshPending = false
         folder = nil
         entries = []
+        adaptiveLayout = .details
         selection = []
         filesAndFoldersFilter = ""
-        if let path = workingDirectory {
+        startWatcher()
+        refreshItems()
+        propertyChanged.send("pageType")
+        contentChanged.send()
+    }
+
+    private func startWatcher() {
+        if watcher == nil, let path = workingDirectory {
             let watcher = MacOSFolderChangeWatcher(url: URL(fileURLWithPath: path, isDirectory: true))
             do {
                 try watcher.startWatcher()
@@ -143,9 +159,6 @@ final class ShellViewModel {
                 FileLoggerProvider().createLogger("Storage").warning("Could not watch the current directory")
             }
         }
-        refreshItems()
-        propertyChanged.send("pageType")
-        contentChanged.send()
     }
 
     func refreshIfNoWatcherExistsAsync() async {
@@ -157,9 +170,9 @@ final class ShellViewModel {
         loadTask?.cancel()
         let location = location
         loadError = nil
-        isLoading = canRefresh
+        isLoading = canRefresh || location.path == "Network"
         propertyChanged.send("isLoading")
-        guard canRefresh else {
+        guard isLoading else {
             loadTask = nil
             return
         }
@@ -181,20 +194,32 @@ final class ShellViewModel {
                         }
                     }
                     entries = tagged
-                } else {
+                } else if location.path.hasPrefix("/") {
                     let directory = try await SystemStorageFolder.fromPathAsync(location.path)
                     folder = directory
                     entries = try await UniversalStorageEnumerator.listEntries(directory)
+                } else {
+                    throw CocoaError(.fileNoSuchFile)
                 }
                 try Task.checkCancellation()
                 guard let self else { return }
                 self.folder = folder.map(UniversalStorageEnumerator.addFolderAsync)
                 self.entries = entries
+                self.startWatcher()
                 self.applyFilesAndFoldersChanges()
+                let layout = AdaptiveLayoutHelpers.layout(for: entries)
+                if self.adaptiveLayout != layout {
+                    self.adaptiveLayout = layout
+                    self.propertyChanged.send("adaptiveLayout")
+                }
                 self.finishLoading()
             } catch {
                 guard !Task.isCancelled, let self else { return }
-                self.loadError = error.localizedDescription
+                self.loadError = error
+                self.folder = nil
+                self.watcher?.stopWatcher()
+                self.watcher = nil
+                self.watcherChanges = nil
                 self.entries = []
                 self.applyFilesAndFoldersChanges()
                 self.finishLoading()
@@ -214,7 +239,7 @@ final class ShellViewModel {
     private func applyFilesAndFoldersChanges() {
         let filter = [location.query ?? "", filesAndFoldersFilter].filter { !$0.isEmpty }
         let filtered = entries.filter { item in
-            filter.allSatisfy { item.name?.localizedStandardContains($0) == true }
+            filter.allSatisfy { item.itemNameRaw?.localizedStandardContains($0) == true }
         }
         listedItems = SortingHelper.orderFileList(
             filtered, sortOption, sortDirection, sortDirectoriesAlongsideFiles: sortDirectoriesAlongsideFiles,
@@ -244,8 +269,41 @@ final class ShellViewModel {
     }
 
     func setSelection(_ paths: Set<String>) {
-        selectedItems = listedItems.filter { $0.itemPath.map(paths.contains) == true }
+        let next = listedItems.filter { $0.itemPath.map(paths.contains) == true }
+        guard !selectedItems.elementsEqual(next, by: { $0 === $1 }) else { return }
+        selectedItems = next
         selection = Set(selectedItems.compactMap(\.itemPath))
         propertyChanged.send("selectedItems")
+    }
+
+    // macOS: Windows Shell icon and thumbnail extraction -> NSWorkspace and Quick Look representations.
+    func icon(for item: ListedItem) -> NSImage {
+        if let image = item.customIcon ?? item.fileImage { return image }
+        if let path = item.itemPath {
+            let image = NSWorkspace.shared.icon(forFile: path)
+            item.fileImage = image
+            return image
+        }
+        return NSWorkspace.shared.icon(for: item.isFolder ? UTType.folder : UTType.item)
+    }
+
+    func thumbnail(for item: ListedItem, size: CGFloat, scale: CGFloat) async -> NSImage? {
+        guard let path = item.itemPath, !Task.isCancelled else { return nil }
+        let key = "\(size):\(scale):\(item.fileSizeBytes):\(item.itemDateModifiedReal?.timeIntervalSince1970 ?? 0):\(path)" as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        let request = QLThumbnailGenerator.Request(
+            fileAt: URL(fileURLWithPath: path), size: NSSize(width: size, height: size),
+            scale: scale, representationTypes: [.lowQualityThumbnail, .thumbnail]
+        )
+        let generator = QLThumbnailGenerator.shared
+        let result = try? await withTaskCancellationHandler {
+            try await generator.generateBestRepresentation(for: request)
+        } onCancel: {
+            generator.cancel(request)
+        }
+        guard let result, !Task.isCancelled else { return nil }
+        let image = NSImage(cgImage: result.cgImage, size: .zero)
+        thumbnails.setObject(image, forKey: key)
+        return image
     }
 }

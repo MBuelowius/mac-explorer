@@ -77,7 +77,9 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
     func updateStatusBar() {
         let filePage = ![.home, .releaseNotes, .settings].contains(pageType)
         statusBar.isHidden = !(appearanceSettings.showStatusBar && filePage && (owner?.isMultiPaneActive != true || owner?.activePane === self))
-        statusBar.update(from: self, format: appearanceSettings.statusBarItemCountFormat)
+        let activeColumn = owner?.activePaneOrColumn as? ColumnShellPage
+        let statusPage: BaseShellPage = activeColumn?.parentShellPageInstance === self ? activeColumn ?? self : self
+        statusBar.update(from: statusPage, format: appearanceSettings.statusBarItemCountFormat)
         filterHeader.isHidden = !filePage || !general.showFilterHeader
         needsDisplay = true
     }

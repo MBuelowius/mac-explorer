@@ -1,0 +1,55 @@
+// Copyright (c) Files Community
+// Licensed under the MIT License.
+
+@MainActor
+enum ContentPageContextFlyoutFactory {
+    static func items(for page: BaseShellPage, hasSelection: Bool, extended: Bool) -> [ContextMenuFlyoutItemViewModel] {
+        let commands = Ioc.default.getRequiredService(IModifiableCommandManager.self)
+        let settings = Ioc.default.getRequiredService(IGeneralSettingsService.self)
+        func entries(_ codes: [CommandCodes]) -> [ContextMenuFlyoutItemViewModel] {
+            codes.map { .command(commands[$0]) }
+        }
+
+        if hasSelection {
+            var open: [CommandCodes] = [.openItem, .openItemWithApplicationPicker, .openParentFolder]
+            if settings.showOpenInNewTab { open.append(.openInNewTab) }
+            if settings.showOpenInNewWindow { open.append(.openInNewWindow) }
+            if settings.showOpenInNewPane { open += [.openInNewPane, .openInOtherPane] }
+            var other: [CommandCodes] = [.pinFolderToSidebar, .unpinFolderFromSidebar, .launchPreviewPopup, .openProperties]
+            if settings.showOpenTerminal { other.insert(.openTerminal, at: 0) }
+            var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection, .copyItemPath, .rename, .shareItem, .deleteItem]
+            if settings.showCreateFolderWithSelection { edit.insert(.createFolderWithSelection, at: 4) }
+            if extended { edit += [.copyItemPathWithQuotes, .deleteItemPermanently] }
+            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other)
+        }
+
+        let layouts: [CommandCodes] = [.layoutDetails, .layoutList, .layoutCards, .layoutGrid, .layoutColumns, .layoutAdaptive]
+        var sort: [CommandCodes] = [.sortByName, .sortByDateModified, .sortByDateCreated, .sortByType, .sortBySize, .sortByTag]
+        var group = entries([.groupByNone, .groupByName])
+        group += [
+            .submenu("DateModifiedLowerCase".getLocalizedResource(), entries([.groupByDateModifiedDay, .groupByDateModifiedMonth, .groupByDateModifiedYear]))
+        ]
+        group += entries([.groupByType, .groupBySize, .groupByTag])
+        if page.pageType == .searchResults {
+            sort.append(.sortByPath)
+            group += entries([.groupByFolderPath])
+        }
+        if page.pageType == .recycleBin {
+            sort += [.sortByOriginalFolder, .sortByDateDeleted]
+            group += entries([.groupByOriginalFolder])
+            group += [.submenu("DateDeleted".getLocalizedResource(), entries([.groupByDateDeletedDay, .groupByDateDeletedMonth, .groupByDateDeletedYear]))]
+        }
+        var result: [ContextMenuFlyoutItemViewModel] = [
+            .submenu("Layout".getLocalizedResource(), entries(layouts)),
+            .submenu("SortBy".getLocalizedResource(), entries(sort) + [.separator] + entries([.sortAscending, .sortDescending])),
+            .submenu("GroupBy".getLocalizedResource(), group + [.separator] + entries([.groupAscending, .groupDescending])),
+            .command(commands[.refreshItems]),
+            .separator,
+            .submenu("BaseLayoutContextFlyoutNew/Label".getLocalizedResource(), entries([.createFolder, .createFile, .createShortcutFromDialog]))
+        ]
+        result += entries([.pasteItem, .pasteItemAsShortcut, .selectAll, .autoFitColumns, .customizeColumns])
+        if settings.showOpenTerminal { result += entries([.openTerminal]) }
+        if extended { result += entries([.copyPath, .copyPathWithQuotes]) }
+        return result
+    }
+}

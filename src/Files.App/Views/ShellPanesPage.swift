@@ -110,7 +110,12 @@ final class ShellPanesPage: NSView, IShellPanesPage, NSSplitViewDelegate {
     }
 
     func focusActivePane() {
-        if let view = activePaneOrColumn as? NSView { view.window?.makeFirstResponder(view) }
+        guard let page = activePaneOrColumn as? BaseShellPage else { return }
+        if let layout = page.itemDisplayFrame.subviews.first as? any IBaseLayoutPage {
+            layout.focusItems()
+        } else {
+            page.window?.makeFirstResponder(page)
+        }
     }
 
     func getPanes() -> [any IShellPage] { panes }
