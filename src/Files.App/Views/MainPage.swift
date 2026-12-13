@@ -48,8 +48,8 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         NSLayoutConstraint.activate([
             tabControl.topAnchor.constraint(equalTo: topAnchor),
-            // TabView top margin 10 plus the tab row, so the selected tab meets the address bar below it.
-            tabControl.heightAnchor.constraint(equalToConstant: 40),
+            // The selected tab meets the address bar below it.
+            tabControl.heightAnchor.constraint(equalToConstant: 30),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
             sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)

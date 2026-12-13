@@ -71,7 +71,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         NSLayoutConstraint.activate([
             actionsButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 78),
             scroll.leadingAnchor.constraint(equalTo: actionsButton.trailingAnchor, constant: 4),
-            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            // macOS: TabView's 10 pt top margin dropped so the tab row centres on the traffic lights.
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
             scroll.heightAnchor.constraint(equalToConstant: 30),
             addButton.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 2),
             addButton.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -4),
