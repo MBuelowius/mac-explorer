@@ -6,7 +6,8 @@ import AppKit
 public class ToolbarButton: NSButton {
     public var label: String = "" {
         didSet {
-            setAccessibilityLabel(label)
+            // macOS: AutomationProperties.Name -> the NSButton title, which AppKit reports as AXTitle; draw(_:) renders the visible text.
+            title = label
             toolTip = label
             invalidateIntrinsicContentSize()
             needsDisplay = true
@@ -73,7 +74,7 @@ public class ToolbarButton: NSButton {
         }
         self.label = label
         self.themedIcon = themedIcon
-        setAccessibilityLabel(label)
+        title = label
         toolTip = label
         iconView.style = themedIcon
         updateContents()

@@ -35,6 +35,9 @@ struct CommandManagerTests {
         #expect(command.code == .newWindow)
         #expect(command === commands["newwindow"])
         #expect(!command.isExecutable)
+        let modifiable = ioc.getRequiredService(IModifiableCommandManager.self)
+        #expect(modifiable[.newWindow] === command)
+        #expect(modifiable[.deleteItem] !== commands[.deleteItem])
 
         var openedPaths: [String?] = []
         let context = ioc.getRequiredService(IWindowContext.self)
