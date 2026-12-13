@@ -14,6 +14,7 @@ struct NextTabAction: IAction {
 
     var category: ActionCategory { .navigation }
 
+    // macOS: Ctrl+Tab stays on Control; Cmd+Tab is the system app switcher.
     var hotKey: HotKey { HotKey(.tab, .control) }
 
     var isExecutable: Bool {

@@ -12,6 +12,7 @@ struct ToggleSelectAction: IAction {
 
     var category: ActionCategory { .selection }
 
+    // macOS: Cmd+Space opens Spotlight and Cmd+Option+Space the Finder search window, so Option and Shift are added.
     var hotKey: HotKey { HotKey(.space, .ctrlAltShift) }
 
     var isExecutable: Bool {

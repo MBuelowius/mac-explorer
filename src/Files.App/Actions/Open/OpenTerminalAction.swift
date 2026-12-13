@@ -16,6 +16,7 @@ struct OpenTerminalAction: IAction {
 
     var glyph: RichGlyph { RichGlyph("\u{E756}") }
 
+    // macOS: Cmd+` cycles the app's windows system-wide, so Option is added.
     var hotKey: HotKey { HotKey(.oem3, .ctrlAlt) }
 
     var isAccessibleGlobally: Bool { true }

@@ -141,7 +141,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         guard let command = (menuItem.representedObject as? MenuCommand)?.command else { return true }
         Self.configure(menuItem, for: command)
         if let event = NSApp.currentEvent, event.type == .keyDown,
-           NSApp.keyWindow?.firstResponder is NSTextView, !event.modifierFlags.contains(.command) {
+           NSApp.keyWindow?.firstResponder is NSTextView,
+           // macOS: Command-arrow and Command-Backspace move and delete text; leave them to the field editor.
+           !event.modifierFlags.contains(.command)
+            || [Keys.left, .right, .up, .down, .back, .delete].contains(HotKeyHelpers.hotKey(for: event)?.key ?? .none) {
             return false
         }
         return command.isExecutable

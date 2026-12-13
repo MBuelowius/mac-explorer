@@ -7,8 +7,10 @@ final class ModifiableCommandManager: IModifiableCommandManager {
     let pasteItem: any IRichCommand
     let deleteItem: any IRichCommand
     let openProperties: any IRichCommand
+    private let commands: any ICommandManager
 
     init(commands: any ICommandManager) {
+        self.commands = commands
         none = commands.none
         pasteItem = ModifiableCommand(commands[.pasteItem], modifiedCommands: [.shift: commands[.pasteItemToSelection]])
         deleteItem = ModifiableCommand(commands[.deleteItem], modifiedCommands: [.shift: commands[.deleteItemPermanently]])
@@ -22,7 +24,8 @@ final class ModifiableCommandManager: IModifiableCommandManager {
         case .pasteItem: pasteItem
         case .deleteItem: deleteItem
         case .openProperties: openProperties
-        default: none
+        // macOS: upstream returns None here; port callers use this manager for every code, so pass the rest through.
+        default: commands[code]
         }
     }
 }

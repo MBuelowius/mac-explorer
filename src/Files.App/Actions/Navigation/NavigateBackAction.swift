@@ -14,8 +14,10 @@ struct NavigateBackAction: IAction {
 
     var glyph: RichGlyph { RichGlyph("\u{E72B}") }
 
+    // macOS: Alt+Left -> Cmd+[ (Finder); Option-Left moves the caret by word.
     var hotKey: HotKey { HotKey(.oem4, .ctrl) }
 
+    // macOS: Backspace alone is the Mac Delete key; Finder gives it no Back meaning.
     var secondHotKey: HotKey { .none }
 
     var thirdHotKey: HotKey { HotKey(.mouse4) }

@@ -12,6 +12,7 @@ struct RedoAction: IAction {
 
     var category: ActionCategory { .fileSystem }
 
+    // macOS: Ctrl+Y -> Cmd+Shift+Z, the standard Redo in every Mac Edit menu.
     var hotKey: HotKey { HotKey(.z, .ctrlShift) }
 
     var isExecutable: Bool {

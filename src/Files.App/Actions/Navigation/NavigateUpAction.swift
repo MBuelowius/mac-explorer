@@ -14,6 +14,7 @@ struct NavigateUpAction: IAction {
 
     var glyph: RichGlyph { RichGlyph("\u{E74A}") }
 
+    // macOS: Alt+Up -> Cmd+Up, Finder's Enclosing Folder.
     var hotKey: HotKey { HotKey(.up, .ctrl) }
 
     var isExecutable: Bool {

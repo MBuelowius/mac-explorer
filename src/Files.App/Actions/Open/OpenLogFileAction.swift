@@ -10,6 +10,7 @@ struct OpenLogFileAction: IAction {
 
     var category: ActionCategory { .open }
 
+    // macOS: Cmd+. is also Cancel, but sheets and dialogs are key and take it first.
     var hotKey: HotKey { HotKey(.oemPeriod, .ctrl) }
 
     // macOS: Windows debug log file -> Console for the app’s unified log.

@@ -14,6 +14,7 @@ struct NavigateForwardAction: IAction {
 
     var glyph: RichGlyph { RichGlyph("\u{E72A}") }
 
+    // macOS: Alt+Right -> Cmd+] (Finder); Option-Right moves the caret by word.
     var hotKey: HotKey { HotKey(.oem6, .ctrl) }
 
     var secondHotKey: HotKey { HotKey(.mouse5) }

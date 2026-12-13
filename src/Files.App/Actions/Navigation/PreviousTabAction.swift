@@ -14,6 +14,7 @@ struct PreviousTabAction: IAction {
 
     var category: ActionCategory { .navigation }
 
+    // macOS: Ctrl+Shift+Tab stays on Control; Cmd+Shift+Tab is the system app switcher.
     var hotKey: HotKey { HotKey(.tab, [.control, .shift]) }
 
     var isExecutable: Bool {
