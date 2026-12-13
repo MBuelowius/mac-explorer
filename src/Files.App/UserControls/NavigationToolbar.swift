@@ -27,6 +27,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     private var changes: Set<AnyCancellable> = []
     private var paneChanges: AnyCancellable?
     private var suggestions: Task<Void, Never>?
+    private var omnibarAlignment: NSLayoutConstraint!
     var onToggleSidebar: (() -> Void)?
 
     init() {
@@ -44,6 +45,8 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         labels.spacing = 4
         for button in [sidebarButton, back, more, forward, up, refresh, shelf] {
             button.showsLabel = false
+            // AddressToolbarButtonStyle 36x32; the navigation glyphs are FontSize 14, the shelf ThemedIcon 16.
+            button.iconSize = button === shelf ? 16 : 14
             button.widthAnchor.constraint(equalToConstant: 36).isActive = true
             button.heightAnchor.constraint(equalToConstant: 32).isActive = true
         }
@@ -51,14 +54,19 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        // macOS: the owner's window layout lines the address bar up with the content column right of the
+        // sidebar; upstream starts it after the navigation buttons, which stays the floor when the sidebar is narrow.
+        omnibarAlignment = omnibar.leadingAnchor.constraint(equalTo: content.leadingAnchor)
+        omnibarAlignment.priority = .defaultHigh
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 48),
             left.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
             left.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            omnibar.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: 4),
+            omnibar.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 4),
+            omnibarAlignment,
             omnibar.trailingAnchor.constraint(equalTo: labels.leadingAnchor, constant: -4),
             omnibar.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            omnibar.heightAnchor.constraint(equalToConstant: 34),
+            omnibar.heightAnchor.constraint(equalToConstant: 38),
             labels.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
             labels.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
@@ -128,6 +136,10 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         paneChanges = pane?.contentChanged.sink { [weak self] in self?.updatePath() }
         updatePath()
         updateButtons()
+    }
+
+    func alignAddressBar(to x: CGFloat) {
+        if omnibarAlignment.constant != x { omnibarAlignment.constant = x }
     }
 
     func setSidebarToggleVisible(_ visible: Bool, isSidebarOpen: Bool) {

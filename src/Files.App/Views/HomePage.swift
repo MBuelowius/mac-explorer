@@ -28,7 +28,7 @@ final class HomePage: NSView, NSMenuDelegate {
         fill(with: scroll)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 0
         document.fill(with: stack, insets: .init(top: 4, left: 16, bottom: 4, right: 16))
         stack.setContentHuggingPriority(.required, for: .vertical)
         NSLayoutConstraint.activate([

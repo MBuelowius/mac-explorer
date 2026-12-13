@@ -44,7 +44,8 @@ final class WidgetContainerItem: NSView {
     let kind: Kind
     private let settings: any IGeneralSettingsService
     private let widget: NSView
-    private let disclosure = NSButton()
+    private let header: Button
+    private let chevron = NSImageView()
     private var expandedBottom: NSLayoutConstraint!
     private var collapsedBottom: NSLayoutConstraint!
 
@@ -54,44 +55,42 @@ final class WidgetContainerItem: NSView {
         self.settings = settings
         self.widget = widget
         self.viewModel = viewModel
+        header = Button(label: kind.title)
         super.init(frame: .zero)
 
-        // macOS: WinUI Expander -> a native disclosure button and a settings-backed content view.
-        let header = Button(label: kind.title)
+        // macOS: WinUI Expander -> a header button with an SF Symbols chevron and a settings-backed content view.
         let title = NSTextField(labelWithString: kind.title)
         title.font = .systemFont(ofSize: 12, weight: .semibold)
         title.textColor = App.brush("TextFillColorSecondaryBrush")
         title.setAccessibilityElement(false)
         title.lineBreakMode = .byTruncatingTail
         header.addSubview(title)
-        header.addSubview(disclosure)
+        header.addSubview(chevron)
         header.translatesAutoresizingMaskIntoConstraints = false
         title.translatesAutoresizingMaskIntoConstraints = false
-        disclosure.translatesAutoresizingMaskIntoConstraints = false
-        disclosure.bezelStyle = .disclosure
-        disclosure.setButtonType(.onOff)
-        disclosure.refusesFirstResponder = true
-        disclosure.setAccessibilityElement(false)
-        disclosure.target = self
-        disclosure.action = #selector(toggleExpanded(_:))
-        header.invoke = { [weak self] in self?.toggleExpanded(nil) }
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+        chevron.contentTintColor = App.brush("TextFillColorSecondaryBrush")
+        chevron.setAccessibilityElement(false)
+        header.invoke = { [weak self] in self?.toggleExpanded() }
         header.setAccessibilityRole(.disclosureTriangle)
 
         addSubview(header)
         addSubview(widget)
         widget.translatesAutoresizingMaskIntoConstraints = false
+        // ExpanderMinHeight 48 holds the 32 pt ExpanderHeaderInnerHeight hover area centred.
         var constraints = [
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.topAnchor.constraint(equalTo: topAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             header.heightAnchor.constraint(equalToConstant: 32),
             title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
             title.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            disclosure.centerXAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-            disclosure.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            chevron.centerXAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            chevron.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             widget.leadingAnchor.constraint(equalTo: leadingAnchor),
             widget.trailingAnchor.constraint(equalTo: trailingAnchor),
-            widget.topAnchor.constraint(equalTo: header.bottomAnchor)
+            widget.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8)
         ]
         if let options {
             addSubview(options)
@@ -107,7 +106,7 @@ final class WidgetContainerItem: NSView {
             constraints.append(header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor))
         }
         expandedBottom = widget.bottomAnchor.constraint(equalTo: bottomAnchor)
-        collapsedBottom = header.bottomAnchor.constraint(equalTo: bottomAnchor)
+        collapsedBottom = header.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)
         NSLayoutConstraint.activate(constraints)
         updateExpansion()
     }
@@ -115,14 +114,15 @@ final class WidgetContainerItem: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    @objc private func toggleExpanded(_ sender: Any?) {
+    private func toggleExpanded() {
         settings[keyPath: kind.expansion].toggle()
     }
 
     func updateExpansion() {
         let expanded = settings[keyPath: kind.expansion]
-        disclosure.state = expanded ? .on : .off
-        (disclosure.superview as? NSButton)?.setAccessibilityValue(expanded as NSNumber)
+        // macOS: disclosure convention, down when expanded and right when collapsed (issue #8).
+        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        header.setAccessibilityValue(expanded as NSNumber)
         widget.isHidden = !expanded
         if expanded {
             collapsedBottom.isActive = false
