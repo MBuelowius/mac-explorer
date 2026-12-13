@@ -34,4 +34,17 @@ struct LayoutTests {
         #expect(!visible.contains(ids.path))
         #expect(DetailsLayoutPage.columnDefinitions(settings: settings, pageType: .searchResults).contains { $0.id == ids.path })
     }
+
+    @MainActor
+    @Test func columnChainResolvesSymlinkedAncestors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("real/a"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("real"))
+        // The temporary directory sits under /var, itself a symlink to /private/var, like /tmp.
+        let chain = ColumnsLayoutPage.pathChain(for: root.appendingPathComponent("link/a").path, roots: [], existingRoot: nil)
+        #expect(chain.prefix(2) == ["/", "/private"])
+        #expect(chain.last?.hasSuffix("/real/a") == true)
+        #expect(chain.allSatisfy { !$0.contains("/link") })
+    }
 }

@@ -195,7 +195,7 @@ final class ShellViewModel {
                     }
                     entries = tagged
                 } else if location.path.hasPrefix("/") {
-                    let directory = try await SystemStorageFolder.fromPathAsync(location.path)
+                    let directory = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)
                     folder = directory
                     entries = try await UniversalStorageEnumerator.listEntries(directory)
                 } else {

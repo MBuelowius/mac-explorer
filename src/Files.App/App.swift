@@ -296,6 +296,8 @@ extension App {
             "App.Theme.FillColorAttention": attention,
             "App.Theme.FillColorAttentionBrush": attention,
             "App.Theme.CardBackgroundFillColorTertiaryBrush": ThemeColors(0xFFFFFFFF, 0x12FFFFFF, highContrast: window),
+            "CardBackgroundFillColorDefaultBrush": ThemeColors(0xB3FFFFFF, 0x0DFFFFFF, highContrast: window),
+            "SystemFillColorNeutralBackgroundBrush": ThemeColors(0x06000000, 0x08FFFFFF, highContrast: window),
             "App.Theme.IconBaseColor": ThemeColors(0xDB202020, 0xD8F0F0F0, highContrast: .labelColor),
             "App.Theme.IconBaseBrush": ThemeColors(0xDB202020, 0xD8F0F0F0, highContrast: .labelColor),
             "LayerFillColorDefaultBrush": ThemeColors(0x80FFFFFF, 0x4C3A3A3A, highContrast: window),

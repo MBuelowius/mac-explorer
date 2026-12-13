@@ -48,6 +48,14 @@ extension URL {
             .appendingPathComponent(path).standardizedFileURL
     }
 
+    // macOS: realpath keeps the /private prefix that resolvingSymlinksInPath and standardizedFileURL strip again, so a
+    // symlinked folder such as /tmp resolves to a path that lists as a folder.
+    var realPath: String {
+        guard let pointer = realpath(path, nil) else { return path }
+        defer { free(pointer) }
+        return String(cString: pointer)
+    }
+
     var navigationParent: URL? {
         guard path != "/",
               (try? resourceValues(forKeys: [.isVolumeKey]).isVolume) != true else { return nil }
