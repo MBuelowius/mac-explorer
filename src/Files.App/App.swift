@@ -32,31 +32,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        (NSApp.keyWindow as? MainWindow ?? mainWindows.values.first)?.mainPage.saveSession()
+        let context = Ioc.default.getRequiredService(IWindowContext.self)
+        (context.window as? MainWindow ?? mainWindows.values.first)?.mainPage.saveSession()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? MainWindow else { return }
-        Ioc.default.getRequiredService(IWindowContext.self).window = window
+        let context = Ioc.default.getRequiredService(IWindowContext.self)
+        // macOS: WinUI's retained window context -> keep the last key file window through app deactivation.
+        guard context.window !== window else { return }
+        context.window = window
         window.mainPage.bindContexts()
         window.mainPage.saveSession()
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        guard let window = notification.object as? MainWindow else { return }
-        let context = Ioc.default.getRequiredService(IWindowContext.self)
-        if let next = NSApp.keyWindow as? MainWindow, next !== window { return }
-        if context.window === window {
-            context.window = nil
-            window.mainPage.unbindContexts()
-        }
-    }
-
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? MainWindow else { return }
-        if window.isKeyWindow || mainWindows.count == 1 { window.mainPage.saveSession() }
-        mainWindows.removeValue(forKey: ObjectIdentifier(window))
         let context = Ioc.default.getRequiredService(IWindowContext.self)
+        if context.window === window || mainWindows.count == 1 { window.mainPage.saveSession() }
+        mainWindows.removeValue(forKey: ObjectIdentifier(window))
         if context.window === window {
             context.window = nil
             window.mainPage.unbindContexts()
@@ -87,10 +81,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
 
     static func execute(_ command: any IRichCommand, in window: NSWindow?, prepare: (() -> (() -> Void))? = nil) {
         guard prepare != nil || command.isExecutable else { return }
-        let origin = window ?? NSApp.keyWindow
+        let context = Ioc.default.getRequiredService(IWindowContext.self)
+        let origin = window ?? NSApp.keyWindow ?? context.window
         let requiresWindow = origin != nil
         Task { @MainActor [weak origin] in
-            guard !requiresWindow || (origin != nil && origin === NSApp.keyWindow) else { return }
+            if requiresWindow {
+                guard let origin else { return }
+                // macOS: Actions read the shared contexts of the window that owns them.
+                guard origin === (origin is MainWindow ? context.window : NSApp.keyWindow) else { return }
+            }
             let clearContext = prepare?()
             defer { clearContext?() }
             guard command.isExecutable else { return }

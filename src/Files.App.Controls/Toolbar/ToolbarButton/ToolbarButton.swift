@@ -109,6 +109,8 @@ public class ToolbarButton: NSButton {
         super.hitTest(point) == nil ? nil : self
     }
 
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isEnabled }
+
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
