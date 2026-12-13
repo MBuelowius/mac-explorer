@@ -60,9 +60,12 @@ final class ColumnsLayoutPage: BaseLayoutPage {
             page.columnsOwner = self
             let blade = BladeItem(content: shell)
             blade.preferredWidth = { [weak page] in page?.preferredColumnWidth ?? 200 }
-            let changes = shell.shellViewModel.propertyChanged.sink { [weak blade, weak shell] key in
+            let changes = shell.shellViewModel.propertyChanged.sink { [weak self, weak blade, weak shell] key in
                 guard let shell else { return }
-                if key == "isLoading", !shell.shellViewModel.isLoading, shell.hasItem { blade?.fitWidth() }
+                if key == "isLoading", !shell.shellViewModel.isLoading, shell.hasItem {
+                    blade?.fitWidth()
+                    self?.revealLastColumn()
+                }
                 if shell.isCurrentPane { (shell.parentShellPageInstance as? ModernShellPage)?.updateStatusBar() }
             }
             columns.append(Column(path: path, shell: shell, page: page, blade: blade, changes: changes))
@@ -132,17 +135,26 @@ final class ColumnsLayoutPage: BaseLayoutPage {
     private func revealLastColumn() {
         let clip = scrollView.contentView
         scrollView.layoutSubtreeIfNeeded()
-        clip.scroll(to: NSPoint(x: max(0, bladeView.bounds.width - clip.bounds.width), y: 0))
+        var end = clip.bounds
+        end.origin.x = bladeView.frame.maxX
+        // macOS: the clip view's content insets keep the first column clear of the floating sidebar, so clamp through
+        // the clip view instead of to zero.
+        clip.scroll(to: clip.constrainBoundsRect(end).origin)
         scrollView.reflectScrolledClipView(clip)
     }
 
     private func pathChain(for path: String) -> [String] {
         guard path.hasPrefix("/") else { return [path] }
         let persisted = Set(Ioc.default.getRequiredService(IQuickAccessService.self).pinnedFolders)
-        let existingRoot = columns.first?.path
-        var url = URL(fileURLWithPath: path, isDirectory: true)
+        return Self.pathChain(for: path, roots: persisted, existingRoot: columns.first?.path)
+    }
+
+    static func pathChain(for path: String, roots: Set<String>, existingRoot: String?) -> [String] {
+        // macOS: listed items carry real paths, so an ancestor reached through a symlink such as /tmp only matches them
+        // when the chain is built from the real path too.
+        var url = URL(fileURLWithPath: URL(fileURLWithPath: path).realPath, isDirectory: true)
         var paths = [url.path]
-        while !persisted.contains(url.path), url.path != existingRoot, let parent = url.navigationParent {
+        while !roots.contains(url.path), url.path != existingRoot, let parent = url.navigationParent {
             url = parent
             paths.append(url.path)
         }

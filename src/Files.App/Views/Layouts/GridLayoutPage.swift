@@ -66,11 +66,23 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         }
     }
 
+    // macOS: WinUI LocalRegularItemContainerStyle and the card border -> one rounded layer. A layer border draws
+    // above the preview and the details, like the container presenter's selection border.
     private final class TileSurface: NSView {
         var card = false { didSet { needsDisplay = true } }
         var selected = false { didSet { needsDisplay = true } }
         var highlighted = false { didSet { needsDisplay = true } }
         private var hovered = false
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+        override var wantsUpdateLayer: Bool { true }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -81,21 +93,16 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
         override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
 
-        override func draw(_ dirtyRect: NSRect) {
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-            if selected || highlighted {
-                NSColor.controlAccentColor.withAlphaComponent(0.20).setFill()
-                path.fill()
-                NSColor.controlAccentColor.setStroke()
-                path.stroke()
-            } else if card || hovered {
-                App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush").setFill()
-                path.fill()
-                if card {
-                    App.brush("CardStrokeColorDefaultBrush").setStroke()
-                    path.stroke()
-                }
-            }
+        override func updateLayer() {
+            guard let layer else { return }
+            let selected = selected || highlighted
+            let background: NSColor = hovered ? App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush")
+                : selected || card ? App.brush("CardBackgroundFillColorDefaultBrush") : .clear
+            layer.cornerRadius = 8
+            layer.masksToBounds = true
+            layer.backgroundColor = background.cgColor
+            layer.borderWidth = selected ? 2 : card ? 1 : 0
+            layer.borderColor = (selected ? NSColor.controlAccentColor : App.brush("CardStrokeColorDefaultBrush")).cgColor
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -295,57 +302,102 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let label = fileLabel(item.name ?? "", tooltip: item.itemTooltipText)
         label.identifier = Self.itemNameIdentifier
         label.alphaValue = item.opacity
+        let surface = tile.surface
         if mode == .grid {
             let width = LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize)
-            let box = iconBox(item, height: width, size: min(width - 24, itemIconSize))
+            let box = iconBox(item, size: min(width - 24, itemIconSize))
             label.alignment = .center
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
-            let stack = NSStackView(views: [box, label, NSView()])
-            stack.orientation = .vertical
-            stack.alignment = .width
-            stack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 8, right: 4)
-            tile.surface.fill(with: stack)
-        } else {
-            let dimensions = cardDimensions
-            let isSmall = settings.cardsViewSize == .small
-            let box = iconBox(item, height: dimensions.image.height, size: itemIconSize)
-            label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-            label.maximumNumberOfLines = settings.cardsViewSize == .extraLarge ? 1 : 2
-            label.cell?.wraps = label.maximumNumberOfLines > 1
-            let metadata = fileLabel(item.itemType ?? "")
-            metadata.textColor = App.brush("TextFillColorSecondaryBrush")
-            metadata.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            let details = NSStackView(views: [label, metadata, NSView()])
-            details.orientation = .vertical
-            details.alignment = .width
-            details.spacing = 4
-            details.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
-            if let size = item.fileSize {
-                details.addArrangedSubview(fileLabel(size))
+            label.preferredMaxLayoutWidth = width - 8
+            for view in [box, label] {
+                surface.addSubview(view)
+                view.translatesAutoresizingMaskIntoConstraints = false
             }
-            if !isSmall, let contextual = item.contextualProperty ?? item.itemDateModified {
-                details.addArrangedSubview(fileLabel(contextual))
-            }
-            let stack = NSStackView(views: [box, details])
-            stack.orientation = isSmall ? .horizontal : .vertical
-            stack.alignment = isSmall ? .height : .width
-            stack.spacing = 0
-            if isSmall { box.widthAnchor.constraint(equalToConstant: dimensions.image.width).isActive = true }
-            tile.surface.fill(with: stack)
+            NSLayoutConstraint.activate([
+                box.topAnchor.constraint(equalTo: surface.topAnchor),
+                box.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+                box.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+                box.heightAnchor.constraint(equalToConstant: width),
+                label.topAnchor.constraint(equalTo: box.bottomAnchor),
+                label.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 4),
+                label.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -4),
+                label.heightAnchor.constraint(equalToConstant: 60)
+            ])
+            return tile
         }
+        let dimensions = cardDimensions
+        let horizontal = settings.cardsViewSize == .small
+        let preview = iconBox(item, size: itemIconSize)
+        preview.fillColor = App.brush("SystemFillColorNeutralBackgroundBrush")
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        label.maximumNumberOfLines = settings.cardsViewSize == .extraLarge ? 1 : 2
+        label.cell?.wraps = label.maximumNumberOfLines > 1
+        label.preferredMaxLayoutWidth = dimensions.details.width - 24
+        let contextual = horizontal ? nil : item.contextualProperty ?? item.itemDateModified
+        let top = detailsStack([label, captionLabel(item.itemType)])
+        let bottom = detailsStack([captionLabel(contextual), captionLabel(item.fileSize)])
+        let details = NSView()
+        for (parent, view) in [(surface, preview), (surface, details), (details, top), (details, bottom)] {
+            parent.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+            preview.topAnchor.constraint(equalTo: surface.topAnchor),
+            details.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            details.bottomAnchor.constraint(equalTo: surface.bottomAnchor),
+            horizontal ? preview.bottomAnchor.constraint(equalTo: surface.bottomAnchor)
+                : preview.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+            horizontal ? details.topAnchor.constraint(equalTo: surface.topAnchor)
+                : details.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+            horizontal ? details.leadingAnchor.constraint(equalTo: preview.trailingAnchor)
+                : details.topAnchor.constraint(equalTo: preview.bottomAnchor),
+            horizontal ? preview.widthAnchor.constraint(equalToConstant: dimensions.image.width)
+                : preview.heightAnchor.constraint(equalToConstant: dimensions.image.height),
+            top.topAnchor.constraint(equalTo: details.topAnchor, constant: 4),
+            top.leadingAnchor.constraint(equalTo: details.leadingAnchor, constant: 12),
+            top.trailingAnchor.constraint(equalTo: details.trailingAnchor, constant: -12),
+            bottom.leadingAnchor.constraint(equalTo: details.leadingAnchor, constant: 12),
+            bottom.trailingAnchor.constraint(equalTo: details.trailingAnchor, constant: -12),
+            // Upstream keeps a 16 pt tag row and 4 pt spacing below the size.
+            bottom.bottomAnchor.constraint(equalTo: details.bottomAnchor, constant: -24)
+        ])
         return tile
     }
 
-    private func iconBox(_ item: ListedItem, height: CGFloat, size: CGFloat) -> NSView {
-        let box = NSView()
-        box.heightAnchor.constraint(equalToConstant: height).isActive = true
-        guard let icon = fileIcon(item, size: size) else { return box }
-        box.addSubview(icon)
+    private func captionLabel(_ value: String?) -> NSTextField? {
+        guard let value, !value.isEmpty else { return nil }
+        let field = fileLabel(value)
+        field.textColor = App.brush("TextFillColorSecondaryBrush")
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        return field
+    }
+
+    private func detailsStack(_ views: [NSView?]) -> NSStackView {
+        let stack = NSStackView(views: views.compactMap(\.self))
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        return stack
+    }
+
+    private func iconBox(_ item: ListedItem, size: CGFloat) -> NSBox {
+        let box = NSBox()
+        box.boxType = .custom
+        box.borderWidth = 0
+        box.titlePosition = .noTitle
+        box.contentViewMargins = .zero
+        guard let icon = fileIcon(item, size: size), let content = box.contentView else { return box }
+        // GridViewThumbnailCornerRadius
+        icon.wantsLayer = true
+        icon.layer?.cornerRadius = 2
+        icon.layer?.masksToBounds = true
+        content.addSubview(icon)
         icon.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            icon.centerXAnchor.constraint(equalTo: box.centerXAnchor),
-            icon.centerYAnchor.constraint(equalTo: box.centerYAnchor)
+            icon.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
         return box
     }
