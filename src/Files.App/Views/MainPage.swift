@@ -127,6 +127,7 @@ final class MainPage: NSView, NSMenuDelegate {
 
     func selectNumberedTab(_ number: Int) -> Bool { tabControl.selectNumberedTab(number) }
     func saveSession() { viewModel.saveSession(tabControl) }
+    private var ownsContexts: Bool { tabsContext.control === tabControl }
 
     func bindContexts() {
         tabsContext.control = tabControl
@@ -138,11 +139,10 @@ final class MainPage: NSView, NSMenuDelegate {
         homeContext.selectedTaggedItems = []
         shelfContext.selectedItems = []
         tagsContext.taggedItems = selectedTaggedItems
-        updateActivePane()
     }
 
     func unbindContexts() {
-        guard tabsContext.control === tabControl else { return }
+        guard ownsContexts else { return }
         tabsContext.control = nil
         contentContext.updatePage(nil)
         sidebarContext.rightClickedItem = nil
@@ -165,7 +165,7 @@ final class MainPage: NSView, NSMenuDelegate {
             page.navigationToolbar = navToolbar
             pageContent.fill(with: page)
         }
-        if window?.isKeyWindow == true { contentContext.updatePage(page) }
+        if ownsContexts { contentContext.updatePage(page) }
         paneChanges = page?.propertyChanged.sink { [weak self] key in
             if key == "activePaneOrColumn" { self?.updateActivePane() }
         }
@@ -196,7 +196,7 @@ final class MainPage: NSView, NSMenuDelegate {
         selectedTaggedItems = isTagPage ? (pane?.selectedItems ?? []).compactMap { item in
             item.itemPath.map { (path: $0, isFolder: item.isFolder) }
         } : []
-        if window?.isKeyWindow == true { tagsContext.taggedItems = selectedTaggedItems }
+        if ownsContexts { tagsContext.taggedItems = selectedTaggedItems }
     }
 
     private func reloadSidebar() {
@@ -223,7 +223,7 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         let open = !minimal || isMinimalPaneOpen
         if sidebarControl.isPaneOpen != open { sidebarControl.isPaneOpen = open }
-        if window?.isKeyWindow == true {
+        if ownsContexts {
             let canToggle = next != .minimal
             if sidebarContext.canToggleSidebar != canToggle { sidebarContext.canToggleSidebar = canToggle }
         }
@@ -242,7 +242,7 @@ final class MainPage: NSView, NSMenuDelegate {
     private func sidebarMenu(for item: (any ISidebarItemModel)?) -> NSMenu? {
         let location = (item as? SidebarViewModel.SidebarItem)?.location
         rightClickedSidebarItem = location
-        sidebarContext.rightClickedItem = location
+        if ownsContexts { sidebarContext.rightClickedItem = location }
         guard let location, let path = location.path, path != "Home" else {
             if location != nil { return nil }
             let menu = NSMenu()
@@ -269,7 +269,7 @@ final class MainPage: NSView, NSMenuDelegate {
         let menu = App.commandMenu(codes, prepare: { [weak self, weak location] in
             self?.sidebarContext.rightClickedItem = location
             return { [weak self] in
-                guard let self, self.window?.isKeyWindow == true else { return }
+                guard let self, self.ownsContexts else { return }
                 self.sidebarContext.rightClickedItem = nil
             }
         })
@@ -286,7 +286,7 @@ final class MainPage: NSView, NSMenuDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.rightClickedSidebarItem = nil
-            if self.window?.isKeyWindow == true { self.sidebarContext.rightClickedItem = nil }
+            if self.ownsContexts { self.sidebarContext.rightClickedItem = nil }
         }
     }
 }

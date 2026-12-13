@@ -8,6 +8,7 @@ final class MainPageViewModel {
     let appearance = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private let general = Ioc.default.getRequiredService(IGeneralSettingsService.self)
     private let appSettings = Ioc.default.getRequiredService(IAppSettingsService.self)
+    private let tabsContext = Ioc.default.getRequiredService(IMultitaskingContext.self)
     private var sessionChanges: AnyCancellable?
 
     func loadTabs(in tabBar: TabBar, initialPath: String?, restoreSession: Bool) {
@@ -37,8 +38,8 @@ final class MainPageViewModel {
         }
         if tabBar.items.isEmpty { addPaths(["Home"], in: tabBar) }
         sessionChanges = tabBar.sessionChanged.sink { [weak self, weak tabBar] in
-            guard let tabBar, tabBar.window?.isKeyWindow == true else { return }
-            self?.saveSession(tabBar)
+            guard let self, let tabBar, tabsContext.control === tabBar else { return }
+            saveSession(tabBar)
         }
     }
 
