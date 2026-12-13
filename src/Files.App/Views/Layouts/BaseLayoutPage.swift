@@ -173,7 +173,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
                 guard response == .alertSecondButtonReturn else { return }
             }
             do {
-                try await Task.detached { try FileManager.default.moveItem(at: source, to: destination) }.value
+                try await FilesystemOperations.renameAsync(source.path, destination.lastPathComponent)
                 guard let shell, shell.shellViewModel.location == location else { return }
                 await shell.refreshClick()
                 await shell.selectItem(destination.path)
