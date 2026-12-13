@@ -15,6 +15,24 @@ final class ColumnShellPage: BaseShellPage {
         navigateContentFrame()
     }
 
+    override var layoutType: LayoutTypes {
+        get { parentShellPageInstance?.layoutType ?? .columns }
+        set { parentShellPageInstance?.layoutType = newValue }
+    }
+
+    override var canNavigateBackward: Bool { parentShellPageInstance?.canNavigateBackward == true }
+    override var canNavigateForward: Bool { parentShellPageInstance?.canNavigateForward == true }
+    override func backClick() { parentShellPageInstance?.backClick() }
+    override func forwardClick() { parentShellPageInstance?.forwardClick() }
+    override func upClick() { parentShellPageInstance?.upClick() }
+    override func focusFilterHeader() { parentShellPageInstance?.focusFilterHeader() }
+    override func submitSearch(_ query: String) { parentShellPageInstance?.submitSearch(query) }
+    override func navigateToPath(_ path: String) {
+        if let url = URL.navigationURL(path, relativeTo: workingDirectory) {
+            parentShellPageInstance?.navigateToPath(url.path)
+        }
+    }
+
     override func navigateHome() { parentShellPageInstance?.navigateHome() }
     override func navigateToReleaseNotes() { parentShellPageInstance?.navigateToReleaseNotes() }
     override func navigateToSettings(_ selectItem: String?) { parentShellPageInstance?.navigateToSettings(selectItem) }

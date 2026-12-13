@@ -28,6 +28,7 @@ class BaseShellPage: NSView, IShellPage {
     let itemDisplayFrame = NSView()
     private(set) var currentPageType: PageType?
     private var displayedLocation: ShellViewModel.Location?
+    private var displayedLayout: LayoutTypes?
     let shellViewModel: ShellViewModel
     let propertyChanged = PassthroughSubject<String, Never>()
     let contentChanged = PassthroughSubject<Void, Never>()
@@ -36,13 +37,16 @@ class BaseShellPage: NSView, IShellPage {
     private var changes: Set<AnyCancellable> = []
     private var layoutByPath: [String: LayoutTypes] = [:]
     var isRenamingItem = false { didSet { propertyChanged.send("isRenamingItem") } }
-    var renameRequested: (() -> Void)?
 
     init(history: NavigationHistory<ShellViewModel.Location>, layouts: [String: LayoutTypes] = [:]) {
         shellViewModel = ShellViewModel(history: history)
         layoutByPath = layouts
         super.init(frame: .zero)
-        shellViewModel.propertyChanged.sink { [weak self] key in self?.propertyChanged.send(key) }.store(in: &changes)
+        shellViewModel.propertyChanged.sink { [weak self] key in
+            guard let self else { return }
+            if key == "adaptiveLayout", layoutType == .adaptive { navigateContentFrame() }
+            propertyChanged.send(key)
+        }.store(in: &changes)
         shellViewModel.contentChanged.sink { [weak self] in
             self?.navigateContentFrame()
             self?.contentChanged.send()
@@ -73,6 +77,7 @@ class BaseShellPage: NSView, IShellPage {
             }
         }
         set {
+            guard layoutType != newValue else { return }
             layoutByPath[shellViewModel.location.path] = newValue
             navigateContentFrame()
             propertyChanged.send("layoutType")
@@ -80,10 +85,11 @@ class BaseShellPage: NSView, IShellPage {
     }
 
     var displayedLayoutType: LayoutTypes {
-        if layoutType == .adaptive || (layoutType == .columns && (pageType == .searchResults || shellViewModel.location.path.hasPrefix("tag:"))) {
-            return .details
-        }
-        return layoutType
+        if isColumnView { return .columns }
+        let requested = layoutType
+        if requested == .adaptive { return shellViewModel.adaptiveLayout }
+        if requested == .columns && ([.searchResults, .recycleBin].contains(pageType) || workingDirectory == nil) { return .details }
+        return requested
     }
 
     var folder: ListedItem? { shellViewModel.folder }
@@ -144,7 +150,14 @@ class BaseShellPage: NSView, IShellPage {
     }
     func backClick() { shellViewModel.backClick() }
     func forwardClick() { shellViewModel.forwardClick() }
-    func upClick() { shellViewModel.upClick() }
+    func upClick() {
+        if displayedLayoutType == .columns, let directory = workingDirectory,
+           let parent = URL(fileURLWithPath: directory).navigationParent {
+            navigateToPath(parent.path)
+        } else {
+            shellViewModel.upClick()
+        }
+    }
 
     func updatePathUIToWorkingDirectoryAsync(_ newWorkingDir: String?, singleItemOverride: String?) async {
         if let newWorkingDir { navigateToPath(newWorkingDir) }
@@ -153,6 +166,9 @@ class BaseShellPage: NSView, IShellPage {
 
     func navigateToPath(_ path: String) {
         guard let location = ShellViewModel.location(for: path, relativeTo: workingDirectory) else { return }
+        if displayedLayoutType == .columns, location.type == .folder, location.path.hasPrefix("/") {
+            layoutByPath[location.path] = .columns
+        }
         shellViewModel.navigate(to: location)
     }
 
@@ -182,14 +198,18 @@ class BaseShellPage: NSView, IShellPage {
     }
     func selectAllItems() { shellViewModel.setSelection(Set(listedItems.compactMap(\.itemPath))) }
     func toggleSelection() { selectedItems.isEmpty ? selectAllItems() : clearSelection() }
-    func startRename() { renameRequested?() }
+    func startRename() { (itemDisplayFrame.subviews.first as? any IBaseLayoutPage)?.startRename() }
     func selectItem(_ path: String) async {
+        if let columns = itemDisplayFrame.subviews.first as? ColumnsLayoutPage {
+            await columns.selectItem(path)
+            return
+        }
         let location = shellViewModel.location
         await shellViewModel.loadTask?.value
         if shellViewModel.location == location { shellViewModel.setSelection([path]) }
     }
     func refreshTagGroups() async { await refreshClick() }
-    func updateOpenTabsPreferences() { resetNavigationStackLayoutMode() }
+    func updateOpenTabsPreferences() { navigateContentFrame() }
 
     override var acceptsFirstResponder: Bool { true }
     override func becomeFirstResponder() -> Bool {
@@ -217,17 +237,29 @@ class BaseShellPage: NSView, IShellPage {
     func navigateContentFrame() {
         let type = contentPageType()
         let location = shellViewModel.location
-        guard currentPageType != type || displayedLocation != location else { return }
-        renameRequested = nil
+        let layout = displayedLayoutType
+        guard currentPageType != type || displayedLocation != location || displayedLayout != layout else { return }
+        if type == .columns, let columns = itemDisplayFrame.subviews.first as? ColumnsLayoutPage {
+            displayedLocation = location
+            columns.navigate(to: location.path)
+            return
+        }
+        let restoreFocus = (window?.firstResponder as? NSView).map { $0 === self || $0.isDescendant(of: itemDisplayFrame) } == true
+        if let active = owner?.activePaneOrColumn as? ColumnShellPage, active.parentShellPageInstance === self {
+            owner?.activate(self)
+        }
         if isRenamingItem { isRenamingItem = false }
         currentPageType = type
         displayedLocation = location
+        displayedLayout = layout
         itemDisplayFrame.subviews.forEach { $0.removeFromSuperview() }
         if let create = Self.pageInitializers[type] {
-            itemDisplayFrame.fill(with: create(.init(
+            let view = create(.init(
                 navPathParam: location.path, associatedTabInstance: self,
                 searchQuery: location.query, selectItem: location.settingsItem
-            )))
+            ))
+            itemDisplayFrame.fill(with: view)
+            if restoreFocus { (view as? any IBaseLayoutPage)?.focusItems() }
         }
     }
 

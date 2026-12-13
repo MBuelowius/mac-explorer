@@ -6,7 +6,34 @@ protocol NavigationHelpers: AnyObject {
     func openSelectedItemsAsync(_ paths: [String], withApplicationPicker: Bool) async throws
 }
 
+import AppKit
 import Foundation
+import UniformTypeIdentifiers
+
+@MainActor
+final class MacOSNavigationHelpers: NavigationHelpers {
+    // macOS: WinRT Launcher and Open With picker -> Launch Services and an application-only open panel.
+    func openSelectedItemsAsync(_ paths: [String], withApplicationPicker: Bool) async throws {
+        let urls = paths.map { URL(fileURLWithPath: $0) }
+        guard !urls.isEmpty else { return }
+        guard withApplicationPicker else {
+            for path in paths { try OpenItemAction.openFile(path) }
+            return
+        }
+        let picker = NSOpenPanel()
+        picker.title = "ChooseAnotherApp".getLocalizedResource()
+        picker.prompt = "Open".getLocalizedResource()
+        picker.directoryURL = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first
+        picker.allowedContentTypes = [.applicationBundle]
+        let keyWindow = NSApp.keyWindow
+        let response = await withCheckedContinuation { continuation in
+            if let keyWindow { picker.beginSheetModal(for: keyWindow) { continuation.resume(returning: $0) } }
+            else { picker.begin { continuation.resume(returning: $0) } }
+        }
+        guard response == .OK, let application = picker.url else { return }
+        _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
 
 // macOS: WinUI path normalization and drive roots -> file URLs and mounted volume roots.
 extension URL {
