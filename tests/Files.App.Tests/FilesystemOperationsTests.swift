@@ -74,6 +74,17 @@ struct FilesystemOperationsTests {
         #expect(try names("Target") == ["a.txt", "a (2).txt"])
     }
 
+    @Test func renameFailsIfExistsButAllowsCaseOnlyChange() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try make("a.txt")
+        try make("b.txt")
+        try await FilesystemOperations.renameAsync(path("a.txt"), "c.txt")
+        await #expect(throws: (any Error).self) { try await FilesystemOperations.renameAsync(path("c.txt"), "b.txt") }
+        try await FilesystemOperations.renameAsync(path("c.txt"), "C.txt")
+        #expect(try names() == ["C.txt", "b.txt"])
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path("b.txt"))) == Data("b.txt".utf8))
+    }
+
     @Test func deleteMovesToTrashOrRemovesPermanently() async throws {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let settings = path("settings")
@@ -83,7 +94,7 @@ struct FilesystemOperationsTests {
         try make(name)
         try make("gone.txt")
         let trashed = trash.trashURL.appending(component: name)
-        defer { try? FileManager.default.removeItem(at: trashed) }
+        defer { do { try FileManager.default.removeItem(at: trashed) } catch { Issue.record(error) } }
 
         try await helpers.deleteItemsAsync([path(name)], permanently: false)
         #expect(!FileManager.default.fileExists(atPath: path(name)))

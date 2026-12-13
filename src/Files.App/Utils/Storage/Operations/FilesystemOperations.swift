@@ -47,6 +47,13 @@ enum FilesystemOperations {
         }
     }
 
+    // Upstream renames with NameCollisionOption.FailIfExists; moveItem already throws when the name is taken,
+    // and still allows a case-only rename on a case-insensitive volume.
+    @concurrent static func renameAsync(_ source: String, _ newName: String) async throws {
+        try FileManager.default.moveItem(
+            atPath: source, toPath: ((source as NSString).deletingLastPathComponent as NSString).appendingPathComponent(newName))
+    }
+
     @concurrent static func deleteItemsAsync(_ source: [String]) async throws {
         for path in source { try FileManager.default.removeItem(atPath: path) }
     }

@@ -55,7 +55,7 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         }
     }
 
-    // ponytail: no name dialog yet; the item gets the default name and is selected, so Return renames it.
+    // ponytail: no name dialog yet; the item is created with the default name.
     // CreateItemDialog comes with the dialogs milestone.
     func createFileFromDialogResultTypeAsync(_ type: AddItemDialogItemType, in page: any IShellPage) async throws {
         guard let directory = page.workingDirectory, type == .folder || type == .file else { return }
