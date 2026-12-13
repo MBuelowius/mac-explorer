@@ -11,11 +11,13 @@ public final class AdaptiveGridView: NSCollectionViewFlowLayout {
     }
 
     // macOS: ItemsWrapGrid packs each row from the left with fixed spacing; the flow layout spreads the leftover width
-    // between the items instead.
+    // between the items instead. Whole rows are repacked and then clipped to the rect, since the spread frames that
+    // the flow layout matches against differ from the packed ones.
     public override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
         var x = sectionInset.left
         var rowY = -CGFloat.greatestFiniteMagnitude
-        return super.layoutAttributesForElements(in: rect).map { original in
+        let rows = NSRect(x: 0, y: rect.minY, width: collectionViewContentSize.width, height: rect.height)
+        return super.layoutAttributesForElements(in: rows).map { original in
             guard original.representedElementCategory == .item,
                   let attributes = original.copy() as? NSCollectionViewLayoutAttributes else { return original }
             if attributes.frame.minY != rowY {
@@ -25,7 +27,7 @@ public final class AdaptiveGridView: NSCollectionViewFlowLayout {
             attributes.frame.origin.x = x
             x += attributes.frame.width + minimumInteritemSpacing
             return attributes
-        }
+        }.filter { $0.frame.intersects(rect) }
     }
 
     public override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
