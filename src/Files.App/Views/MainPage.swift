@@ -48,7 +48,8 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         NSLayoutConstraint.activate([
             tabControl.topAnchor.constraint(equalTo: topAnchor),
-            tabControl.heightAnchor.constraint(equalToConstant: 44),
+            // TabView top margin 10 plus the tab row, so the selected tab meets the address bar below it.
+            tabControl.heightAnchor.constraint(equalToConstant: 40),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
             sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -87,6 +88,12 @@ final class MainPage: NSView, NSMenuDelegate {
             viewModel.appearance.isSidebarOpen = mode == .expanded
             updateSidebarDisplayMode()
         }
+        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: innerContent)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                navToolbar.alignAddressBar(to: innerContent.convert(NSPoint.zero, to: navToolbar).x)
+            }
+            .store(in: &changes)
         sidebarControl.onLightDismiss = { [weak self] in self?.setMinimalSidebarOpen(false) }
         navToolbar.onToggleSidebar = { [weak self] in
             if let self { self.setMinimalSidebarOpen(!self.isMinimalPaneOpen) }

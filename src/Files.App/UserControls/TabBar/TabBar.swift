@@ -12,7 +12,11 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
 
         override func draw(_ dirtyRect: NSRect) {
             App.brush(isSelected ? "TabViewItemHeaderBackgroundSelected" : "TabViewItemHeaderBackground").setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+            // OverlayCornerRadius through TopCornerRadiusFilterConverter: 8 on the top corners, square at the bottom.
+            let shape = NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8)
+            let bottom = isFlipped ? bounds.maxY - min(8, bounds.height) : bounds.minY
+            shape.append(NSBezierPath(rect: NSRect(x: bounds.minX, y: bottom, width: bounds.width, height: min(8, bounds.height))))
+            shape.fill()
         }
 
         override func viewDidChangeEffectiveAppearance() {
