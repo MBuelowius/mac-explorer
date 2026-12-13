@@ -38,6 +38,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? MainWindow else { return }
+        bindContext(to: window)
+    }
+
+    private func bindContext(to window: MainWindow) {
         let context = Ioc.default.getRequiredService(IWindowContext.self)
         // macOS: WinUI's retained window context -> keep the last key file window through app deactivation.
         guard context.window !== window else { return }
@@ -69,6 +73,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         mainWindows[ObjectIdentifier(window)] = window
         window.delegate = self
         window.makeKeyAndOrderFront(nil)
+        // macOS: WinUI binds the window context at creation; an AppKit window opened while the app is inactive is not key yet.
+        if Ioc.default.getRequiredService(IWindowContext.self).window == nil { bindContext(to: window) }
     }
 
     @objc private func showAbout(_ sender: Any?) {
