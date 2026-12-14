@@ -46,4 +46,26 @@ struct AdvancedDevToolsAboutSettingsTests {
         #expect(AdvancedViewModel.startupState(.notRegistered) == (true, false))
         #expect(AdvancedViewModel.startupState(.requiresApproval) == (false, false))
     }
+
+    @Test func ideEditsValidateAndSaveOnlyOnSave() throws {
+        try withHost { host, _ in
+            let settings = host.getRequiredService(IDevToolsSettingsService.self)
+            settings.idePath = "/bin/sh"
+            settings.ideName = "Shell"
+            let viewModel = DevToolsViewModel(devToolsSettingsService: settings)
+            viewModel.doStartEditingIDE()
+            viewModel.idePath = "/no/such/ide"
+            viewModel.ideName = ""
+            #expect(!viewModel.isIDEPathValid && !viewModel.isIDENameValid && !viewModel.canSaveIDEChanges)
+            viewModel.doCancelIDEChanges()
+            #expect(viewModel.idePath == "/bin/sh" && viewModel.canSaveIDEChanges)
+            viewModel.doStartEditingIDE()
+            viewModel.idePath = "ls"
+            #expect(viewModel.isIDEPathValid)
+            viewModel.doSaveIDEChanges()
+            #expect(settings.idePath == "ls" && settings.ideName == "Shell")
+            viewModel.selectedOpenInIDEOption = viewModel.openInIDEOptions[1].1
+            #expect(settings.openInIDEOption == .allLocations)
+        }
+    }
 }
