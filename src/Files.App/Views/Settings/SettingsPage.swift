@@ -14,6 +14,9 @@ final class SettingsPage: NSView {
         .appearancePage: { AppearancePage() },
         .layoutPage: { LayoutPage() },
         .foldersPage: { FoldersPage() },
+        .devToolsPage: { DevToolsPage() },
+        .advancedPage: { AdvancedPage() },
+        .aboutPage: { AboutPage() },
     ]
 
     let viewModel = SettingsPageViewModel()
