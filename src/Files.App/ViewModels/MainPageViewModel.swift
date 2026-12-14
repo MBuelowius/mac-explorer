@@ -35,7 +35,7 @@ final class MainPageViewModel {
                 tabBar.pushRecentTabs(previous.compactMap(TabBarItemParameter.deserialize))
             }
             // macOS: with "Continue where you left off" on, AppKit restored the windows before this one; a startup
-            // window still opening means macOS closed them at quit (Close windows when quitting an application), so it starts on Home.
+            // window still opening means there was no saved state (first launch, or a crash before any save), so it starts on Home.
         }
         if tabBar.items.isEmpty { addPaths(["Home"], in: tabBar) }
         sessionChanges = tabBar.sessionChanged.sink { [weak self, weak tabBar] in

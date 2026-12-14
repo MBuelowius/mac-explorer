@@ -18,6 +18,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         let context = host.getRequiredService(IWindowContext.self)
         context.openNewWindowHandler = { [weak self] path in self?.newWindow(path: path) }
         installMenu(in: NSApplication.shared)
+        // macOS: upstream's "Continue where you left off" always restores, so it overrides System Settings "Close windows
+        // when quitting an application" for this app, as Safari's "open with all windows" does. AppKit reads it at launch.
+        // ponytail: a change to the option takes effect from the next launch.
+        UserDefaults.standard.set(host.getRequiredService(IGeneralSettingsService.self).continueLastSessionOnStartUp ? true : nil,
+                                  forKey: "NSQuitAlwaysKeepsWindows")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -270,7 +275,7 @@ extension App: NSWindowRestoration {
     static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
                               completionHandler: @escaping (NSWindow?, (any Error)?) -> Void) {
         // macOS: Settings > General > On startup "Continue where you left off" -> AppKit state restoration of every window,
-        // which also follows System Settings "Close windows when quitting an application". With another option, nothing is restored.
+        // kept on quit through NSQuitAlwaysKeepsWindows. With another option, nothing is restored.
         guard Ioc.default.getRequiredService(IGeneralSettingsService.self).continueLastSessionOnStartUp,
               let app = NSApp.delegate as? App, let restoredState = MainPageViewModel.RestorableState(coder: state) else {
             completionHandler(nil, CocoaError(.userCancelled))
