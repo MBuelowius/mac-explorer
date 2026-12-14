@@ -92,7 +92,7 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         for definition in Self.columnDefinitions(settings: settings, pageType: shell.pageType, isGit: shell.isGitRepository) {
             let id = definition.id
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            column.title = DetailsLayoutColumnDefinitions.getHeader(id)
+            column.headerCell = DataGridHeaderCell(textCell: DetailsLayoutColumnDefinitions.getHeader(id))
             let savedWidth = Self.columnSettings[id].map { settings[keyPath: $0.width] }
             let width = id == IDs.icon ? itemIconSize + 4 : savedWidth ?? definition.defaultWidth
             column.minWidth = definition.isResizable ? definition.minWidth : width
@@ -161,7 +161,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
             cell.addSubview(label)
             label.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
+                // The label's text container adds 2 pt before the first glyph.
+                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: DataGridHeaderCell.textInset - 2),
                 label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])

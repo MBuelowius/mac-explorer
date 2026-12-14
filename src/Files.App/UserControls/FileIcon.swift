@@ -16,7 +16,7 @@ final class FileIcon: NSImageView {
         alphaValue = item.opacity
         image = model.icon(for: item)
         updateSyncBadge(showsSyncStatus ? item.syncStatusUI : nil, size: size)
-        guard item.needsDelayedThumbnailLoad else { return }
+        guard item.needsDelayedThumbnailLoad, Self.loadsThumbnail(size: size) else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         task = Task { [weak self, weak model] in
             guard let thumbnail = await model?.thumbnail(for: item, size: size, scale: scale),
@@ -24,6 +24,9 @@ final class FileIcon: NSImageView {
             self?.image = thumbnail
         }
     }
+
+    // Upstream ShellViewModel asks for the icon only below 48 px: a 16 pt page preview is a blank white square.
+    nonisolated static func loadsThumbnail(size: CGFloat) -> Bool { size >= 48 }
 
     // macOS: WinUI status glyph overlay -> an SF Symbol in the icon's bottom corner.
     private func updateSyncBadge(_ status: CloudDriveSyncStatusUI?, size: CGFloat) {

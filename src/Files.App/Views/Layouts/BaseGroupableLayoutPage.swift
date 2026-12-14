@@ -78,7 +78,8 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         override func drawBackground(in dirtyRect: NSRect) {
             super.drawBackground(in: dirtyRect)
             if hovered && !isSelected {
-                App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush").withAlphaComponent(0.10).setFill()
+                // macOS: SubtleFillColorSecondaryBrush has no theme brush; the tertiary card fill is white, invisible on the light file area.
+                NSColor.quaternarySystemFill.setFill()
                 NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
             }
         }
@@ -96,7 +97,8 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         table.headerView = header
         table.backgroundColor = .clear
         table.gridStyleMask = []
-        table.style = .plain
+        // macOS: upstream's 8 pt ListView padding and inset selection -> the native inset table style.
+        table.style = .inset
         table.intercellSpacing = .zero
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = true
@@ -223,7 +225,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         }
     }
 
-    func groupHeader(_ section: Section) -> NSView {
+    func groupHeader(_ section: Section, leading: CGFloat = rowContentInset) -> NSView {
         let title = fileLabel(section.title ?? "")
         title.font = .systemFont(ofSize: 16, weight: .semibold)
         let count = fileLabel(section.count ?? "")
@@ -245,9 +247,12 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 4, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: leading, bottom: 4, right: 12)
         return stack
     }
+
+    // Upstream puts the icon 12 pt inside the selection; the inset table style already adds 7 pt.
+    static let rowContentInset: CGFloat = 5
 
     func tableCell(for item: ListedItem, column: NSTableColumn?) -> NSView? {
         guard let icon = fileIcon(item) else { return nil }
@@ -256,7 +261,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         let stack = NSStackView(views: [icon, label])
         stack.alignment = .centerY
         stack.spacing = 5
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: Self.rowContentInset, bottom: 0, right: 12)
         return stack
     }
 
