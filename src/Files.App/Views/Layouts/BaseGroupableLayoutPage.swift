@@ -260,13 +260,15 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         return stack
     }
 
+    var showsSyncStatusBadge: Bool { true }
+
     func fileIcon(_ item: ListedItem, size: CGFloat? = nil) -> FileIcon? {
         guard let model = associatedInstance?.shellViewModel else { return nil }
         let size = size ?? itemIconSize
         let icon = FileIcon()
         icon.widthAnchor.constraint(equalToConstant: size).isActive = true
         icon.heightAnchor.constraint(equalToConstant: size).isActive = true
-        icon.update(item, size: size, model: model)
+        icon.update(item, size: size, model: model, showsSyncStatus: showsSyncStatusBadge)
         return icon
     }
 

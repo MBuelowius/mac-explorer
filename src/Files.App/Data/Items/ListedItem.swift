@@ -28,6 +28,7 @@ class ListedItem: IListedItem, IGroupableItem {
     var fileImage: NSImage?
     var iconOverlay: NSImage?
     var fileTags: [String] = []
+    var syncStatusUI = CloudDriveSyncStatusUI()
     var opacity = 1.0
     var itemPath: String?
     var itemNameRaw: String?

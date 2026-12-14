@@ -19,6 +19,8 @@ enum UniversalStorageEnumerator {
         let showDotFiles = showDotFiles ?? preferences?.showDotFiles ?? true
         let sizeProvider = Ioc.default.getService(ISizeProvider.self)
         let calculateFolderSizes = preferences?.calculateFolderSizes == true
+        // Only iCloud folders read per-item status; asking every local item costs a metadata call each.
+        let isCloudFolder = !rootFolder.path.isEmpty && CloudDriveSyncStatus(path: rootFolder.path).isCloud
 
         return try await withThrowingTaskGroup(of: Void.self) { @MainActor sizeTasks in
             var batch: [ListedItem] = []
@@ -37,6 +39,9 @@ enum UniversalStorageEnumerator {
                     return
                 }
 
+                if isCloudFolder, let path = listed.itemPath {
+                    listed.syncStatusUI = CloudDriveSyncStatusUI(syncStatus: CloudDriveSyncStatus(path: path))
+                }
                 batch.append(listed)
                 count += 1
                 if let path = listed.itemPath, listed.isFolder, !listed.isDriveRoot, item.storable != nil, let sizeProvider {

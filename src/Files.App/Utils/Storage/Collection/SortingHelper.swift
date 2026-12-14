@@ -15,7 +15,8 @@ enum SortingHelper {
         case .path: { $0.itemPath }
         case .originalFolder: { $0.asRecycleBinItem?.itemOriginalFolder }
         case .dateDeleted: { $0.asRecycleBinItem?.itemDateDeletedReal }
-        case .name, .property, .syncStatus: { $0.name }
+        case .syncStatus: { $0.syncStatusUI.syncStatus.rawValue }
+        case .name, .property: { $0.name }
         }
     }
 

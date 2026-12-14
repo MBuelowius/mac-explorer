@@ -13,6 +13,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var isConfiguringColumns = false
 
     override var rowHeight: CGFloat { LayoutSizeKindHelper.getDetailsViewRowHeight(settings.detailsViewSize) }
+    // Details shows sync status in its own column, as upstream does.
+    override var showsSyncStatusBadge: Bool { false }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
@@ -141,6 +143,17 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
             cell.imageView = icon
+        } else if definition.id == IDs.status {
+            guard let glyph = item.syncStatusUI.glyph else { return cell }
+            let status = NSImageView(image: NSImage(systemSymbolName: glyph, accessibilityDescription: item.syncStatusUI.syncStatusString) ?? NSImage())
+            status.contentTintColor = .secondaryLabelColor
+            status.toolTip = item.syncStatusUI.syncStatusString
+            cell.addSubview(status)
+            status.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                status.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                status.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
         } else {
             let label = fileLabel(cellText(definition, item: item), tooltip: definition.getToolTip?(item))
             if definition.id == IDs.name { label.identifier = Self.itemNameIdentifier }
