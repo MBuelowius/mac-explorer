@@ -146,7 +146,7 @@ final class ShellViewModel {
     }
 
     private func startWatcher() {
-        if watcher == nil, let path = workingDirectory {
+        if watcher == nil, location.type != .searchResults, let path = workingDirectory {
             let watcher = MacOSFolderChangeWatcher(url: URL(fileURLWithPath: path, isDirectory: true))
             do {
                 try watcher.startWatcher()
@@ -194,6 +194,19 @@ final class ShellViewModel {
                         }
                     }
                     entries = tagged
+                } else if location.type == .searchResults, location.path.hasPrefix("/") {
+                    folder = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)
+                    self?.entries = []
+                    self?.applyFilesAndFoldersChanges()
+                    let search = FolderSearch()
+                    search.query = location.query
+                    search.folder = location.path
+                    search.searchTick = { [weak self] items in
+                        guard let self, !Task.isCancelled else { return }
+                        self.entries += items
+                        self.applyFilesAndFoldersChanges()
+                    }
+                    entries = await search.searchAsync()
                 } else if location.path.hasPrefix("/") {
                     let directory = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)
                     folder = directory
@@ -237,9 +250,8 @@ final class ShellViewModel {
     }
 
     private func applyFilesAndFoldersChanges() {
-        let filter = [location.query ?? "", filesAndFoldersFilter].filter { !$0.isEmpty }
-        let filtered = entries.filter { item in
-            filter.allSatisfy { item.itemNameRaw?.localizedStandardContains($0) == true }
+        let filtered = filesAndFoldersFilter.isEmpty ? entries : entries.filter {
+            $0.itemNameRaw?.localizedStandardContains(filesAndFoldersFilter) == true
         }
         listedItems = SortingHelper.orderFileList(
             filtered, sortOption, sortDirection, sortDirectoriesAlongsideFiles: sortDirectoriesAlongsideFiles,

@@ -47,14 +47,14 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
         contentChanged.sink { [weak self, weak searchRow] in
             guard let self else { return }
             searchRow?.isHidden = pageType != .searchResults
-            searchHeader.stringValue = shellViewModel.location.query ?? ""
+            searchHeader.stringValue = shellViewModel.location.query.map("SearchResultsFor".getLocalizedFormatResource) ?? ""
             filterTextBox.stringValue = shellViewModel.filesAndFoldersFilter
             updateStatusBar()
         }.store(in: &changes)
         appearanceSettings.propertyChanged.sink { [weak self] _ in self?.updateStatusBar() }.store(in: &changes)
         general.propertyChanged.sink { [weak self] _ in self?.updateStatusBar() }.store(in: &changes)
         searchRow.isHidden = pageType != .searchResults
-        searchHeader.stringValue = shellViewModel.location.query ?? ""
+        searchHeader.stringValue = shellViewModel.location.query.map("SearchResultsFor".getLocalizedFormatResource) ?? ""
         updateStatusBar()
     }
 
