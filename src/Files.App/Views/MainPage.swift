@@ -31,7 +31,7 @@ final class MainPage: NSView, NSMenuDelegate {
     private weak var rightClickedSidebarItem: (any INavigationControlItem)?
     private var selectedTaggedItems: [(path: String, isFolder: Bool)] = []
 
-    init(viewModel: MainPageViewModel, initialPath: String?, restoreSession: Bool) {
+    init(viewModel: MainPageViewModel, initialPath: String?, restoreSession: Bool, restoredState: MainPageViewModel.RestorableState?) {
         self.viewModel = viewModel
         sidebarControl = SidebarView(
             innerContent: innerContent, openPaneLength: viewModel.appearance.sidebarWidth,
@@ -116,7 +116,7 @@ final class MainPage: NSView, NSMenuDelegate {
 
         reloadSidebar()
         updateToolbarVisibility()
-        viewModel.loadTabs(in: tabControl, initialPath: initialPath, restoreSession: restoreSession)
+        viewModel.loadTabs(in: tabControl, initialPath: initialPath, restoreSession: restoreSession, restoredState: restoredState)
     }
 
     @available(*, unavailable)
@@ -134,6 +134,7 @@ final class MainPage: NSView, NSMenuDelegate {
 
     func selectNumberedTab(_ number: Int) -> Bool { tabControl.selectNumberedTab(number) }
     func saveSession() { viewModel.saveSession(tabControl) }
+    func encodeSession(with coder: NSCoder) { viewModel.restorableState(of: tabControl)?.encode(with: coder) }
     private var ownsContexts: Bool { tabsContext.control === tabControl }
 
     func bindContexts() {
