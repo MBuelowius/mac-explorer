@@ -45,7 +45,7 @@ final class MainPageViewModel {
         }
     }
 
-    // LastSessionTabList still feeds Reopen closed tab when the startup option is off, and RestoreTabsOnStartup.
+    // LastSessionTabList still feeds Reopen closed tab when the startup option is off, and upstream's RestoreTabsOnStartup, which no port code sets yet.
     func saveSession(_ tabBar: TabBar) {
         guard let state = restorableState(of: tabBar) else { return }
         if general.lastSessionTabList != state.tabs { general.lastSessionTabList = state.tabs }

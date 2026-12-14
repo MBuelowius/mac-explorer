@@ -22,7 +22,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // macOS: OnLaunched creates and activates the WinUI window -> the first window opens only when AppKit restored none.
-        if mainWindows.isEmpty { newWindow(path: nil, restoreSession: true) }
+        guard !mainWindows.isEmpty else {
+            newWindow(path: nil, restoreSession: true)
+            return
+        }
+        // A login relaunch leaves the app inactive, so no restored window becomes key: bind the one AppKit restored as main.
+        if let window = NSApp.mainWindow as? MainWindow ?? NSApp.orderedWindows.lazy.compactMap({ $0 as? MainWindow }).first {
+            bindContext(to: window)
+        }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -83,7 +90,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         window.delegate = self
         if !isRestored { window.makeKeyAndOrderFront(nil) }
         // macOS: WinUI binds the window context at creation; an AppKit window opened while the app is inactive is not key yet.
-        if Ioc.default.getRequiredService(IWindowContext.self).window == nil { bindContext(to: window) }
+        if !isRestored && Ioc.default.getRequiredService(IWindowContext.self).window == nil { bindContext(to: window) }
         return window
     }
 
