@@ -15,12 +15,13 @@ enum ContentPageContextFlyoutFactory {
             if settings.showOpenInNewTab { open.append(.openInNewTab) }
             if settings.showOpenInNewWindow { open.append(.openInNewWindow) }
             if settings.showOpenInNewPane { open += [.openInNewPane, .openInOtherPane] }
-            var other: [CommandCodes] = [.pinFolderToSidebar, .unpinFolderFromSidebar, .launchPreviewPopup, .openProperties]
+            var other: [CommandCodes] = [.downloadNow, .removeDownload, .pinFolderToSidebar, .unpinFolderFromSidebar, .launchPreviewPopup, .openProperties]
             if settings.showOpenTerminal { other.insert(.openTerminal, at: 0) }
             var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection, .copyItemPath, .rename, .shareItem, .deleteItem]
             if settings.showCreateFolderWithSelection { edit.insert(.createFolderWithSelection, at: 4) }
             if extended { edit += [.copyItemPathWithQuotes, .deleteItemPermanently] }
-            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other)
+            let tags: ContextMenuFlyoutItemViewModel = .submenu("EditTags".getLocalizedResource(), [.fileTags, .separator] + entries([.removeTags]))
+            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other) + [.separator, tags]
         }
 
         let layouts: [CommandCodes] = [.layoutDetails, .layoutList, .layoutCards, .layoutGrid, .layoutColumns, .layoutAdaptive]

@@ -13,6 +13,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var isConfiguringColumns = false
 
     override var rowHeight: CGFloat { LayoutSizeKindHelper.getDetailsViewRowHeight(settings.detailsViewSize) }
+    // Details shows sync status in its own column, as upstream does.
+    override var showsSyncStatusBadge: Bool { false }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
@@ -141,9 +143,21 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
             cell.imageView = icon
+        } else if definition.id == IDs.status {
+            guard let glyph = item.syncStatusUI.glyph else { return cell }
+            let status = NSImageView(image: NSImage(systemSymbolName: glyph, accessibilityDescription: item.syncStatusUI.syncStatusString) ?? NSImage())
+            status.contentTintColor = .secondaryLabelColor
+            status.toolTip = item.syncStatusUI.syncStatusString
+            cell.addSubview(status)
+            status.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                status.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                status.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
         } else {
             let label = fileLabel(cellText(definition, item: item), tooltip: definition.getToolTip?(item))
             if definition.id == IDs.name { label.identifier = Self.itemNameIdentifier }
+            if definition.id == IDs.tag, let tags = item.fileTagsUI { label.attributedStringValue = Self.tagText(tags) }
             cell.addSubview(label)
             label.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
@@ -154,6 +168,18 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
             cell.textField = label
         }
         return cell
+    }
+
+    // macOS: WinUI tag pills -> a coloured dot before each name, like Finder's tag column.
+    private static func tagText(_ tags: [TagViewModel]) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        for tag in tags {
+            if text.length > 0 { text.append(NSAttributedString(string: "  ")) }
+            text.append(NSAttributedString(string: "\u{25CF} ", attributes: [.foregroundColor: tag.displayColor]))
+            text.append(NSAttributedString(string: tag.name ?? "", attributes: [.foregroundColor: NSColor.labelColor]))
+        }
+        text.addAttribute(.font, value: NSFont.systemFont(ofSize: NSFont.systemFontSize), range: NSRange(location: 0, length: text.length))
+        return text
     }
 
     override func reloadItems() {

@@ -37,6 +37,7 @@ final class ShellViewModel {
     private var watcherChanges: AnyCancellable?
     private var settingsChanges: AnyCancellable?
     private var refreshPending = false
+    private var syncStatusTask: Task<Void, Never>?
     private let thumbnails = NSCache<NSString, NSImage>()
 
     var location: Location { history.current }
@@ -75,7 +76,10 @@ final class ShellViewModel {
         locationChanged()
     }
 
-    isolated deinit { loadTask?.cancel() }
+    isolated deinit {
+        loadTask?.cancel()
+        syncStatusTask?.cancel()
+    }
 
     static func location(for input: String?, relativeTo directory: String? = nil) -> Location? {
         guard let input, !input.isEmpty, input != "Home", input != "Home".getLocalizedResource() else { return .home }
@@ -88,7 +92,9 @@ final class ShellViewModel {
         if input.hasPrefix("tag:") { return .init(path: input, type: .folder) }
         guard let url = URL.navigationURL(input, relativeTo: directory) else { return nil }
         let trash = Ioc.default.getRequiredService(IStorageTrashBinService.self)
-        let type: ContentPageTypes = trash.isUnderTrashBin(url.path) ? .recycleBin : .folder
+        // macOS: upstream's IsPageTypeCloudDrive comes from the folder's sync status; an iCloud folder is a cloud drive page.
+        let type: ContentPageTypes = trash.isUnderTrashBin(url.path) ? .recycleBin
+            : CloudDriveSyncStatus(path: url.path).isCloud ? .cloudDrive : .folder
         return .init(path: url.path, type: type)
     }
 
@@ -140,6 +146,7 @@ final class ShellViewModel {
         selection = []
         filesAndFoldersFilter = ""
         startWatcher()
+        watchSyncStatus()
         refreshItems()
         propertyChanged.send("pageType")
         contentChanged.send()
@@ -159,6 +166,34 @@ final class ShellViewModel {
                 FileLoggerProvider().createLogger("Storage").warning("Could not watch the current directory")
             }
         }
+    }
+
+    // ponytail: polls iCloud status every 2 s while an iCloud folder is open, because the directory watcher does not
+    // see downloads or uploads finish. A pass costs about 0.07 ms per item off the main actor; a per-item
+    // NSFilePresenter is the upgrade if very large folders make this too slow.
+    private func watchSyncStatus() {
+        syncStatusTask?.cancel()
+        guard location.type == .cloudDrive else { return }
+        syncStatusTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                guard !isLoading else { continue }
+                let items = entries
+                var changed = false
+                for case let (item, status?) in zip(items, await Self.syncStatuses(items.map(\.itemPath)))
+                    where status != item.syncStatusUI.syncStatus {
+                    item.syncStatusUI.syncStatus = status
+                    changed = true
+                }
+                if changed { applyFilesAndFoldersChanges() }
+            }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func syncStatuses(_ paths: [String?]) async -> [CloudDriveSyncStatus?] {
+        paths.map { $0.map(CloudDriveSyncStatus.init(path:)) }
     }
 
     func refreshIfNoWatcherExistsAsync() async {

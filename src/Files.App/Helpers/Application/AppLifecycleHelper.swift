@@ -57,7 +57,7 @@ enum AppLifecycleHelper {
         ioc.register(IDateTimeFormatterFactory.self, dateFormatters)
         ioc.register(IDateTimeFormatter.self, factory: { UserDateTimeFormatter(settings: generalSettings, factory: dateFormatters) })
         ioc.register(ISizeProvider.self, sizes)
-        ioc.register(IFileTagsService.self, FileTagsService(settings: fileTagsSettings, storage: storage, trash: trash, directory: directory))
+        ioc.register(IFileTagsService.self, FileTagsService(settings: fileTagsSettings, storage: storage, trash: trash))
         ioc.register(FileTagsManager.self, FileTagsManager(settings: fileTagsSettings))
         ioc.register(IThreadingService.self, ThreadingService())
         ioc.register(ILocalizationService.self, LocalizationService())

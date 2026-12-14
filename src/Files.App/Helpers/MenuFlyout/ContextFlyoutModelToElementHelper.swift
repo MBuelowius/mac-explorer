@@ -32,6 +32,9 @@ enum ContextFlyoutModelToElementHelper {
                         item.submenu = submenu
                     }
                 }
+            case .fileTags:
+                FileTagsContextMenu.items(target.selectedItems, page: target.associatedInstance).forEach(menu.addItem)
+                continue
             case let .submenu(title, items):
                 let submenu = self.menu(items, target: target)
                 guard submenu.numberOfItems > 0 else { continue }

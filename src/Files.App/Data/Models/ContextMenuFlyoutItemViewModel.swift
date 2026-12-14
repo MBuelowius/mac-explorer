@@ -6,4 +6,6 @@ indirect enum ContextMenuFlyoutItemViewModel {
     case command(any IRichCommand)
     case submenu(String, [Self])
     case separator
+    // macOS: upstream builds FileTagsContextMenu in the toolbar; here the selection's tag toggles expand in place.
+    case fileTags
 }

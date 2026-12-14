@@ -18,7 +18,7 @@ enum ColumnValueHelper {
         case IDs.dateCreated: item.itemDateCreatedReal
         case IDs.itemType: item.itemType
         case IDs.size: item.isSizeKnown ? item.fileSizeBytes : nil
-        case IDs.tag: item.fileTags.first
+        case IDs.tag: item.fileTags.first.map(FileTagsHelper.name)
         case IDs.path: item.itemPath
         case IDs.originalPath: item.asRecycleBinItem?.itemOriginalFolder
         case IDs.dateDeleted: item.asRecycleBinItem?.itemDateDeletedReal

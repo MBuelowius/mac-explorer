@@ -28,6 +28,7 @@ class ListedItem: IListedItem, IGroupableItem {
     var fileImage: NSImage?
     var iconOverlay: NSImage?
     var fileTags: [String] = []
+    var syncStatusUI = CloudDriveSyncStatusUI()
     var opacity = 1.0
     var itemPath: String?
     var itemNameRaw: String?
@@ -66,8 +67,10 @@ class ListedItem: IListedItem, IGroupableItem {
         return Ioc.default.getService(IQuickAccessService.self)?.isItemPinned(itemPath) == true
     }
 
+    // macOS: fileTags holds Finder tag entries, resolved by name instead of by UID.
     var fileTagsUI: [TagViewModel]? {
-        Ioc.default.getService(IFileTagsSettingsService.self)?.getTagsByIds(fileTags)
+        guard !fileTags.isEmpty else { return nil }
+        return FileTagsHelper.tagViewModels(fileTags, definitions: Ioc.default.getService(IFileTagsSettingsService.self)?.fileTagList ?? [])
     }
 
     private static let defaultDateFormatter = SystemDateTimeFormatter()
@@ -107,12 +110,11 @@ class ListedItem: IListedItem, IGroupableItem {
         return FileManager.default.isExecutableFile(atPath: itemPath)
     }
 
-    func setFileTagsAsync(_ uids: [String]) async throws {
+    func setFileTagsAsync(_ tags: [String]) async throws {
         let path = try getRequiredPath()
         let storage = Ioc.default.getRequiredService(IStorageService.self)
         guard let storable = try await storage.tryGetStorableAsync(path) else { throw CocoaError(.fileNoSuchFile) }
-        let tags = Ioc.default.getRequiredService(IFileTagsService.self)
-        try await tags.setFileTagAsync(storable, uids)
+        try await Ioc.default.getRequiredService(IFileTagsService.self).setFileTagAsync(storable, tags)
         if itemPath == path { fileTags = try FileTagsHelper.readFileTag(path) }
     }
 

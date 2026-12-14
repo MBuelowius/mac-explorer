@@ -11,11 +11,12 @@ enum SortingHelper {
         case .dateCreated: { $0.itemDateCreatedReal }
         case .fileType: { $0.itemType }
         case .size: { $0.fileSizeBytes }
-        case .fileTag: { $0.fileTags.first }
+        case .fileTag: { $0.fileTags.first.map(FileTagsHelper.name) }
         case .path: { $0.itemPath }
         case .originalFolder: { $0.asRecycleBinItem?.itemOriginalFolder }
         case .dateDeleted: { $0.asRecycleBinItem?.itemDateDeletedReal }
-        case .name, .property, .syncStatus: { $0.name }
+        case .syncStatus: { $0.syncStatusUI.syncStatus.rawValue }
+        case .name, .property: { $0.name }
         }
     }
 
@@ -30,8 +31,8 @@ enum SortingHelper {
             emptyLast = true
         } else if option == .fileTag {
             let tags = Ioc.default.getService(IFileTagsSettingsService.self)?.fileTagList ?? []
-            let order = Dictionary(tags.enumerated().map { ($0.element.uid ?? "", $0.offset) }, uniquingKeysWith: min)
-            value = { $0.fileTags.map { order[$0] ?? Int.max }.min() }
+            let order = Dictionary(tags.enumerated().map { (($0.element.name ?? "").lowercased(), $0.offset) }, uniquingKeysWith: min)
+            value = { $0.fileTags.map { order[FileTagsHelper.name($0).lowercased()] ?? Int.max }.min() }
             emptyLast = true
         } else {
             value = getSortFunc(option)

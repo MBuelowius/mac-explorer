@@ -55,6 +55,7 @@ extension ICommandManager {
     var deleteItem: any IRichCommand { self[.deleteItem] }
     var deleteItemFromShelf: any IRichCommand { self[.deleteItemFromShelf] }
     var deleteItemPermanently: any IRichCommand { self[.deleteItemPermanently] }
+    var downloadNow: any IRichCommand { self[.downloadNow] }
     var duplicateSelectedTab: any IRichCommand { self[.duplicateSelectedTab] }
     var editInNotepad: any IRichCommand { self[.editInNotepad] }
     var editPath: any IRichCommand { self[.editPath] }
@@ -158,6 +159,7 @@ extension ICommandManager {
     var previousTab: any IRichCommand { self[.previousTab] }
     var redo: any IRichCommand { self[.redo] }
     var refreshItems: any IRichCommand { self[.refreshItems] }
+    var removeDownload: any IRichCommand { self[.removeDownload] }
     var removeTags: any IRichCommand { self[.removeTags] }
     var rename: any IRichCommand { self[.rename] }
     var reopenClosedTab: any IRichCommand { self[.reopenClosedTab] }

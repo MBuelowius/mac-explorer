@@ -1557,6 +1557,11 @@
 "MacOS.QuitApplication" = "Quit %@";
 "MacOS.Zoom" = "Zoom";
 "MacOS.Trash" = "Trash";
+"MacOS.DownloadNow" = "Download Now";
+"MacOS.DownloadNowDescription" = "Download the selected iCloud items to this Mac";
+"MacOS.RemoveDownload" = "Remove Download";
+"MacOS.RemoveDownloadDescription" = "Keep the selected iCloud items in iCloud only and free their space on this Mac";
+"MacOS.CloudDriveSyncStatus_Error" = "Sync error";
 "MacOS.Go" = "Go";
 "MacOS.View" = "View";
 "MacOS.HideApplication" = "Hide %@";

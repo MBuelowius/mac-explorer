@@ -40,8 +40,9 @@ final class NavigationToolbarViewModel {
         }
         if path.hasPrefix("tag:") {
             let uid = String(path.dropFirst(4))
-            let tag = Ioc.default.getRequiredService(IFileTagsSettingsService.self).getTagById(uid)
-            return [.init(title: tag?.name ?? "FileTags".getLocalizedResource(), path: path)]
+            // macOS: a tag path may name a Finder tag outside settings, so look it up without getTagById's repair write.
+            let tag = Ioc.default.getRequiredService(IFileTagsSettingsService.self).fileTagList.first { $0.uid == uid }
+            return [.init(title: tag?.name ?? uid, path: path)]
         }
         return Self.pathBoxItems(for: path)
     }
