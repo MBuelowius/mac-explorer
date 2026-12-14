@@ -85,10 +85,11 @@ final class ToolbarViewModel {
         }
         let sort = flyout("Sorting", icon: "Sorting", codes: [])
         sort.subItems = [flyout("SortBy", icon: "Sorting", codes: Self.sorts), flyout("GroupBy", icon: "Grouping", codes: Self.groups)]
-        let trailing = [
-            make(.toggleFilterHeader), flyout("Selection", icon: "SelectMode", codes: Self.selections),
-            sort, flyout("Layout", icon: layoutIcon, codes: Self.layouts)
-        ]
+        var trailing = [make(.toggleFilterHeader)]
+        // Upstream x:Loads Selection, Sort and Layout only while IsPageTypeNotHome.
+        if page?.pageType != .home {
+            trailing += [flyout("Selection", icon: "SelectMode", codes: Self.selections), sort, flyout("Layout", icon: layoutIcon, codes: Self.layouts)]
+        }
         for item in trailing {
             item.isTrailingAligned = true
             item.overflowBehavior = .never

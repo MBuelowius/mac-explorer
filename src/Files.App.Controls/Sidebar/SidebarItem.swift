@@ -3,6 +3,30 @@
 
 import AppKit
 
+/// Horizontal grid of a sidebar row, from upstream's SidebarItem template: 4 px root padding, 1 px border, a 3 px
+/// selection column, depth x 16 indent, a fixed 16 px chevron column, a 16 px icon after a 4 px margin, then the text
+/// after 12 px (8 px on section headers). The chevron column is reserved on every row so headers with and without an
+/// expander, and their children, line up.
+struct SidebarItemLayout: Equatable {
+    static let contentInset: CGFloat = 4 + 1 + 3
+    static let trailingInset: CGFloat = 4 + 1
+    static let decoratorWidth: CGFloat = 28
+    static let textTrailingMargin: CGFloat = 12
+
+    /// Leading edge of the 16 px chevron column, or nil when the owner collapses it.
+    var chevronX: CGFloat?
+    var iconX: CGFloat
+    var textX: CGFloat
+
+    init(depth: Int, isGroupHeader: Bool, supportsExpansion: Bool) {
+        let indent = Self.contentInset + CGFloat(depth) * 16
+        chevronX = supportsExpansion ? indent : nil
+        // Upstream's OwnerDoesNotSupportExpansion state drops the chevron column and widens the icon margin to 8.
+        iconX = supportsExpansion ? indent + 16 + 4 : indent + 8
+        textX = iconX + 16 + (isGroupHeader ? 8 : 12)
+    }
+}
+
 public final class SidebarItem: NSTableCellView {
     public var item: any ISidebarItemModel { didSet { updateContents() } }
     public var displayMode: SidebarDisplayMode { didSet { updateContents() } }
@@ -10,15 +34,27 @@ public final class SidebarItem: NSTableCellView {
         didSet { setAccessibilityRole(itemInvoked == nil ? .cell : .button) }
     }
     var accessibilityInvoke: (() -> Void)?
+    var toggleExpansion: (() -> Void)?
 
     var gapAbove: CGFloat = 0 { didSet { updateVerticalAlignment() } }
+    var isExpanded = false { didSet { updateChevron() } }
 
-    private var content: NSStackView?
-    private var contentCenterY: NSLayoutConstraint?
+    private let depth: Int
+    private let supportsExpansion: Bool
+    private let showsChevron: Bool
+    private var parts: [NSView] = []
+    private var chevron: NSButton?
+    private var centerYConstraints: [NSLayoutConstraint] = []
 
-    public init(item: any ISidebarItemModel, displayMode: SidebarDisplayMode = .expanded) {
+    public init(
+        item: any ISidebarItemModel, displayMode: SidebarDisplayMode = .expanded,
+        depth: Int = 0, supportsExpansion: Bool = true, showsChevron: Bool = false
+    ) {
         self.item = item
         self.displayMode = displayMode
+        self.depth = depth
+        self.supportsExpansion = supportsExpansion
+        self.showsChevron = showsChevron
         super.init(frame: .zero)
         setAccessibilityRole(.cell)
         // macOS: WinUI's sidebar item focus visuals -> the AppKit keyboard focus ring.
@@ -59,58 +95,102 @@ public final class SidebarItem: NSTableCellView {
     }
 
     private func updateContents() {
-        content?.removeFromSuperview()
+        parts.forEach { $0.removeFromSuperview() }
+        parts = []
+        chevron = nil
+        centerYConstraints = []
         let presentation = item as? any ISidebarItemPresentationModel
         let title = presentation?.text ?? item.path ?? ""
         let compact = displayMode == .compact
         let group = item.isGroupHeader
+        let opacity = presentation?.contentOpacity ?? 1
         setAccessibilityLabel(title)
         toolTip = presentation?.toolTip
+
+        let icon = presentation?.iconElement ?? NSView()
+        icon.setAccessibilityElement(false)
+        place(icon, opacity: opacity)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        if compact {
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
+            textField = nil
+            updateVerticalAlignment()
+            return
+        }
+
+        let layout = SidebarItemLayout(depth: depth, isGroupHeader: group, supportsExpansion: supportsExpansion)
+        icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: layout.iconX).isActive = true
+
+        if let chevronX = layout.chevronX, showsChevron {
+            let button = NSButton(image: NSImage(), target: self, action: #selector(chevronClicked))
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.contentTintColor = .secondaryLabelColor
+            // macOS: replaces the outline's own disclosure triangle, so it takes over that accessibility role.
+            button.setAccessibilityRole(.disclosureTriangle)
+            button.setAccessibilityLabel(title)
+            place(button, opacity: opacity)
+            NSLayoutConstraint.activate([
+                button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: chevronX),
+                button.widthAnchor.constraint(equalToConstant: 16),
+                button.heightAnchor.constraint(equalToConstant: 24)
+            ])
+            chevron = button
+            updateChevron()
+        }
+
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 14, weight: group ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
+        place(label, opacity: opacity)
+        label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: layout.textX).isActive = true
 
-        var views: [NSView] = []
-        if compact || !group {
-            let icon = presentation?.iconElement ?? NSView()
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            icon.setAccessibilityElement(false)
-            views.append(icon)
-        }
-        if !compact { views.append(label) }
-        let decorator = compact || group ? nil : presentation?.itemDecorator
-        if let decorator { views.append(decorator) }
-        let stack = NSStackView(views: views)
-        stack.spacing = 12
-        stack.alignment = .centerY
-        stack.alphaValue = presentation?.contentOpacity ?? 1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        content = stack
-        let centerY = stack.centerYAnchor.constraint(equalTo: centerYAnchor)
-        contentCenterY = centerY
-        updateVerticalAlignment()
-        NSLayoutConstraint.activate([
-            centerY,
-            compact
-                ? stack.centerXAnchor.constraint(equalTo: centerXAnchor)
-                : stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: group ? 8 : 4),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4)
-        ])
-        if let icon = views.first, compact || !group {
+        var textLimit = trailingAnchor
+        var textLimitInset = SidebarItemLayout.trailingInset + SidebarItemLayout.textTrailingMargin
+        if !group, let decorator = presentation?.itemDecorator {
+            place(decorator, opacity: opacity)
             NSLayoutConstraint.activate([
-                icon.widthAnchor.constraint(equalToConstant: 16),
-                icon.heightAnchor.constraint(equalToConstant: 16)
+                decorator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarItemLayout.trailingInset),
+                decorator.widthAnchor.constraint(equalToConstant: SidebarItemLayout.decoratorWidth)
             ])
+            textLimit = decorator.leadingAnchor
+            textLimitInset = SidebarItemLayout.textTrailingMargin
         }
-        decorator?.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        label.trailingAnchor.constraint(lessThanOrEqualTo: textLimit, constant: -textLimitInset).isActive = true
+        updateVerticalAlignment()
     }
 
+    private func place(_ view: NSView, opacity: CGFloat) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.alphaValue = opacity
+        addSubview(view)
+        parts.append(view)
+        let centerY = view.centerYAnchor.constraint(equalTo: topAnchor)
+        centerY.isActive = true
+        centerYConstraints.append(centerY)
+    }
+
+    private func updateChevron() {
+        // macOS: upstream rotates one Segoe chevron 0 -> 90 degrees; the SF Symbols right and down chevrons show the same states.
+        let name = isExpanded ? "chevron.down" : "chevron.right"
+        chevron?.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        chevron?.setAccessibilityValue(isExpanded ? 1 : 0)
+    }
+
+    @objc private func chevronClicked() { toggleExpansion?() }
+
     private func updateVerticalAlignment() {
-        let baseline = item.isGroupHeader || displayMode == .compact ? 0.0 : -1.0
-        contentCenterY?.constant = gapAbove / 2 + baseline
+        // The row is 32 px plus the section gap above it; upstream's text sits 1 px high (bottom margin 2).
+        for constraint in centerYConstraints {
+            let isText = constraint.firstItem === textField
+            constraint.constant = gapAbove + 16 - (isText ? 1 : 0)
+        }
     }
 }
 

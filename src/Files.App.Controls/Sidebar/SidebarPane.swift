@@ -3,19 +3,29 @@
 
 import AppKit
 
-final class SidebarPane: NSGlassEffectView {
+final class SidebarPane: NSView {
     let scrollViewer = NSScrollView()
+    private let overlaySurface = NSGlassEffectView()
     private let paneContent = NSView()
     private let contentStack = NSStackView()
     private var top: NSLayoutConstraint!
     private var horizontal: [NSLayoutConstraint] = []
     private var sidebarContent: NSView?
     private var showsBorder = false
+    private var brush: NSColor = .clear
+    private var isFloating = false
 
     init(outline: NSOutlineView) {
         super.init(frame: .zero)
-        // macOS: WinUI floating card and overlay Acrylic -> a native Liquid Glass pane.
-        contentView = paneContent
+        // macOS: upstream's floating pane is a flat card (CardBackgroundFillColorSecondary, CardStroke, radius 8), so it
+        // stays a flat layer; only the minimal-mode overlay, Acrylic upstream, becomes native Liquid Glass.
+        overlaySurface.cornerRadius = 8
+        overlaySurface.isHidden = true
+        for view in [overlaySurface, paneContent] {
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+        }
         // macOS: ScrollViewer scroll dynamics -> native NSScrollView elasticity and scrollers.
         scrollViewer.drawsBackground = false
         scrollViewer.hasVerticalScroller = true
@@ -44,8 +54,9 @@ final class SidebarPane: NSGlassEffectView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     func applyChrome(floating: Bool, overlay: Bool, brush: NSColor) {
-        cornerRadius = floating || overlay ? 8 : 0
-        tintColor = brush
+        overlaySurface.isHidden = !overlay
+        isFloating = floating && !overlay
+        self.brush = brush
         top.constant = floating ? 2 : 8
         horizontal[0].constant = floating ? 0 : 4
         horizontal[1].constant = floating ? 0 : -4
@@ -62,7 +73,8 @@ final class SidebarPane: NSGlassEffectView {
     private func updateBorder() {
         let appearance = effectiveAppearance
         appearance.performAsCurrentDrawingAppearance {
-            paneContent.layer?.cornerRadius = cornerRadius
+            paneContent.layer?.cornerRadius = showsBorder ? 8 : 0
+            paneContent.layer?.backgroundColor = isFloating ? brush.cgColor : nil
             paneContent.layer?.borderWidth = showsBorder ? 1 : 0
             paneContent.layer?.borderColor = appearance.filesColor(
                 0x0F000000, 0x19000000, contrast: .separatorColor

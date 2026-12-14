@@ -22,6 +22,7 @@ public class ToolbarButton: NSButton {
     override public var isEnabled: Bool {
         didSet {
             iconView.isEnabled = isEnabled
+            updateTrailingTint()
             needsDisplay = true
         }
     }
@@ -169,9 +170,15 @@ public class ToolbarButton: NSButton {
             NSImage(systemSymbolName: $0, accessibilityDescription: nil)
         }
         trailingSymbolView.symbolConfiguration = .init(pointSize: 8, weight: .medium)
+        updateTrailingTint()
         invalidateIntrinsicContentSize()
         needsLayout = true
         needsDisplay = true
+    }
+
+    private func updateTrailingTint() {
+        // macOS: AppBarButtonSubItemChevronForeground(Disabled) -> the secondary and tertiary label colours.
+        trailingSymbolView.contentTintColor = isEnabled ? .secondaryLabelColor : .tertiaryLabelColor
     }
 
     public override var focusRingMaskBounds: NSRect { bounds }
