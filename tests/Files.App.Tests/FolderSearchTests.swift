@@ -33,8 +33,11 @@ struct FolderSearchTests {
         let search = FolderSearch()
         search.query = "REPORT"
         search.folder = root.path
+        var ticked = 0
+        search.searchTick = { ticked += $0.count }
         let names = await search.searchAsync().compactMap(\.itemNameRaw).sorted()
         #expect(names == ["Quarterly Report.txt", "report-2.md"])
+        #expect(ticked >= 1)
 
         let limited = FolderSearch()
         limited.query = "report"

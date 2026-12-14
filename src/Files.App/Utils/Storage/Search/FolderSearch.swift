@@ -72,13 +72,17 @@ final class FolderSearch {
         defer { spotlight.stop() }
         var seen: Set<String> = [root.path]
         var gathering = true
+        var next = 0
         // ponytail: polls the gathering state; results are only shown on a 500 ms tick anyway.
         while gathering, results.count < usedMaxItemCount {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return }
             gathering = spotlight.isGathering
             spotlight.disableUpdates()
-            let paths = (0..<spotlight.resultCount).compactMap {
+            // New results arrive at the end while gathering; the last pass reads them all in case Spotlight reordered.
+            let range = gathering ? next..<spotlight.resultCount : 0..<spotlight.resultCount
+            next = spotlight.resultCount
+            let paths = range.compactMap {
                 (spotlight.result(at: $0) as? NSMetadataItem)?.value(forAttribute: kMDItemPath as String) as? String
             }.filter { seen.insert($0).inserted }
             spotlight.enableUpdates()
