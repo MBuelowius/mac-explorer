@@ -120,7 +120,7 @@ final class ColumnCustomizationPage: NSView, NSTableViewDataSource, NSTableViewD
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     // The bordered LayerFillColorDefaultBrush panes, with 8pt corners.
-    private static func card(_ content: NSView, insets: NSEdgeInsets = .init(top: 4, left: 4, bottom: 4, right: 4)) -> NSView {
+    static func card(_ content: NSView, insets: NSEdgeInsets = .init(top: 4, left: 4, bottom: 4, right: 4)) -> NSView {
         let box = NSBox()
         box.boxType = .custom
         box.cornerRadius = 8
@@ -332,7 +332,7 @@ private final class ItemCell: NSTableCellView {
 
 // Hands key presses to the page first, for the list keyboard handling upstream does in KeyDown.
 @MainActor
-private final class KeyTableView: NSTableView {
+final class KeyTableView: NSTableView {
     var onKeyDown: ((NSEvent) -> Bool)?
 
     override func keyDown(with event: NSEvent) {

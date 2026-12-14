@@ -69,4 +69,22 @@ struct LayoutFoldersSettingsTests {
         viewModel.restoreDefaults()
         #expect(viewModel.shownColumns.map(\.id) == [ids.name, ids.dateModified])
     }
+
+    @Test func pickerListsTheFirstChoiceFirstAndSelectsByActivation() {
+        let ids = DetailsLayoutColumnIds.self
+        let none = LayoutPropertyChoice(displayName: "None", builtInOption: 0, propertyId: "")
+        let size = LayoutPropertyChoice(displayName: "Size", builtInOption: 4, propertyId: "", columnId: ids.size)
+        let status = LayoutPropertyChoice(displayName: "Status", builtInOption: 6, propertyId: ids.status)
+        let viewModel = LayoutPropertyPickerViewModel(title: "", description: "", searchPlaceholder: "", choices: [size, status],
+                                                      selectedChoice: none, firstChoice: none)
+        #expect(viewModel.items.map(\.displayName) == ["None", "General", "Storage"])
+
+        viewModel.searchQuery = "stat"
+        #expect(viewModel.items.map(\.displayName) == ["None", "Storage", "Status"])
+        var chosen: LayoutPropertyChoice?
+        viewModel.selected = { chosen = $0 }
+        viewModel.activate(viewModel.items[2])
+        viewModel.select()
+        #expect(chosen === status && !viewModel.items[0].isSelected)
+    }
 }
