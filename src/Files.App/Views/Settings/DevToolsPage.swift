@@ -77,7 +77,8 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
         let save = NSButton(title: "Save".getLocalizedResource(), target: nil, action: nil)
         save.keyEquivalent = "\r"
         b.onAction(save) { vm.doSaveIDEChanges() }
-        let buttons = NSStackView(views: [cancel, save])
+        let buttons = NSStackView()
+        buttons.setViews([cancel, save], in: .trailing)
 
         let editor = NSStackView(views: [
             header("Name"), ideNameTextBox,
@@ -89,7 +90,7 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
         editor.spacing = 4
         editor.setCustomSpacing(12, after: ideNameTextBox)
         editor.setCustomSpacing(12, after: editor.arrangedSubviews[3])
-        buttons.trailingAnchor.constraint(equalTo: editor.trailingAnchor).isActive = true
+        buttons.widthAnchor.constraint(equalTo: editor.widthAnchor).isActive = true
 
         let invalidNameWarning = teachingTip("InvalidIDENameError")
         let invalidPathWarning = teachingTip("InvalidPath")
@@ -125,7 +126,7 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
         NSTextField(labelWithString: key.getLocalizedResource())
     }
 
-    // macOS: light-dismiss TeachingTip -> a transient popover below the text box.
+    // macOS: light-dismiss TeachingTip -> a transient popover below the text box (.maxY: text fields are flipped).
     private func teachingTip(_ title: String) -> NSPopover {
         let label = NSTextField(labelWithString: title.getLocalizedResource())
         let content = NSView()
@@ -140,7 +141,7 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
 
     private func show(_ popover: NSPopover, _ isOpen: Bool, at anchor: NSView) {
         if isOpen, !popover.isShown, anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor {
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         } else if !isOpen, popover.isShown {
             popover.close()
         }

@@ -66,11 +66,12 @@ final class AdvancedViewModel {
     }
 
     // requiresApproval is StartupTaskState.DisabledByUser: registered, but turned off in Login Items.
+    // mainApp reports notFound until its first registration, so it counts as not registered.
     static func startupState(_ status: SMAppService.Status) -> (canChange: Bool, isOn: Bool) {
         switch status {
         case .enabled: (true, true)
-        case .notRegistered: (true, false)
-        default: (false, false)
+        case .requiresApproval: (false, false)
+        default: (true, false)
         }
     }
 

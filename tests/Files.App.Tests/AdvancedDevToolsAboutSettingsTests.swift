@@ -44,6 +44,7 @@ struct AdvancedDevToolsAboutSettingsTests {
     @Test func loginItemStatusMapsToStartupState() {
         #expect(AdvancedViewModel.startupState(.enabled) == (true, true))
         #expect(AdvancedViewModel.startupState(.notRegistered) == (true, false))
+        #expect(AdvancedViewModel.startupState(.notFound) == (true, false))
         #expect(AdvancedViewModel.startupState(.requiresApproval) == (false, false))
     }
 
