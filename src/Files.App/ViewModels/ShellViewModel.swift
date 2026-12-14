@@ -145,7 +145,8 @@ final class ShellViewModel {
         adaptiveLayout = .details
         selection = []
         filesAndFoldersFilter = ""
-        startWatcher()
+        // macOS: open() on Desktop, Documents or Downloads waits for the privacy prompt, so the watcher starts once the
+        // listing, which runs off the main actor, has been allowed. ponytail: changes made during the load are missed.
         watchSyncStatus()
         refreshItems()
         propertyChanged.send("pageType")
@@ -228,6 +229,7 @@ final class ShellViewModel {
                             tagged.append(UniversalStorageEnumerator.addFileAsync(file))
                         }
                     }
+                    await UniversalStorageEnumerator.loadFileTagsAsync(tagged)
                     entries = tagged
                 } else if location.type == .searchResults, location.path.hasPrefix("/") {
                     folder = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)

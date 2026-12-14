@@ -4,6 +4,7 @@
 import FilesStorage
 import FilesShared
 import Foundation
+import os
 
 @MainActor
 enum UniversalStorageEnumerator {
@@ -27,6 +28,7 @@ enum UniversalStorageEnumerator {
             var batchLimit = 8
             var count = 0
             var activeSizeTasks = 0
+            var all: [ListedItem] = []
 
             @MainActor func append(_ item: any IStorageItem) async throws {
                 guard (showHidden || !item.attributes.isHidden), (showDotFiles || !item.name.hasPrefix(".")) else { return }
@@ -43,6 +45,7 @@ enum UniversalStorageEnumerator {
                     listed.syncStatusUI = CloudDriveSyncStatusUI(syncStatus: CloudDriveSyncStatus(path: path))
                 }
                 batch.append(listed)
+                if item.storable != nil { all.append(listed) }
                 count += 1
                 if let path = listed.itemPath, listed.isFolder, !listed.isDriveRoot, item.storable != nil, let sizeProvider {
                     if let size = sizeProvider.tryGetSize(path) {
@@ -88,6 +91,7 @@ enum UniversalStorageEnumerator {
                     if countLimit >= 0 && count >= countLimit { break }
                 }
             }
+            await loadFileTagsAsync(all)
             try await sizeTasks.waitForAll()
             try Task.checkCancellation()
             return batch
@@ -103,6 +107,25 @@ enum UniversalStorageEnumerator {
         item.fileExtension = file.fileType
         item.itemFile = file
         return item
+    }
+
+    // Reads Finder tags on a background thread, in order. Reads still running after 2 s are abandoned, so an item on a
+    // stuck file system leaves it and the items after it untagged instead of stalling the listing.
+    static func loadFileTagsAsync(_ items: [ListedItem]) async {
+        let paths = items.map(\.itemPath)
+        let read = OSAllocatedUnfairLock(initialState: [[String]]())
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: continuation)
+            DispatchQueue.global(qos: .userInitiated).async {
+                for path in paths {
+                    let tags = path.flatMap { try? FileTagsHelper.readFileTag($0) } ?? []
+                    read.withLock { $0.append(tags) }
+                }
+                pending.withLock { $0.take() }?.resume()
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { pending.withLock { $0.take() }?.resume() }
+        }
+        for (item, tags) in zip(items, read.withLock { $0 }) { item.fileTags = tags }
     }
 
     private static func makeListedItem(_ item: any IStorageItem) -> ListedItem {
@@ -129,9 +152,6 @@ enum UniversalStorageEnumerator {
         result.isAlias = attributes.isAlias
         result.isSymbolicLink = attributes.isSymbolicLink
         result.isDriveRoot = attributes.isVolume
-        if item.storable != nil {
-            result.fileTags = (try? FileTagsHelper.readFileTag(item.path)) ?? []
-        }
         let preferences = Ioc.default.getService(IFoldersSettingsService.self)
         result.needsDelayedThumbnailLoad = !attributes.isDirectory && (preferences?.showThumbnails ?? true)
         result.opacity = attributes.isHidden ? 0.4 : 1

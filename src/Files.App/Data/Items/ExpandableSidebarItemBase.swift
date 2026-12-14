@@ -105,6 +105,9 @@ class ExpandableSidebarItemBase: IExpandableSidebarFolder {
     func reloadSubfoldersAsync(_ path: String, showHidden: Bool, showDot: Bool) async throws {
         guard isExpanded, isExpandableFolder else { return }
         stopWatchingSubfolders()
+        // macOS: open() on a privacy-protected folder waits for the consent prompt; listing first resolves it off the main actor.
+        try await loadSubfoldersAsync(path, showHidden: showHidden, showDot: showDot)
+        guard isExpanded, watcher == nil else { return }
         let watcher = MacOSFolderChangeWatcher(url: URL(fileURLWithPath: path, isDirectory: true))
         if (try? watcher.startWatcher()) != nil {
             self.watcher = watcher
@@ -122,7 +125,6 @@ class ExpandableSidebarItemBase: IExpandableSidebarFolder {
                 }
             }
         }
-        try await loadSubfoldersAsync(path, showHidden: showHidden, showDot: showDot)
     }
 
     func stopWatchingSubfoldersAndDescendants() {

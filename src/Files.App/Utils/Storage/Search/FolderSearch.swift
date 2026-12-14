@@ -135,6 +135,7 @@ final class FolderSearch {
         } else {
             return
         }
+        await UniversalStorageEnumerator.loadFileTagsAsync([item])
         results.append(item)
         pendingResults.append(item)
         let now = ContinuousClock.now
