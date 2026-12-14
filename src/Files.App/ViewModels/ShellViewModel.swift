@@ -347,6 +347,8 @@ final class ShellViewModel {
             fileAt: URL(fileURLWithPath: path), size: NSSize(width: size, height: size),
             scale: scale, representationTypes: [.lowQualityThumbnail, .thumbnail]
         )
+        // macOS: Finder-style framing (page border and shadow on documents) instead of a bare preview.
+        request.iconMode = true
         let generator = QLThumbnailGenerator.shared
         let result = try? await withTaskCancellationHandler {
             try await generator.generateBestRepresentation(for: request)

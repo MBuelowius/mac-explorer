@@ -66,13 +66,14 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         }
     }
 
-    // macOS: WinUI LocalRegularItemContainerStyle and the card border -> one rounded layer. A layer border draws
-    // above the preview and the details, like the container presenter's selection border.
+    // macOS: WinUI LocalRegularItemContainerStyle -> one rounded layer. Selection is a fill, not the accent border,
+    // and turns grey when the window is not key, like native selection.
     private final class TileSurface: NSView {
         var card = false { didSet { needsDisplay = true } }
         var selected = false { didSet { needsDisplay = true } }
         var highlighted = false { didSet { needsDisplay = true } }
         private var hovered = false
+        private var keyObservers: [any NSObjectProtocol] = []
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -83,6 +84,16 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
         override var wantsUpdateLayer: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            keyObservers.forEach(NotificationCenter.default.removeObserver)
+            keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+                NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.needsDisplay = true }
+                }
+            }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -96,13 +107,15 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         override func updateLayer() {
             guard let layer else { return }
             let selected = selected || highlighted
-            let background: NSColor = hovered ? App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush")
-                : selected || card ? App.brush("CardBackgroundFillColorDefaultBrush") : .clear
+            let background: NSColor = selected
+                ? window?.isKeyWindow == true ? NSColor.controlAccentColor.withAlphaComponent(0.22) : .unemphasizedSelectedContentBackgroundColor
+                : hovered ? NSColor.quaternarySystemFill
+                : card ? App.brush("CardBackgroundFillColorDefaultBrush") : .clear
             layer.cornerRadius = 8
             layer.masksToBounds = true
             layer.backgroundColor = background.cgColor
-            layer.borderWidth = selected ? 2 : card ? 1 : 0
-            layer.borderColor = (selected ? NSColor.controlAccentColor : App.brush("CardStrokeColorDefaultBrush")).cgColor
+            layer.borderWidth = card ? 1 : 0
+            layer.borderColor = App.brush("CardStrokeColorDefaultBrush").cgColor
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -111,6 +124,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         }
     }
 
+    private static let sectionInset: CGFloat = 8
     private static let tile = NSUserInterfaceItemIdentifier("GridLayoutItem")
     private static let group = NSUserInterfaceItemIdentifier("GridLayoutGroup")
     private let collection = CollectionView()
@@ -136,7 +150,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             let layout = AdaptiveGridView()
             layout.minimumLineSpacing = 4
             layout.minimumInteritemSpacing = 4
-            layout.sectionInset = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+            layout.sectionInset = NSEdgeInsets(top: Self.sectionInset, left: Self.sectionInset, bottom: Self.sectionInset, right: Self.sectionInset)
             collection.frame = scrollView.contentView.bounds
             collection.autoresizingMask = .width
             collection.collectionViewLayout = layout
@@ -226,7 +240,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     ) -> NSView {
         let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: Self.group, for: indexPath)
         view.subviews.forEach { $0.removeFromSuperview() }
-        view.fill(with: groupHeader(sections[indexPath.section]))
+        view.fill(with: groupHeader(sections[indexPath.section], leading: Self.sectionInset))
         return view
     }
 
@@ -268,6 +282,16 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         beginRename(item, replacing: field)
     }
 
+    nonisolated private static let gridLabelHeight: CGFloat = 60
+
+    // Upstream GridViewBrowserTemplate: a 12 pt PictureBorder margin around the icon, a 60 pt name and 8 pt below it.
+    // macOS: upstream centres the icon in an item-width square, which leaves up to 46 pt above and below a 128 pt icon;
+    // the box hugs the icon instead, as Finder's icon view does.
+    nonisolated static func gridItemMetrics(itemWidth: CGFloat, iconSize: CGFloat) -> (icon: CGFloat, box: CGFloat, height: CGFloat) {
+        let icon = min(itemWidth - 24, iconSize)
+        return (icon, icon + 24, icon + 24 + gridLabelHeight + 8)
+    }
+
     private var cardDimensions: (image: NSSize, details: NSSize) {
         switch settings.cardsViewSize {
         case .small: (NSSize(width: 104, height: 104), NSSize(width: 196, height: 104))
@@ -283,8 +307,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     ) -> NSSize {
         let available = max(1, collectionView.bounds.width - 16)
         if mode == .grid {
-            let width = min(available, LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize))
-            return NSSize(width: width, height: width + 68)
+            let width = LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize)
+            return NSSize(width: min(available, width), height: Self.gridItemMetrics(itemWidth: width, iconSize: itemIconSize).height)
         }
         let card = cardDimensions
         return settings.cardsViewSize == .small
@@ -305,7 +329,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let surface = tile.surface
         if mode == .grid {
             let width = LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize)
-            let box = iconBox(item, size: min(width - 24, itemIconSize))
+            let metrics = Self.gridItemMetrics(itemWidth: width, iconSize: itemIconSize)
+            let box = iconBox(item, size: metrics.icon)
             label.alignment = .center
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
@@ -318,11 +343,11 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
                 box.topAnchor.constraint(equalTo: surface.topAnchor),
                 box.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
                 box.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-                box.heightAnchor.constraint(equalToConstant: width),
+                box.heightAnchor.constraint(equalToConstant: metrics.box),
                 label.topAnchor.constraint(equalTo: box.bottomAnchor),
                 label.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 4),
                 label.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -4),
-                label.heightAnchor.constraint(equalToConstant: 60)
+                label.heightAnchor.constraint(equalToConstant: Self.gridLabelHeight)
             ])
             return tile
         }

@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import Foundation
 import Testing
 @testable import FilesApp
@@ -59,5 +60,23 @@ struct LayoutTests {
             #expect(BaseLayoutPage.pasteboardWriter(for: pseudo) == nil)
         }
         #expect(BaseLayoutPage.pasteboardWriter(for: nil) == nil)
+    }
+
+    @Test func gridTileHugsItsIconAndSizesMatchUpstreamMargins() {
+        let large = GridLayoutPage.gridItemMetrics(itemWidth: 220, iconSize: 128)
+        #expect(large.icon == 128 && large.box == 152 && large.height == 220)
+        let small = GridLayoutPage.gridItemMetrics(itemWidth: 80, iconSize: 96)
+        #expect(small.icon == 56 && small.box == 80 && small.height == 148)
+    }
+
+    @Test func iconsBelowUpstreamThumbnailSizeSkipThumbnails() {
+        #expect(!FileIcon.loadsThumbnail(size: 32))
+        #expect(FileIcon.loadsThumbnail(size: 48))
+    }
+
+    @MainActor
+    @Test func detailsHeaderTextStartsAtTheCellTextInset() {
+        let bounds = NSRect(x: 100, y: 0, width: 200, height: 40)
+        #expect(DataGridHeaderCell(textCell: "Name").titleRect(forBounds: bounds).minX == 100 + DataGridHeaderCell.textInset - 4)
     }
 }
