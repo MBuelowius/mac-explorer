@@ -8,10 +8,9 @@ public final class Toolbar: NSView {
     public var toolbarSize: ToolbarSizes = .medium { didSet { rebuild() } }
     public var labelMode: ToolbarLabelMode = .iconsOnly { didSet { rebuild() } }
     public var items: [ToolbarItem] = [] { didSet { reloadItems() } }
-    public var backgroundBrush: NSColor? { didSet { surface.tintColor = backgroundBrush } }
+    public var backgroundBrush: NSColor? { didSet { needsDisplay = true } }
     public var borderBrush: NSColor? { didSet { needsDisplay = true } }
 
-    private let surface = NSGlassEffectView()
     private let content = NSView()
     private let overflow: ToolbarFlyoutButton
     private let overflowSeparator = ToolbarSeparator()
@@ -27,11 +26,7 @@ public final class Toolbar: NSView {
     ) {
         overflow = ToolbarFlyoutButton(label: overflowLabel, themedIcon: "App.ThemedIcons.More")
         super.init(frame: .zero)
-        // macOS: WinUI toolbar card background -> a native Liquid Glass toolbar surface.
-        surface.cornerRadius = 8
-        surface.contentView = content
-        surface.autoresizingMask = [.width, .height]
-        addSubview(surface)
+        addSubview(content)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(accessibilityLabel)
         overflow.showsLabel = false
@@ -61,6 +56,9 @@ public final class Toolbar: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         let appearance = effectiveAppearance
+        // Upstream's toolbar is a flat card: App.Theme.Toolbar.BackgroundBrush inside a 1 px CardStroke, radius 8.
+        backgroundBrush?.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         (borderBrush ?? appearance.filesColor(0x0F000000, 0x19000000, contrast: .labelColor)).setStroke()
         let stroke = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         stroke.stroke()
@@ -152,7 +150,7 @@ public final class Toolbar: NSView {
 
     public override func layout() {
         super.layout()
-        surface.frame = bounds
+        content.frame = bounds
         let available = max(0, bounds.width - 2 * padding)
         let overflowWidth = overflow.intrinsicContentSize.width
         let separatorWidth = overflowSeparator.intrinsicContentSize.width

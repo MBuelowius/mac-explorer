@@ -82,7 +82,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         outline.intercellSpacing = .zero
         outline.backgroundColor = .clear
         outline.rowHeight = 32
-        outline.indentationPerLevel = 16
+        // The cell lays out upstream's indent and chevron column itself; see SidebarItemLayout.
+        outline.indentationPerLevel = 0
         outline.autoresizingMask = [.width]
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.setAccessibilityLabel(accessibilityLabel)
@@ -237,8 +238,17 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? any ISidebarItemModel else { return nil }
-        let cell = SidebarItem(item: item, displayMode: displayMode)
+        let showsChevron = supportsExpansion && displayMode != .compact && expandable(item)
+        let cell = SidebarItem(
+            item: item, displayMode: displayMode, depth: outlineView.level(forItem: item),
+            supportsExpansion: supportsExpansion, showsChevron: showsChevron
+        )
         cell.gapAbove = sectionGap(before: item)
+        cell.isExpanded = outlineView.isItemExpanded(item)
+        cell.toggleExpansion = { [weak self, weak item] in
+            guard let self, let item else { return }
+            if self.outline.isItemExpanded(item) { self.outline.collapseItem(item) } else { self.outline.expandItem(item) }
+        }
         cell.accessibilityInvoke = { [weak self, weak item] in
             guard let self, let item else { return }
             self.invoke(row: self.outline.row(forItem: item), event: nil)
@@ -280,16 +290,25 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         return row
     }
 
-    public func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
-        supportsExpansion && displayMode != .compact
+    // macOS: NSOutlineView's disclosure button sits off upstream's grid; SidebarItem draws the chevron in its own column.
+    public func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
+
+    private func updateChevron(of item: any ISidebarItemModel) {
+        let row = outline.row(forItem: item)
+        guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarItem else { return }
+        cell.isExpanded = outline.isItemExpanded(item)
     }
 
     public func outlineViewItemDidExpand(_ notification: Notification) {
         guard let item = notification.userInfo?["NSObject"] as? any ISidebarItemModel else { return }
         item.isExpanded = true
+        updateChevron(of: item)
         if !restoringExpansion {
             itemExpanded?(item)
+            // reloadItem re-expands the item and posts did-expand again; without the flag this handler recurses.
+            restoringExpansion = true
             outline.reloadItem(item, reloadChildren: true)
+            restoringExpansion = false
             refreshSectionGap(after: item)
             revealSelection(syncOutline: false)
         }
@@ -298,6 +317,7 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     public func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !restoringExpansion, let item = notification.userInfo?["NSObject"] as? any ISidebarItemModel else { return }
         item.isExpanded = false
+        updateChevron(of: item)
         refreshSectionGap(after: item)
         revealSelection(syncOutline: false)
     }
@@ -470,6 +490,14 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
 private final class SidebarOutlineView: NSOutlineView {
     weak var sidebar: SidebarView?
+
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        let columnFrame = rect(ofColumn: column)
+        frame.origin.x = columnFrame.minX
+        frame.size.width = columnFrame.width
+        return frame
+    }
 
     override func mouseDown(with event: NSEvent) {
         let row = row(at: convert(event.locationInWindow, from: nil))
