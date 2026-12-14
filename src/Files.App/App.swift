@@ -17,6 +17,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         _ = host.getRequiredService(IAppThemeModeService.self)
         let context = host.getRequiredService(IWindowContext.self)
         context.openNewWindowHandler = { [weak self] path in self?.newWindow(path: path) }
+        context.openTabInNewWindowHandler = { [weak self] tab, topLeft in
+            guard let window = self?.newWindow(path: nil, tab: tab) else { return false }
+            window.setFrameTopLeftPoint(topLeft)
+            return true
+        }
         installMenu(in: NSApplication.shared)
         // macOS: upstream's "Continue where you left off" always restores, so it overrides System Settings "Close windows
         // when quitting an application" for this app, as Safari's "open with all windows" does. AppKit reads it at launch.
@@ -80,8 +85,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     }
 
     @discardableResult
-    private func newWindow(path: String?, restoreSession: Bool = false, restoredState: MainPageViewModel.RestorableState? = nil) -> MainWindow {
-        let window = MainWindow(initialPath: path, restoreSession: restoreSession, restoredState: restoredState)
+    private func newWindow(path: String?, tab: String? = nil, restoreSession: Bool = false,
+                           restoredState: MainPageViewModel.RestorableState? = nil) -> MainWindow {
+        // macOS: upstream launches a new instance with the tab as its argument -> a window restoring that one tab.
+        let window = MainWindow(initialPath: path, restoreSession: restoreSession,
+                                restoredState: restoredState ?? tab.map { .init(tabs: [$0], selectedIndex: 0) })
         // AppKit applies a restored window's saved frame and order after restoreWindow returns.
         let isRestored = restoredState != nil
         if !isRestored && mainWindows.isEmpty {

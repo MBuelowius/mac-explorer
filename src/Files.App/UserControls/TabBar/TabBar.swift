@@ -6,7 +6,7 @@ import Combine
 import FilesAppControls
 
 @MainActor
-final class TabBar: BaseTabBar, NSMenuDelegate {
+final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
     // TabView_themeresources.xaml: TabViewItemMinWidth, TabViewItemMaxWidth, OverlayCornerRadius.
     nonisolated static let tabMinWidth: CGFloat = 100
     nonisolated static let tabMaxWidth: CGFloat = 240
@@ -30,10 +30,26 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         ![selected, hovered].contains { (other: Int?) in other == index || other == index + 1 }
     }
 
+    // macOS: TabPathIdentifier on the DataPackage -> a private pasteboard type holding the serialized TabBarItemParameter.
+    nonisolated static let tabPasteboardType = NSPasteboard.PasteboardType("local.mac-explorer.app.tab")
+    // macOS: TabDropHandledIdentifier in LocalSettings -> a static, since every window lives in this process.
+    private static var tabDropHandled = false
+
+    // TabView_TabStripDrop: before the first tab whose right edge is past the pointer, otherwise at the end.
+    nonisolated static func dropIndex(at x: CGFloat, tabMaxX: [CGFloat]) -> Int {
+        tabMaxX.firstIndex { x < $0 } ?? tabMaxX.count
+    }
+
+    // TabView_TabDroppedOutside keeps the only tab, and a tab dragged under 100 px in under a second.
+    nonisolated static func tearsOff(tabCount: Int, distance: CGFloat, duration: TimeInterval) -> Bool {
+        tabCount > 1 && (duration >= 1 || distance >= 100)
+    }
+
     // Draws TabViewItem's selected path, hover fill, separators and bottom line behind the headers.
     private final class Strip: NSStackView {
         var selectedIndex: Int? { didSet { needsDisplay = true } }
         var hoveredIndex: Int? { didSet { needsDisplay = true } }
+        var dropIndex: Int? { didSet { needsDisplay = true } }
         var wheel: ((_ up: Bool) -> Void)?
 
         // TabView_PointerWheelChanged: the mouse wheel steps through tabs.
@@ -65,6 +81,12 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
                 App.brush("TabViewItemHeaderBackgroundSelected").setFill()
                 Self.tabShape(selected, flare: TabBar.flare).fill()
             }
+            // macOS: TabView's insertion gap for a tab from another window -> a 2 pt accent bar at the insertion point.
+            if let dropIndex, let last = tabs.last {
+                let x = tabs.indices.contains(dropIndex) ? tabs[dropIndex].minX : last.maxX
+                NSColor.controlAccentColor.setFill()
+                NSRect(x: x - 1, y: 6, width: 2, height: bounds.height - 12).fill()
+            }
         }
 
         // TabViewItem.UpdateTabGeometry; with no flare it is the hover fill's top-rounded TabContainer.
@@ -89,7 +111,10 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         let title = NSTextField(labelWithString: "")
         let close = ToolbarButton(label: "CloseTab".getLocalizedResource())
         lazy var width = widthAnchor.constraint(equalToConstant: TabBar.tabMaxWidth)
+        weak var item: TabBarItem?
         var select: (() -> Void)?
+        var drag: ((NSEvent) -> Void)?
+        private var mouseDownLocation: NSPoint?
         var hover: ((Bool) -> Void)?
         var isSelected = false {
             didSet {
@@ -148,8 +173,23 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         override func mouseEntered(with event: NSEvent) { hover?(true) }
         override func mouseExited(with event: NSEvent) { hover?(false) }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        // A transparent title-bar view would otherwise drag the window instead of the tab.
+        override var mouseDownCanMoveWindow: Bool { false }
         // Selecting on mouse down keeps the click away from TabBar's window drag.
-        override func mouseDown(with event: NSEvent) { select?() }
+        override func mouseDown(with event: NSEvent) {
+            mouseDownLocation = event.locationInWindow
+            select?()
+        }
+
+        // macOS: TabView's drag threshold -> the session starts once the pointer is 4 pt from the press.
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = mouseDownLocation,
+                  hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4 else { return }
+            mouseDownLocation = nil
+            drag?(event)
+        }
+
+        override func mouseUp(with event: NSEvent) { mouseDownLocation = nil }
 
         // TabViewItem closes on a middle-button release.
         override func otherMouseUp(with event: NSEvent) {
@@ -178,6 +218,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
     private let actionsButton = ToolbarFlyoutButton(label: "TabActions".getLocalizedResource(), themedIcon: "App.ThemedIcons.Panes.Single")
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private var rows: [ObjectIdentifier: Header] = [:]
+    private var dragged: (item: TabBarItem, index: Int, start: NSPoint, time: Date)?
     private var actionsWidth: NSLayoutConstraint?
     private var scrollsToSelection = false
     private var changes: Set<AnyCancellable> = []
@@ -258,6 +299,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
             }
         }.store(in: &changes)
         appearanceSettings.propertyChanged.sink { [weak self] _ in self?.updateTabs() }.store(in: &changes)
+        // macOS: the whole bar takes tab drops, so a drop past the last tab appends it. File drags are not registered here.
+        registerForDraggedTypes([Self.tabPasteboardType])
         updateTabs()
     }
 
@@ -279,36 +322,50 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
     }
 
     private func reloadTabs() {
-        stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        // Headers survive a reorder, so a tab dragged along the strip keeps the view its drag session started from.
+        let previous = rows
         rows.removeAll(keepingCapacity: true)
         stack.hoveredIndex = nil
+        stack.arrangedSubviews.forEach(stack.removeArrangedSubview)
         for item in items {
-            let header = Header()
-            header.select = { [weak self, weak item] in
-                guard let self, let index = self.items.firstIndex(where: { $0 === item }) else { return }
-                Task { await self.selectTab(at: index) }
-            }
-            header.hover = { [weak self, weak header] inside in
-                guard let self, let header else { return }
-                let index = self.stack.arrangedSubviews.firstIndex(of: header)
-                if inside { self.stack.hoveredIndex = index } else if self.stack.hoveredIndex == index { self.stack.hoveredIndex = nil }
-            }
-            header.close.click = { [weak self, weak item] in if let item { self?.closeTab(item) } }
-            let menu = App.commandMenu([
-                .newTab, .duplicateSelectedTab, .closeTabsToTheLeftSelected, .closeTabsToTheRightSelected,
-                .closeOtherTabsSelected, .reopenClosedTab
-            ], prepare: { [weak self, weak item] in
-                self?.setContextTab(item)
-                return { [weak self] in self?.setContextTab(nil) }
-            })
-            menu.delegate = self
-            header.menu = menu
-            header.close.menu = menu
+            let header = previous[ObjectIdentifier(item)].flatMap { $0.item === item ? $0 : nil } ?? makeHeader(for: item)
             stack.addArrangedSubview(header)
             rows[ObjectIdentifier(item)] = header
         }
+        // Reordering arranged views leaves subview order, which VoiceOver and the key-view loop follow, and closed tabs' headers.
+        stack.subviews = stack.arrangedSubviews
         needsLayout = true
         updateTabs()
+    }
+
+    private func makeHeader(for item: TabBarItem) -> Header {
+        let header = Header()
+        header.item = item
+        header.select = { [weak self, weak item] in
+            guard let self, let index = self.items.firstIndex(where: { $0 === item }) else { return }
+            Task { await self.selectTab(at: index) }
+        }
+        header.hover = { [weak self, weak header] inside in
+            guard let self, let header else { return }
+            let index = self.stack.arrangedSubviews.firstIndex(of: header)
+            if inside { self.stack.hoveredIndex = index } else if self.stack.hoveredIndex == index { self.stack.hoveredIndex = nil }
+        }
+        header.close.click = { [weak self, weak item] in if let item { self?.closeTab(item) } }
+        header.drag = { [weak self, weak item, weak header] event in
+            guard let self, let item, let header else { return }
+            beginDrag(item, from: header, event: event)
+        }
+        let menu = App.commandMenu([
+            .newTab, .duplicateSelectedTab, .closeTabsToTheLeftSelected, .closeTabsToTheRightSelected,
+            .closeOtherTabsSelected, .reopenClosedTab
+        ], prepare: { [weak self, weak item] in
+            self?.setContextTab(item)
+            return { [weak self] in self?.setContextTab(nil) }
+        })
+        menu.delegate = self
+        header.menu = menu
+        header.close.menu = menu
+        return header
     }
 
     private func updateTabs() {
@@ -361,6 +418,89 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
     // macOS: WinUI's caption drag region -> NSWindow's native title-bar dragging.
     override func mouseDown(with event: NSEvent) {
         window?.performDrag(with: event)
+    }
+
+    // TabView_TabDragStarting
+    private func beginDrag(_ item: TabBarItem, from header: Header, event: NSEvent) {
+        guard let tab = item.contentFrame?.session.serialize(), let index = items.firstIndex(where: { $0 === item }),
+              let image = stack.bitmapImageRepForCachingDisplay(in: header.frame) else { return }
+        stack.cacheDisplay(in: header.frame, to: image)
+        let contents = NSImage(size: header.frame.size)
+        contents.addRepresentation(image)
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(tab, forType: Self.tabPasteboardType)
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        draggingItem.setDraggingFrame(header.bounds, contents: contents)
+        dragged = (item, index, NSEvent.mouseLocation, .now)
+        Self.tabDropHandled = false
+        // A torn-off tab opens where it was dropped, so its image must not fly back to the strip first.
+        header.beginDraggingSession(with: [draggingItem], event: event, source: self).animatesToStartingPositionsOnCancelOrFail = false
+    }
+
+    // macOS: only this app's tab bars accept a tab, so a drop on Finder or the desktop ends with no operation.
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+
+    // TabView_TabDragCompleted and TabView_TabDroppedOutside
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        guard let dragged else { return }
+        self.dragged = nil
+        if Self.tabDropHandled {
+            Self.tabDropHandled = false
+            // Closing a window's last tab closes the window, so let the session release its source first.
+            Task { @MainActor [weak self] in self?.closeTab(dragged.item) }
+            return
+        }
+        // macOS: TabDragging_PreviewKeyDown -> an Escape-cancelled session ends with the button still held.
+        let event = NSApp.currentEvent
+        if NSEvent.pressedMouseButtons & 1 != 0 || (event?.type == .keyDown && event?.keyCode == 53) {
+            moveTab(dragged.item, to: dragged.index)
+            return
+        }
+        // TabDroppedOutside: no tab bar took the drop, wherever it landed, including this window's own content.
+        let distance = hypot(screenPoint.x - dragged.start.x, screenPoint.y - dragged.start.y)
+        guard operation == [],
+              Self.tearsOff(tabCount: items.count, distance: distance, duration: Date.now.timeIntervalSince(dragged.time)),
+              let tab = dragged.item.contentFrame?.session.serialize() else { return }
+        // macOS: upstream removes the tab before the new instance starts; here the window opens first, so a failed
+        // open leaves the tab where it was.
+        let windowContext = Ioc.default.getRequiredService(IWindowContext.self)
+        if windowContext.openTabInNewWindowHandler?(tab, screenPoint) == true { removeTab(dragged.item) }
+    }
+
+    private func dropIndex(for info: any NSDraggingInfo) -> Int {
+        Self.dropIndex(at: stack.convert(info.draggingLocation, from: nil).x, tabMaxX: stack.arrangedSubviews.map(\.frame.maxX))
+    }
+
+    // TabView_TabStripDragOver; a tab from this strip reorders live, as TabView's CanReorderTabs does.
+    // ponytail: TabStripDragAndDropUIOverrideCaption is not shown; the insertion marker shows the target. Add it as a
+    // label in the drag image's components if the marker proves unclear.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let source = sender.draggingSource as? TabBar else { return [] }
+        let index = dropIndex(for: sender)
+        if source === self, let item = dragged?.item {
+            moveTab(item, to: min(index, items.count - 1))
+        } else {
+            stack.dropIndex = index
+        }
+        return .move
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { stack.dropIndex = nil }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { stack.dropIndex = nil }
+
+    // TabView_TabStripDrop
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let source = sender.draggingSource as? TabBar else { return false }
+        guard source !== self else { return true }
+        guard let value = sender.draggingPasteboard.string(forType: Self.tabPasteboardType),
+              let tab = TabBarItemParameter.deserialize(value) else { return false }
+        addTab(tab, select: true, at: dropIndex(for: sender))
+        Self.tabDropHandled = true
+        return true
     }
 
     private func tabActionsMenu() -> NSMenu {
