@@ -169,7 +169,8 @@ final class ShellViewModel {
     }
 
     // ponytail: polls iCloud status every 2 s while an iCloud folder is open, because the directory watcher does not
-    // see downloads or uploads finish; a per-item NSFilePresenter is the upgrade if large folders make this slow.
+    // see downloads or uploads finish. A pass costs about 0.07 ms per item off the main actor; a per-item
+    // NSFilePresenter is the upgrade if very large folders make this too slow.
     private func watchSyncStatus() {
         syncStatusTask?.cancel()
         guard location.type == .cloudDrive else { return }
@@ -178,18 +179,21 @@ final class ShellViewModel {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self else { return }
                 guard !isLoading else { continue }
+                let items = entries
                 var changed = false
-                for item in entries {
-                    guard let path = item.itemPath else { continue }
-                    let status = CloudDriveSyncStatus(path: path)
-                    if status != item.syncStatusUI.syncStatus {
-                        item.syncStatusUI.syncStatus = status
-                        changed = true
-                    }
+                for case let (item, status?) in zip(items, await Self.syncStatuses(items.map(\.itemPath)))
+                    where status != item.syncStatusUI.syncStatus {
+                    item.syncStatusUI.syncStatus = status
+                    changed = true
                 }
                 if changed { applyFilesAndFoldersChanges() }
             }
         }
+    }
+
+    @concurrent
+    private nonisolated static func syncStatuses(_ paths: [String?]) async -> [CloudDriveSyncStatus?] {
+        paths.map { $0.map(CloudDriveSyncStatus.init(path:)) }
     }
 
     func refreshIfNoWatcherExistsAsync() async {

@@ -29,14 +29,15 @@ enum GroupingHelper {
         case .property:
             guard let propertyId, !propertyId.isEmpty else { return nil }
             return { propertyGroupKey($0, propertyId, unit) }
-        case .none, .syncStatus: return nil
+        case .syncStatus: return { $0.syncStatusUI.syncStatusString }
+        case .none: return nil
         }
     }
 
     static func getGroupInfoSelector(
         _ option: GroupOption, _ unit: GroupByDateUnit, propertyId: String? = nil
     ) -> (initial: ((GroupedCollection<ListedItem>) -> Void)?, extended: ((GroupedCollection<ListedItem>) -> Void)?) {
-        guard option != .none, option != .name, option != .syncStatus,
+        guard option != .none, option != .name,
               option != .property || propertyId?.isEmpty == false else { return (nil, nil) }
         let update: (GroupedCollection<ListedItem>) -> Void = { group in
             guard let item = group.items.first else { return }
@@ -61,6 +62,10 @@ enum GroupingHelper {
             case .fileTag:
                 model.showCountTextBelow = true
                 model.text = item.fileTagsUI?.first?.name ?? "Untagged".getLocalizedResource()
+            case .syncStatus:
+                model.showCountTextBelow = true
+                model.text = item.syncStatusUI.syncStatusString
+                model.icon = item.syncStatusUI.glyph
             case .originalFolder:
                 model.showCountTextBelow = true
                 model.text = item.asRecycleBinItem?.itemOriginalFolderName ?? unspecified
