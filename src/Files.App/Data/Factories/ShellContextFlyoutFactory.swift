@@ -8,6 +8,8 @@ enum ShellContextFlyoutFactory {
     // macOS: the shell's "openas" handlers -> Launch Services applications that open every selected item, default first.
     static func getOpenWithItems(_ urls: [URL], other: NSMenuItem) -> NSMenu? {
         let workspace = NSWorkspace.shared
+        // ponytail: one synchronous Launch Services query per selected item while the menu opens; group by content
+        // type, or fill the submenu asynchronously like upstream, if large selections make it slow.
         let applications = openWithApplications(
             urls.map { workspace.urlsForApplications(toOpen: $0) },
             defaults: urls.map { workspace.urlForApplication(toOpen: $0) },

@@ -286,7 +286,7 @@ extension BaseLayoutPage: @MainActor NSServicesMenuRequestor {
 
     func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         let urls = selectedItems.compactMap(\.itemPath).map { URL(fileURLWithPath: $0) as NSURL }
-        guard types.contains(.fileURL), !urls.isEmpty else { return false }
+        guard !urls.isEmpty else { return false }
         pboard.clearContents()
         return pboard.writeObjects(urls)
     }
