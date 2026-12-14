@@ -11,6 +11,7 @@ final class WindowContext: IWindowContext {
     let settingsFileURL: URL?
     var openNewWindowHandler: (@MainActor (String?) async -> Void)? { didSet { propertyChanged.send("canOpenNewWindow") } }
     var canOpenNewWindow: Bool { openNewWindowHandler != nil }
+    var openTabInNewWindowHandler: (@MainActor (String, NSPoint) -> Bool)?
     let propertyChanged = PassthroughSubject<String, Never>()
 
     // macOS: WinUI AppWindow presenter -> the AppKit window's level and full-screen style mask.

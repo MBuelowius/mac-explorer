@@ -15,6 +15,8 @@ protocol IWindowContext: AnyObject {
     var settingsFileURL: URL? { get }
     var openNewWindowHandler: (@MainActor (String?) async -> Void)? { get set }
     var canOpenNewWindow: Bool { get }
+    // NavigationHelpers.OpenTabInNewWindowAsync: a serialized TabBarItemParameter and the new window's top-left screen point.
+    var openTabInNewWindowHandler: (@MainActor (String, NSPoint) -> Bool)? { get set }
     var canShowDialog: Bool { get }
     func setCompactOverlay(_ enabled: Bool)
     func toggleFullScreen()

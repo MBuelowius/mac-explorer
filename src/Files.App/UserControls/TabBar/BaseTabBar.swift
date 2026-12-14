@@ -98,12 +98,18 @@ class BaseTabBar: NSView, ITabBar {
     }
 
     func closeTab(_ tabItem: TabBarItem) {
-        guard let index = items.firstIndex(where: { $0 === tabItem }) else { return }
+        guard items.contains(where: { $0 === tabItem }) else { return }
         if let session = tabItem.contentFrame?.session { pushRecentTabs([session]) }
         if items.count == 1 {
             window?.performClose(nil)
             return
         }
+        removeTab(tabItem)
+    }
+
+    // TabView_TabDroppedOutside removes a torn-off tab without adding it to the recently closed tabs.
+    func removeTab(_ tabItem: TabBarItem) {
+        guard let index = items.firstIndex(where: { $0 === tabItem }) else { return }
         let previous = currentTab
         items.remove(at: index)
         observations.removeValue(forKey: ObjectIdentifier(tabItem))
@@ -115,6 +121,17 @@ class BaseTabBar: NSView, ITabBar {
             if contextTab === tabItem { setContextTab(nil) }
         }
         propertyChanged.send("items")
+        sessionChanged.send()
+    }
+
+    // TabView reorders its items while a tab is dragged along the strip.
+    func moveTab(_ tabItem: TabBarItem, to index: Int) {
+        guard let from = items.firstIndex(where: { $0 === tabItem }), from != index, items.indices.contains(index) else { return }
+        let previous = currentTab
+        items.insert(items.remove(at: from), at: index)
+        currentTabIndex = items.firstIndex { $0 === previous }
+        propertyChanged.send("items")
+        propertyChanged.send("currentTabIndex")
         sessionChanged.send()
     }
 

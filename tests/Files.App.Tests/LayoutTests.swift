@@ -17,6 +17,16 @@ struct LayoutTests {
         #expect((0..<3).filter { TabBar.showsSeparator(at: $0, selected: nil, hovered: nil) } == [0, 1, 2])
     }
 
+    @Test func tabDropsInsertUnderThePointerAndTearOffOnlyWhenDraggedFarOrLong() {
+        let edges: [CGFloat] = [100, 200, 300]
+        #expect([-5, 0, 99, 100, 250, 300, 900].map { TabBar.dropIndex(at: $0, tabMaxX: edges) } == [0, 0, 0, 1, 2, 3, 3])
+        #expect(TabBar.dropIndex(at: 10, tabMaxX: []) == 0)
+        #expect(!TabBar.tearsOff(tabCount: 1, distance: 500, duration: 5))
+        #expect(!TabBar.tearsOff(tabCount: 2, distance: 99, duration: 0.9))
+        #expect(TabBar.tearsOff(tabCount: 2, distance: 100, duration: 0.1))
+        #expect(TabBar.tearsOff(tabCount: 2, distance: 10, duration: 1))
+    }
+
     @Test func rectangleSelectionAppliesModifiersToTheInitialSelection() {
         let previous: Set<String> = ["One", "Two"]
         let intersecting: Set<String> = ["Two", "Three"]
