@@ -202,6 +202,7 @@ final class SidebarItemRow: NSTableRowView {
     private var tracking: NSTrackingArea?
 
     override var isFlipped: Bool { true }
+    override var isEmphasized: Bool { didSet { needsDisplay = true } }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -224,7 +225,11 @@ final class SidebarItemRow: NSTableRowView {
         let outline = NSBezierPath(roundedRect: row, xRadius: 4, yRadius: 4)
         let appearance = effectiveAppearance
         if showsSelection {
-            let fill = if isPressed {
+            // macOS: with no ring around the sidebar, an accent-tinted selection shows the outline has keyboard
+            // focus, as in AppKit source lists.
+            let fill = if isEmphasized {
+                NSColor.controlAccentColor.withAlphaComponent(0.22)
+            } else if isPressed {
                 appearance.filesColor(0x4DF9F9F9, 0x03FFFFFF, contrast: .selectedContentBackgroundColor)
             } else if pointerOver {
                 appearance.filesColor(0x80F9F9F9, 0x0FFFFFFF, contrast: .selectedContentBackgroundColor)
@@ -232,9 +237,8 @@ final class SidebarItemRow: NSTableRowView {
                 appearance.filesColor(0xB3FFFFFF, 0x0FFFFFFF, contrast: .selectedContentBackgroundColor)
             }
             fill.setFill()
+            // macOS: WinUI's selected-item hairline border dropped; a sidebar selection is a flat fill.
             outline.fill()
-            appearance.filesColor(0x0F000000, 0x12FFFFFF, contrast: .separatorColor).setStroke()
-            outline.stroke()
         } else if dropPosition == .center || isPressed || pointerOver {
             let background = if dropPosition == .center {
                 appearance.filesColor(0x4DF9F9F9, 0x03FFFFFF, contrast: .selectedContentBackgroundColor)

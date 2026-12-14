@@ -38,7 +38,6 @@ public final class OmnibarMode {
         self.iconOnInactive = iconOnInactive
         self.contentOnInactive = contentOnInactive
         modeButton.cornerRadius = 17
-        modeButton.drawsHoverStroke = false
         modeButton.showsLabel = false
         modeButton.click = { [weak self] in
             guard let self else { return }

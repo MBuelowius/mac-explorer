@@ -27,7 +27,6 @@ public final class BreadcrumbBarItem: NSView {
         for button in [contentButton, chevronButton] {
             button.minimumSize = .init(width: 0, height: 32)
             button.cornerRadius = 2
-            button.drawsHoverStroke = false
             addSubview(button)
         }
         chevronButton.symbolName = "chevron.right"

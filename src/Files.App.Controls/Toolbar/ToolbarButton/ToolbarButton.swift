@@ -46,7 +46,6 @@ public class ToolbarButton: NSButton {
     }
     var cornerRadius: CGFloat = 4
     var leadingCornerRadius: CGFloat?
-    var drawsHoverStroke = true
     var isToggleStyle = false
     var symbolName: String? { didSet { updateContents() } }
     var symbolPointSize: CGFloat = 12 { didSet { updateContents() } }
@@ -164,6 +163,8 @@ public class ToolbarButton: NSButton {
         iconView.isHidden = themedIcon == nil || iconImage != nil || content != nil
         symbolView.isHidden = (symbolName == nil && iconImage == nil) || content != nil
         trailingSymbolView.isHidden = trailingSymbolName == nil
+        // macOS: a checked toolbar toggle shows its icon filled in the accent colour, as the Omnibar's active mode does.
+        if isToggleStyle { iconView.isFilled = state != .off }
         symbolView.image = iconImage ?? symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         symbolView.symbolConfiguration = .init(pointSize: symbolPointSize, weight: .regular)
         trailingSymbolView.image = trailingSymbolName.flatMap {
@@ -205,24 +206,13 @@ public class ToolbarButton: NSButton {
         let checked = isToggleStyle && state != .off
         let pressed = isEnabled && isHighlighted
         let hovered = isEnabled && pointerOver
+        // macOS: WinUI's hover border and the checked state's double accent border -> a flat fill, as AppKit toolbar
+        // buttons draw; the accent foreground and filled icon carry the checked state.
         if hovered || pressed || checked {
-            let fill: NSColor = pressed ? appearance.filesPressed : hovered ? appearance.filesPointerOver : .clear
-            // macOS: WinUI checked-state accent brushes -> the user's AppKit accent.
-            let stroke = checked
-                ? (isEnabled ? NSColor.controlAccentColor : .disabledControlTextColor)
-                : appearance.filesColor(0x0F000000, 0x12FFFFFF, contrast: .separatorColor)
-            fill.setFill()
-            let path = buttonPath(in: bounds.insetBy(dx: 0.5, dy: 0.5))
-            path.fill()
-            if checked || (drawsHoverStroke && hovered && !pressed) {
-                stroke.setStroke()
-                path.lineWidth = checked ? 2 : 1
-                path.stroke()
-            }
-            if checked, isEnabled {
-                appearance.filesColor(0xB3FFFFFF, 0xB3000000, contrast: .windowBackgroundColor).setStroke()
-                NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 3, yRadius: 3).stroke()
-            }
+            // A checked button rests on a neutral fill: the pointer-over brush is the accent under Increase Contrast.
+            let checkedFill = appearance.filesColor(0x09000000, 0x0FFFFFFF, contrast: .separatorColor)
+            (pressed ? appearance.filesPressed : checked ? checkedFill : appearance.filesPointerOver).setFill()
+            buttonPath(in: bounds).fill()
         }
 
         let foreground = if !isEnabled {
