@@ -15,20 +15,41 @@ final class ToolbarViewModel {
     static let sorts: [CommandCodes] = [.sortByName, .sortByDateModified, .sortByDateCreated, .sortByType, .sortBySize, .sortByTag, .sortByPath, .sortAscending, .sortDescending, .sortFoldersFirst, .sortFilesFirst, .sortFilesAndFoldersTogether]
     static let groups: [CommandCodes] = [.groupByNone, .groupByName, .groupByDateModified, .groupByType, .groupBySize, .groupByTag, .groupByFolderPath, .groupAscending, .groupDescending]
 
+    private func make(_ code: CommandCodes, _ execute: @escaping (any IRichCommand, Any?) -> Void) -> ToolbarItem {
+        let command = modifiedCommands[code]
+        let icon = command.glyph.themedIconStyle
+        let item = ToolbarItem(
+            itemType: command.isToggle ? .toggleButton : .button, label: command.label,
+            themedIcon: icon.isEmpty ? nil : icon, command: { execute(command, $0) }
+        )
+        item.isEnabled = command.isExecutable
+        item.isChecked = command.isOn
+        item.keyboardAcceleratorTextOverride = command.hotKeyText
+        return item
+    }
+
+    // Shared with ToolbarCustomizationPage, whose preview shows the same buttons.
+    func item(for entry: ToolbarItemSettingsEntry, execute: @escaping (any IRichCommand, Any?) -> Void) -> ToolbarItem? {
+        let item: ToolbarItem
+        if let code = entry.commandCode {
+            if code == "Separator" || code == "__separator__" { return ToolbarItem(itemType: .separator) }
+            guard commands[code].code != .none else { return nil }
+            item = make(commands[code].code, execute)
+        } else if let group = commands.groups.all.first(where: { $0.name == entry.commandGroup }), !group.commands.isEmpty {
+            item = ToolbarItem(itemType: .flyoutButton, label: group.displayName, themedIcon: group.glyph.themedIconStyle)
+            item.subItems = group.commands.map { make($0, execute) }
+        } else {
+            return nil
+        }
+        if !entry.showIcon { item.themedIcon = nil }
+        guard entry.showLabel || item.themedIcon != nil else { return nil }
+        item.showsLabel = entry.showLabel
+        return item
+    }
+
     func items(for page: BaseShellPage?, in window: NSWindow?) -> [ToolbarItem] {
         let execute: (any IRichCommand, Any?) -> Void = { [weak window] in App.execute($0, in: window, parameter: $1) }
-        func make(_ code: CommandCodes) -> ToolbarItem {
-            let command = modifiedCommands[code]
-            let icon = command.glyph.themedIconStyle
-            let item = ToolbarItem(
-                itemType: command.isToggle ? .toggleButton : .button, label: command.label,
-                themedIcon: icon.isEmpty ? nil : icon, command: { execute(command, $0) }
-            )
-            item.isEnabled = command.isExecutable
-            item.isChecked = command.isOn
-            item.keyboardAcceleratorTextOverride = command.hotKeyText
-            return item
-        }
+        let make = { self.make($0, execute) }
         func flyout(_ title: String, icon: String, codes: [CommandCodes]) -> ToolbarItem {
             let item = ToolbarItem(itemType: .flyoutButton, label: title.getLocalizedResource(), themedIcon: icon)
             item.subItems = codes.map(make)
@@ -53,27 +74,7 @@ final class ToolbarViewModel {
             } else {
                 entries += settings?["OtherContexts"] ?? []
             }
-            for entry in entries {
-                let item: ToolbarItem
-                if let code = entry.commandCode {
-                    if code == "Separator" || code == "__separator__" {
-                        items.append(ToolbarItem(itemType: .separator))
-                        continue
-                    }
-                    guard commands[code].code != .none else { continue }
-                    item = make(commands[code].code)
-                } else if let group = commands.groups.all.first(where: { $0.name == entry.commandGroup }),
-                          !group.commands.isEmpty {
-                    item = ToolbarItem(itemType: .flyoutButton, label: group.displayName, themedIcon: group.glyph.themedIconStyle)
-                    item.subItems = group.commands.map(make)
-                } else {
-                    continue
-                }
-                if !entry.showIcon { item.themedIcon = nil }
-                guard entry.showLabel || item.themedIcon != nil else { continue }
-                item.showsLabel = entry.showLabel
-                items.append(item)
-            }
+            items += entries.compactMap { item(for: $0, execute: execute) }
         }
 
         let layoutIcon = switch page?.displayedLayoutType {

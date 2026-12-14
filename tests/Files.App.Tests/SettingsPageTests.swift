@@ -95,4 +95,31 @@ struct SettingsPageTests {
             _ = try #require(FileManager.default.contents(atPath: file.path))
         }
     }
+
+    @Test func toolbarCustomizationKeepsChangesUntilSave() {
+        withHost { host, _ in
+            let appearance = host.getRequiredService(IAppearanceSettingsService.self)
+            let viewModel = ToolbarCustomizationViewModel(appearanceSettingsService: appearance,
+                                                          commandManager: host.getRequiredService(ICommandManager.self))
+            #expect(viewModel.toolbarContexts.first?.key == "AlwaysVisible" && viewModel.toolbarContexts.last?.key == "OtherContexts")
+            #expect(!viewModel.toolbarContexts.contains { $0.key == "PowerShellFiles" })
+            #expect(viewModel.toolbarItems.map(\.commandCode).prefix(3) == ["Group:NewItem", "Separator", "CutItem"])
+
+            let separator = viewModel.availableToolbarTreeItems.first { $0.toolbarItem?.isSeparator == true }?.toolbarItem
+            viewModel.insertAvailableToolbarItemAt(separator!, 0)
+            viewModel.moveToolbarItem(from: 0, to: 3)
+            viewModel.removeToolbarItem(viewModel.toolbarItems[0])
+            #expect(viewModel.toolbarItems.map(\.commandCode).prefix(3) == ["Separator", "Separator", "CutItem"])
+            #expect(viewModel.hasToolbarChanges && appearance.customToolbarItems == nil)
+
+            viewModel.selectedToolbarContextId = "RecycleBin"
+            #expect(viewModel.toolbarItems.map(\.commandCode) == ["EmptyRecycleBin", "RestoreAllRecycleBin", "RestoreRecycleBin"])
+            viewModel.searchQuery = "empty recycle"
+            #expect(viewModel.availableToolbarTreeItems.contains { $0.toolbarItem?.commandCode == "EmptyRecycleBin" })
+
+            viewModel.saveToolbar()
+            #expect(appearance.customToolbarItems?["AlwaysVisible"]?.prefix(2).map(\.commandCode) == ["Separator", "Separator"])
+            #expect(appearance.customToolbarItems?["AlwaysVisible"]?.first?.showIcon == false)
+        }
+    }
 }
