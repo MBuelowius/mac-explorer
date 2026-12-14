@@ -91,6 +91,7 @@ private actor DirectoryContents {
             catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
                 continue
             }
+            if item.attributes.isVolume, MacOSStorable.isAutomountPoint(item.id) { continue }
             switch type {
             case .all: return item
             case .file where item is MacOSFile: return item
