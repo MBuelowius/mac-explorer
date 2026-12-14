@@ -266,32 +266,40 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
 
     @objc private func fitFromMenu() { autoFitColumns() }
 
-    // macOS: WinUI column customization window -> an AppKit sheet.
+    // Opens the window that chooses the shown columns.
     @objc func customizeColumns() {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "CustomizeColumns".getLocalizedResource()
-        alert.addButton(withTitle: "Save".getLocalizedResource())
-        alert.addButton(withTitle: "Cancel".getLocalizedResource())
-        let columns = availableColumns
-        let boxes = columns.map { definition in
-            let box = NSButton(checkboxWithTitle: DetailsLayoutColumnDefinitions.getHeader(definition.id), target: nil, action: nil)
-            box.state = Self.isVisible(definition, settings: settings) ? .on : .off
-            return box
+        guard let shell = associatedInstance else { return }
+        let available = availableColumns.map(\.id)
+        let shown = table.tableColumns.map(\.identifier.rawValue)
+        let defaultColumns = DetailsLayoutColumnOrder.default.ids.filter { id in
+            DetailsLayoutColumnOrder.isRequired(id) || available.contains(id) && DetailsLayoutColumnDefinitions.get(id)?.isVisibleByDefault == true
         }
-        let stack = NSStackView(views: boxes)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        alert.accessoryView = NSView(frame: NSRect(origin: .zero, size: stack.fittingSize))
-        alert.accessoryView?.fill(with: stack)
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            isConfiguringColumns = true
-            for (definition, box) in zip(columns, boxes) { setVisible(box.state == .on, id: definition.id) }
-            isConfiguringColumns = false
-            configureColumns()
-            reloadItems()
+        let viewModel = ColumnCustomizationViewModel(
+            shownColumns: shown, availableColumns: available, defaultColumns: defaultColumns,
+            getDisplayName: DetailsLayoutColumnDefinitions.getHeader,
+            sortColumnId: ColumnCustomizationViewModel.getSortColumnId(shell.sortOption), sortDirection: shell.sortDirection,
+            title: "CustomizeColumns".getLocalizedResource(), description: "CustomizeColumnsDescription".getLocalizedResource())
+        viewModel.saved = { [weak self] result in self?.applyCustomization(result) }
+        ColumnCustomizationWindow.show(viewModel)
+    }
+
+    // macOS: upstream's per-folder ApplyToFolder -> the global column visibility and order settings, and the
+    // pane's sort.
+    private func applyCustomization(_ result: ColumnCustomizationResult) {
+        guard let shell = associatedInstance else { return }
+        isConfiguringColumns = true
+        for definition in availableColumns { setVisible(result.columns.contains(definition.id), id: definition.id) }
+        // Hidden columns keep their slots, as a header drag leaves them.
+        let prior = DetailsLayoutColumnOrder(savedOrder: settings.columnOrder ?? [], propertyColumnIds: []).ids
+        var reordered = result.columns.makeIterator()
+        settings.columnOrder = prior.map { result.columns.contains($0) ? reordered.next() ?? $0 : $0 }
+        isConfiguringColumns = false
+        if let id = result.sortColumnId, let option = DetailsLayoutColumnDefinitions.get(id)?.sortOption {
+            shell.sortOption = option
+            shell.sortDirection = result.sortDirection
         }
+        configureColumns()
+        reloadItems()
     }
 }
 
