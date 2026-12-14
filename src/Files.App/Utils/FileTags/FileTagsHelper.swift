@@ -68,6 +68,17 @@ enum FileTagsHelper {
         "\(tag.name ?? "")\n\(finderLabel(forColor: tag.color))"
     }
 
+    // The entry named oldName becomes newTag in place, or goes when newTag is nil; a second entry with the new name goes.
+    static func retagged(_ tags: [String], from oldName: String, to newTag: String?) -> [String] {
+        guard let index = tags.firstIndex(where: { isSameTag($0, oldName) }) else { return tags }
+        let newName = newTag.map(name)
+        return tags.indices.compactMap { offset in
+            if offset == index { return newTag }
+            let tag = tags[offset]
+            return isSameTag(tag, oldName) || newName.map { isSameTag(tag, $0) } == true ? nil : tag
+        }
+    }
+
     // Tags defined in settings show with their definition; other Finder tags show with their Finder colour and are not saved.
     static func tagViewModels(_ tags: [String], definitions: [TagViewModel]) -> [TagViewModel] {
         tags.map { tag in

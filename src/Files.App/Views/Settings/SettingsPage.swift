@@ -17,6 +17,8 @@ final class SettingsPage: NSView {
         .devToolsPage: { DevToolsPage() },
         .advancedPage: { AdvancedPage() },
         .aboutPage: { AboutPage() },
+        .actionsPage: { ActionsPage() },
+        .tagsPage: { TagsPage() },
     ]
 
     let viewModel = SettingsPageViewModel()
