@@ -13,7 +13,7 @@ final class SidebarPane: NSView {
     private var sidebarContent: NSView?
     private var showsBorder = false
     private var brush: NSColor = .clear
-    private var isFloating = false
+    private var isOverlay = false
 
     init(outline: NSOutlineView) {
         super.init(frame: .zero)
@@ -55,7 +55,7 @@ final class SidebarPane: NSView {
 
     func applyChrome(floating: Bool, overlay: Bool, brush: NSColor) {
         overlaySurface.isHidden = !overlay
-        isFloating = floating && !overlay
+        isOverlay = overlay
         self.brush = brush
         top.constant = floating ? 2 : 8
         horizontal[0].constant = floating ? 0 : 4
@@ -74,7 +74,7 @@ final class SidebarPane: NSView {
         let appearance = effectiveAppearance
         appearance.performAsCurrentDrawingAppearance {
             paneContent.layer?.cornerRadius = showsBorder ? 8 : 0
-            paneContent.layer?.backgroundColor = isFloating ? brush.cgColor : nil
+            paneContent.layer?.backgroundColor = isOverlay ? nil : brush.cgColor
             paneContent.layer?.borderWidth = showsBorder ? 1 : 0
             paneContent.layer?.borderColor = appearance.filesColor(
                 0x0F000000, 0x19000000, contrast: .separatorColor
