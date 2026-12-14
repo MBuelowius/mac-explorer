@@ -13,7 +13,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
     private static let cornerRadius: CGFloat = 8
     // TabViewItem.UpdateTabGeometry: the selected tab curves out by 4 at both bottom corners.
     private static let flare: CGFloat = 4
-    // UpdateTitleBarInsets: caption inset + 40; macOS has no caption buttons on the right.
+    // macOS: UpdateTitleBarInsets reserves the caption inset + 40 (138 without one); with no caption
+    // buttons on the right, 40 still leaves room to grab the window.
     private static let dragAreaWidth: CGFloat = 40
     private static let addButtonWidth: CGFloat = 30
 
@@ -33,11 +34,20 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
     private final class Strip: NSStackView {
         var selectedIndex: Int? { didSet { needsDisplay = true } }
         var hoveredIndex: Int? { didSet { needsDisplay = true } }
+        var wheel: ((_ up: Bool) -> Void)?
+
+        // TabView_PointerWheelChanged: the mouse wheel steps through tabs.
+        // macOS: only a notched wheel; trackpads and horizontal wheels keep scrolling the strip.
+        override func scrollWheel(with event: NSEvent) {
+            guard !event.hasPreciseScrollingDeltas, event.scrollingDeltaY != 0, let wheel else { return super.scrollWheel(with: event) }
+            wheel((event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY) > 0)
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             let tabs = arrangedSubviews.map(\.frame)
             let selected = selectedIndex.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil }
-            // BottomBorderLine under unselected tabs, interrupted by the selected tab and its flares.
+            // BottomBorderLine under unselected tabs, interrupted by the selected tab and its flares;
+            // TabBar draws the rest of the line outside the strip.
             App.brush("CardStrokeColorDefaultBrush").setFill()
             let gap = selected.map { ($0.minX - TabBar.flare, $0.maxX + TabBar.flare) } ?? (bounds.maxX, bounds.maxX)
             NSRect(x: 0, y: 0, width: gap.0, height: 1).fill(using: .sourceOver)
@@ -188,8 +198,14 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
             App.execute(commands.newTab, in: window)
         }
         actionsButton.flyout = { [weak self] in self?.tabActionsMenu() }
+        stack.wheel = { [weak self] up in
+            guard let self, let index = currentTabIndex else { return }
+            let next = up != general.reverseTabScrollDirection
+            Task { await self.selectTab(at: index + (next ? 1 : -1)) }
+        }
 
         scroll.drawsBackground = false
+        // ponytail: no overflow scroll buttons as in WinUI; trackpad, shift-wheel and selection scroll the strip.
         scroll.hasHorizontalScroller = false
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = .none
@@ -254,6 +270,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         let tabWidth = Self.equalTabWidth(available: available, count: rows.count)
         for header in rows.values where header.width.constant != tabWidth { header.width.constant = tabWidth }
         super.layout()
+        needsDisplay = true
         if scrollsToSelection, let current = currentTab, let header = rows[ObjectIdentifier(current)] {
             scrollsToSelection = false
             stack.layoutSubtreeIfNeeded()
@@ -332,6 +349,13 @@ final class TabBar: BaseTabBar, NSMenuDelegate {
         super.viewDidChangeEffectiveAppearance()
         updateTabs()
         stack.needsDisplay = true
+    }
+
+    // LeftBottomBorderLine and RightBottomBorderLine on either side of the strip.
+    override func draw(_ dirtyRect: NSRect) {
+        App.brush("CardStrokeColorDefaultBrush").setFill()
+        NSRect(x: 0, y: 0, width: scroll.frame.minX, height: 1).fill(using: .sourceOver)
+        NSRect(x: scroll.frame.maxX, y: 0, width: bounds.maxX - scroll.frame.maxX, height: 1).fill(using: .sourceOver)
     }
 
     // macOS: WinUI's caption drag region -> NSWindow's native title-bar dragging.
