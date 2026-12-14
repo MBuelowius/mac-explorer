@@ -12,6 +12,7 @@ final class SettingsPage: NSView {
     static let pages: [SettingsPageKind: () -> NSView] = [
         .generalPage: { GeneralPage() },
         .appearancePage: { AppearancePage() },
+        .foldersPage: { FoldersPage() },
     ]
 
     let viewModel = SettingsPageViewModel()
