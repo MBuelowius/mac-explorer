@@ -1,6 +1,8 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
+
 struct ShareItemAction: IAction {
     unowned let ioc: Ioc
 
@@ -29,6 +31,6 @@ struct ShareItemAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(ShareItemHelpers.self)
-        try await service.shareItemsAsync(content.selectedItems, in: page)
+        try await service.shareItemsAsync(content.selectedItems, in: page, from: parameter as? NSView)
     }
 }

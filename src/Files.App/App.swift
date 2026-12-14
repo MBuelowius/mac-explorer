@@ -85,7 +85,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         ])
     }
 
-    static func execute(_ command: any IRichCommand, in window: NSWindow?, prepare: (() -> (() -> Void))? = nil) {
+    static func execute(_ command: any IRichCommand, in window: NSWindow?, parameter: Any? = nil,
+                        prepare: (() -> (() -> Void))? = nil) {
         guard prepare != nil || command.isExecutable else { return }
         let context = Ioc.default.getRequiredService(IWindowContext.self)
         let origin = window ?? NSApp.keyWindow ?? context.window
@@ -99,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
             let clearContext = prepare?()
             defer { clearContext?() }
             guard command.isExecutable else { return }
-            do { try await command.executeAsync() }
+            do { try await command.executeAsync(parameter) }
             catch {
                 if let origin { _ = origin.presentError(error) }
                 else { _ = NSApp.presentError(error) }

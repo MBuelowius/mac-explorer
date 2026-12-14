@@ -100,9 +100,9 @@ public final class Toolbar: NSView {
         if let shortcut = item.keyboardAcceleratorTextOverride, !shortcut.isEmpty {
             button.toolTip = "\(item.label) (\(shortcut))"
         }
-        button.click = { [weak self, weak item] in
+        button.click = { [weak self, weak item, weak button] in
             guard let item else { return }
-            self?.invoke(item)
+            self?.invoke(item, from: button)
         }
     }
 
@@ -254,7 +254,7 @@ public final class Toolbar: NSView {
         invoke(item)
     }
 
-    private func invoke(_ item: ToolbarItem) {
+    private func invoke(_ item: ToolbarItem, from sender: NSView? = nil) {
         guard item.isEnabled else { return }
         if item.itemType == .toggleButton {
             let checked = item.isIndeterminate || !item.isChecked
@@ -274,6 +274,7 @@ public final class Toolbar: NSView {
             }
             item.isChecked = true
         }
-        item.command?(item.commandParameter)
+        // macOS: the clicked button goes along as the parameter so a command can anchor its UI to it, as Share does.
+        item.command?(item.commandParameter ?? sender)
     }
 }
