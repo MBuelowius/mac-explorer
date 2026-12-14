@@ -131,7 +131,8 @@ final class SidebarResizer: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    override var acceptsFirstResponder: Bool { true }
+    // macOS: a click or drag leaves the resizer unfocused, as AppKit buttons do; it takes focus only with Full Keyboard Access.
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
 

@@ -65,14 +65,14 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         textBox.cell?.usesSingleLineMode = true
         textBox.setAccessibilityLabel(accessibilityLabel)
         textBox.setAccessibilityRole(.textField)
-        // macOS: WinUI's focused text-box border and selection brush -> AppKit focus ring and field-editor selection.
+        // macOS: WinUI's focused text-box border and selection brush -> AppKit focus ring and field-editor selection;
+        // OmnibarTextField shapes the ring like the capsule, as NSSearchField does, rather than around its own frame.
         textBox.focusRingType = .default
         addSubview(textBox)
 
         clearButton.symbolName = "xmark"
         clearButton.symbolPointSize = 10
         clearButton.showsLabel = false
-        clearButton.drawsHoverStroke = false
         clearButton.click = { [weak self] in
             guard let self else { return }
             self.updateText("", reason: .userInput)
@@ -175,6 +175,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             x += width
         }
         if suggestionsOpen { positionSuggestions() }
+        textBox.noteFocusRingMaskChanged()
     }
 
     private func populateModes(replacing oldModes: [OmnibarMode]) {
@@ -478,6 +479,18 @@ private final class OmnibarTextField: NSTextField {
         let focused = super.becomeFirstResponder()
         if focused { onFocus?(previous === self ? nil : previous) }
         return focused
+    }
+
+    // macOS: the ring belongs to the whole capsule the Omnibar draws, not to the text area inset inside it.
+    override var focusRingMaskBounds: NSRect {
+        guard let superview else { return bounds }
+        return convert(superview.bounds, from: superview)
+    }
+
+    override func drawFocusRingMask() {
+        let capsule = focusRingMaskBounds
+        let radius = capsule.height / 2
+        NSBezierPath(roundedRect: capsule, xRadius: radius, yRadius: radius).fill()
     }
 }
 

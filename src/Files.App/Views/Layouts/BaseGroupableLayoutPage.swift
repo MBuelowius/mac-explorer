@@ -102,7 +102,9 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         table.intercellSpacing = .zero
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = true
-        table.focusRingType = .default
+        // macOS: a rectangular ring around the file list would sit inside the rounded pane; Finder shows none and
+        // marks keyboard focus through the selection's emphasis instead.
+        table.focusRingType = .none
         table.dataSource = self
         table.delegate = self
         table.rowHeight = rowHeight

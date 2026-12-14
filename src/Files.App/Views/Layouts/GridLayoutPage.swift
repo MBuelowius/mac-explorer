@@ -159,7 +159,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             collection.isSelectable = true
             collection.allowsMultipleSelection = true
             collection.allowsEmptySelection = true
-            collection.focusRingType = .default
+            // macOS: as in Finder's icon view, no ring around the whole collection inside the rounded pane.
+            collection.focusRingType = .none
             collection.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
             collection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
             collection.registerForDraggedTypes([.fileURL])

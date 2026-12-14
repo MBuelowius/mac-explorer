@@ -232,9 +232,8 @@ final class SidebarItemRow: NSTableRowView {
                 appearance.filesColor(0xB3FFFFFF, 0x0FFFFFFF, contrast: .selectedContentBackgroundColor)
             }
             fill.setFill()
+            // macOS: WinUI's selected-item hairline border dropped; a sidebar selection is a flat fill.
             outline.fill()
-            appearance.filesColor(0x0F000000, 0x12FFFFFF, contrast: .separatorColor).setStroke()
-            outline.stroke()
         } else if dropPosition == .center || isPressed || pointerOver {
             let background = if dropPosition == .center {
                 appearance.filesColor(0x4DF9F9F9, 0x03FFFFFF, contrast: .selectedContentBackgroundColor)

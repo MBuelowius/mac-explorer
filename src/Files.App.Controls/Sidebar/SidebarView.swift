@@ -78,7 +78,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         // macOS: WinUI focus visuals and tree keys -> native outline selection, disclosure and keyboard handling.
         outline.headerView = nil
         outline.style = .plain
-        outline.focusRingType = .default
+        // macOS: no ring around the whole sidebar, as in Finder; the selection's emphasis shows keyboard focus.
+        outline.focusRingType = .none
         outline.intercellSpacing = .zero
         outline.backgroundColor = .clear
         outline.rowHeight = 32

@@ -207,8 +207,9 @@ final class WidgetContainerItem: NSView {
         }
 
         override var focusRingMaskBounds: NSRect { bounds }
+        // macOS: the ring follows the card and hover shape instead of WinUI's focus visual inset inside it.
         override func drawFocusRingMask() {
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
         }
     }
 
