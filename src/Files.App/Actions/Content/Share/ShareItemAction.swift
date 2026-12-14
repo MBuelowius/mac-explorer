@@ -20,7 +20,8 @@ struct ShareItemAction: IAction {
 
     var isExecutable: Bool {
         ![.recycleBin, .home, .ftp, .zipFolder, .none].contains(content.pageType)
-            && content.hasSelection && content.selectedItems.allSatisfy { $0.itemPath?.hasPrefix("/") == true }
+            && content.hasSelection
+            && content.selectedItems.allSatisfy { $0.itemPath?.hasPrefix("/") == true && MacOSShareItemHelpers.isItemShareable($0) }
     }
 
     var isServiceAvailable: Bool { ioc.isServiceRegistered(ShareItemHelpers.self) }

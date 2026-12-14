@@ -14,14 +14,16 @@ struct LaunchPreviewPopupAction: IAction {
 
     var hotKey: HotKey { HotKey(.space) }
 
+    // macOS: Quick Look previews the whole selection like Finder; upstream requires exactly one selected item.
     var isExecutable: Bool {
-        content.selectedItem?.itemPath != nil && content.shellPage?.isRenamingItem == false
+        content.hasSelection && content.selectedItems.allSatisfy { $0.itemPath != nil }
+            && content.shellPage?.isRenamingItem == false
     }
 
     var isServiceAvailable: Bool { ioc.isServiceRegistered(IPreviewPopupService.self) }
 
     func executeAsync(_ parameter: Any?) async throws {
-        guard let path = content.selectedItem?.itemPath else { return }
+        guard let path = content.selectedItems.first?.itemPath else { return }
         let service = try ioc.getCommandService(IPreviewPopupService.self)
         try await service.togglePreviewPopupAsync(path)
     }
