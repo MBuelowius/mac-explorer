@@ -116,4 +116,47 @@ struct CommandManagerTests {
         shortcut.itemPath = "/tmp/alias"
         #expect(!MacOSShareItemHelpers.isItemShareable(shortcut))
     }
+
+    @Test
+    func actionsPageStoresRawBindingsAndDetectsConflicts() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ioc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        let settings = ioc.getRequiredService(IActionsSettingsService.self)
+        let commands = ioc.getRequiredService(ICommandManager.self)
+        let viewModel = ActionsViewModel(actionsSettingsService: settings, commandManager: commands)
+        let copy = try #require(viewModel.validActionItems.first { $0.commandCode == .copyItem })
+        var stored: [String] { (settings.actionsV2 ?? []).map { "\($0.commandCode):\($0.keyBinding)" } }
+
+        copy.localizedKeyBindingLabel = "Cmd+V"
+        viewModel.save(copy)
+        #expect(viewModel.isAlreadyUsedTeachingTipOpened && settings.actionsV2 == nil)
+
+        copy.localizedKeyBindingLabel = "Option+Shift+Cmd+K"
+        viewModel.save(copy)
+        #expect(stored == ["CopyItem:Alt+Ctrl+Shift+K"] && !copy.isDefinedByDefault)
+        #expect(commands[HotKey(.k, [.ctrl, .alt, .shift])] === commands[.copyItem])
+
+        copy.localizedKeyBindingLabel = "Option+Shift+Cmd+J"
+        viewModel.save(copy)
+        #expect(stored == ["CopyItem:Alt+Ctrl+Shift+J"])
+
+        copy.localizedKeyBindingLabel = "Cmd+C"
+        viewModel.save(copy)
+        #expect(stored.isEmpty && copy.isDefinedByDefault)
+
+        viewModel.delete(copy)
+        #expect(stored == ["CopyItem:"] && commands[.copyItem].hotKeys.isEmpty)
+        #expect(!viewModel.validActionItems.contains { $0 === copy })
+
+        viewModel.selectedActionItem = viewModel.allActionItems.first { $0.commandCode == .copyItem }
+        viewModel.selectedActionItem?.localizedKeyBindingLabel = "Option+Cmd+K"
+        viewModel.addNewKeyBinding()
+        #expect(stored == ["CopyItem:Alt+Ctrl+K"] && viewModel.filteredActionItems.first?.keyBinding == HotKey(.k, [.ctrl, .alt]))
+
+        viewModel.filterItems("zzz no such action")
+        #expect(viewModel.filteredActionItems.isEmpty)
+        viewModel.restoreDefaults()
+        #expect(settings.actionsV2 == nil && commands[.copyItem].hotKeys.contains(HotKey(.c, .ctrl)))
+    }
 }
