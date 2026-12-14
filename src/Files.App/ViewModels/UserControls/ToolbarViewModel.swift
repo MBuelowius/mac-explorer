@@ -16,13 +16,13 @@ final class ToolbarViewModel {
     static let groups: [CommandCodes] = [.groupByNone, .groupByName, .groupByDateModified, .groupByType, .groupBySize, .groupByTag, .groupByFolderPath, .groupAscending, .groupDescending]
 
     func items(for page: BaseShellPage?, in window: NSWindow?) -> [ToolbarItem] {
-        let execute: (any IRichCommand) -> Void = { [weak window] in App.execute($0, in: window) }
+        let execute: (any IRichCommand, Any?) -> Void = { [weak window] in App.execute($0, in: window, parameter: $1) }
         func make(_ code: CommandCodes) -> ToolbarItem {
             let command = modifiedCommands[code]
             let icon = command.glyph.themedIconStyle
             let item = ToolbarItem(
                 itemType: command.isToggle ? .toggleButton : .button, label: command.label,
-                themedIcon: icon.isEmpty ? nil : icon, command: { _ in execute(command) }
+                themedIcon: icon.isEmpty ? nil : icon, command: { execute(command, $0) }
             )
             item.isEnabled = command.isExecutable
             item.isChecked = command.isOn

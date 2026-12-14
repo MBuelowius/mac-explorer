@@ -80,4 +80,40 @@ struct CommandManagerTests {
         #expect(!command.isCustomHotKeys)
         #expect(commands[original] === command)
     }
+
+    @Test
+    func quickLookItemsKeepPositionAndWrap() {
+        var items = PreviewPopupService.Items()
+        items.update(paths: ["/a", "/b", "/c"], current: "/b")
+        #expect(items.urls.map(\.path) == ["/a", "/b", "/c"])
+        #expect(items.index == 1)
+        items.step(PreviewPopupService.Items.delta(forKeyCode: 124)!)
+        items.step(PreviewPopupService.Items.delta(forKeyCode: 125)!)
+        #expect(items.index == 0)
+        items.step(PreviewPopupService.Items.delta(forKeyCode: 123)!)
+        #expect(items.index == 2)
+        items.update(paths: ["/d", "/c"], current: nil)
+        #expect(items.index == 1)
+        items.update(paths: ["/e"], current: nil)
+        #expect(items.index == 0)
+        #expect(PreviewPopupService.Items.delta(forKeyCode: 49) == nil)
+    }
+
+    @Test
+    func shareEligibilityFollowsUpstream() {
+        func item(_ path: String, folder: Bool = false, hidden: Bool = false) -> ListedItem {
+            let item = ListedItem()
+            item.itemPath = path
+            item.primaryItemAttribute = folder ? .folder : .file
+            item.isHiddenItem = hidden
+            return item
+        }
+        #expect(MacOSShareItemHelpers.isItemShareable(item("/tmp/a.txt")))
+        #expect(MacOSShareItemHelpers.isItemShareable(item("/tmp/a.zip", folder: true)))
+        #expect(!MacOSShareItemHelpers.isItemShareable(item("/tmp/folder", folder: true)))
+        #expect(!MacOSShareItemHelpers.isItemShareable(item("/tmp/.hidden", hidden: true)))
+        let shortcut = ShortcutItem()
+        shortcut.itemPath = "/tmp/alias"
+        #expect(!MacOSShareItemHelpers.isItemShareable(shortcut))
+    }
 }

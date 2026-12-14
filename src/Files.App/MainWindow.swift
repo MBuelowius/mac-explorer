@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import QuickLookUI
 
 @MainActor
 final class MainWindow: NSWindow {
@@ -65,6 +66,12 @@ final class MainWindow: NSWindow {
     private func execute(_ code: CommandCodes) {
         App.execute(Ioc.default.getRequiredService(IModifiableCommandManager.self)[code], in: self)
     }
+
+    // macOS: QLPreviewPanel looks for its controller in the key window's responder chain; the window is in it for every layout.
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { previewPopup != nil }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { previewPopup?.beginControl(panel, from: self) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { previewPopup?.endControl(panel) }
+    private var previewPopup: PreviewPopupService? { Ioc.default.getService(IPreviewPopupService.self) as? PreviewPopupService }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let code: CommandCodes?

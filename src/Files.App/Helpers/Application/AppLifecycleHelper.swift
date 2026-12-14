@@ -91,6 +91,7 @@ enum AppLifecycleHelper {
         ioc.register(DetailsLayoutPageCommands.self, DetailsLayoutPageCommandService())
         ioc.register(NavigationHelpers.self, MacOSNavigationHelpers())
         ioc.register(IPreviewPopupService.self, PreviewPopupService())
+        ioc.register(ShareItemHelpers.self, MacOSShareItemHelpers())
         return ioc
     }
 }
