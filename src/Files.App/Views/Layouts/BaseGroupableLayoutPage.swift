@@ -168,7 +168,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        pasteboardWriter(for: item(at: row))
+        Self.pasteboardWriter(for: item(at: row))
     }
 
     func tableView(

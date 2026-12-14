@@ -231,7 +231,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
-        pasteboardWriter(for: item(at: indexPath))
+        Self.pasteboardWriter(for: item(at: indexPath))
     }
 
     func collectionView(

@@ -182,7 +182,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
     }
 
     // macOS: Windows DataPackage and drag callbacks -> file URLs exchanged by an AppKit dragging session.
-    func pasteboardWriter(for item: ListedItem?) -> (any NSPasteboardWriting)? {
+    static func pasteboardWriter(for item: ListedItem?) -> (any NSPasteboardWriting)? {
         guard let path = item?.itemPath, path.hasPrefix("/") else { return nil }
         return URL(fileURLWithPath: path) as NSURL
     }
