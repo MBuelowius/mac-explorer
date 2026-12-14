@@ -7,8 +7,8 @@ import AppKit
 final class MainWindow: NSWindow {
     let mainPage: MainPage
 
-    init(initialPath: String?, restoreSession: Bool) {
-        mainPage = MainPage(viewModel: MainPageViewModel(), initialPath: initialPath, restoreSession: restoreSession)
+    init(initialPath: String?, restoreSession: Bool, restoredState: MainPageViewModel.RestorableState? = nil) {
+        mainPage = MainPage(viewModel: MainPageViewModel(), initialPath: initialPath, restoreSession: restoreSession, restoredState: restoredState)
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -25,6 +25,13 @@ final class MainWindow: NSWindow {
         isReleasedWhenClosed = false
         contentView = mainPage
         center()
+        identifier = NSUserInterfaceItemIdentifier("MainWindow")
+        restorationClass = App.self
+    }
+
+    override func encodeRestorableState(with coder: NSCoder) {
+        super.encodeRestorableState(with: coder)
+        mainPage.encodeSession(with: coder)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

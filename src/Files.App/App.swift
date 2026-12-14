@@ -11,15 +11,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     private static let applicationName = "MacOS.ApplicationName".getLocalizedResource()
     private var commandChanges: AnyCancellable?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    // macOS: AppKit restores windows between will- and didFinishLaunching, so services and menus exist before the first restored window.
+    func applicationWillFinishLaunching(_ notification: Notification) {
         let host = AppLifecycleHelper.configureHost()
         _ = host.getRequiredService(IAppThemeModeService.self)
         let context = host.getRequiredService(IWindowContext.self)
         context.openNewWindowHandler = { [weak self] path in self?.newWindow(path: path) }
-        // macOS: OnLaunched creates and activates the WinUI window -> the AppKit delegate installs menus and opens the first window.
         installMenu(in: NSApplication.shared)
-        newWindow(path: nil, restoreSession: true)
     }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // macOS: OnLaunched creates and activates the WinUI window -> the first window opens only when AppKit restored none.
+        if mainWindows.isEmpty { newWindow(path: nil, restoreSession: true) }
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if let window = mainWindows.values.first, !hasVisibleWindows {
@@ -61,20 +67,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         }
     }
 
-    private func newWindow(path: String?, restoreSession: Bool = false) {
-        let window = MainWindow(initialPath: path, restoreSession: restoreSession)
-        if mainWindows.isEmpty {
+    @discardableResult
+    private func newWindow(path: String?, restoreSession: Bool = false, restoredState: MainPageViewModel.RestorableState? = nil) -> MainWindow {
+        let window = MainWindow(initialPath: path, restoreSession: restoreSession, restoredState: restoredState)
+        // AppKit applies a restored window's saved frame and order after restoreWindow returns.
+        let isRestored = restoredState != nil
+        if !isRestored && mainWindows.isEmpty {
             // macOS: WindowEx persists window placement -> AppKit saves the first window's frame by name.
             window.setFrameUsingName("MainWindow")
             window.setFrameAutosaveName("MainWindow")
-        } else if let previous = NSApp.keyWindow as? MainWindow {
+        } else if !isRestored, let previous = NSApp.keyWindow as? MainWindow {
             window.cascadeTopLeft(from: NSPoint(x: previous.frame.minX, y: previous.frame.maxY))
         }
         mainWindows[ObjectIdentifier(window)] = window
         window.delegate = self
-        window.makeKeyAndOrderFront(nil)
+        if !isRestored { window.makeKeyAndOrderFront(nil) }
         // macOS: WinUI binds the window context at creation; an AppKit window opened while the app is inactive is not key yet.
         if Ioc.default.getRequiredService(IWindowContext.self).window == nil { bindContext(to: window) }
+        return window
     }
 
     @objc private func showAbout(_ sender: Any?) {
@@ -243,6 +253,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         }
     }
 }
+extension App: NSWindowRestoration {
+    static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
+                              completionHandler: @escaping (NSWindow?, (any Error)?) -> Void) {
+        // macOS: Settings > General > On startup "Continue where you left off" -> AppKit state restoration of every window,
+        // which also follows System Settings "Close windows when quitting an application". With another option, nothing is restored.
+        guard Ioc.default.getRequiredService(IGeneralSettingsService.self).continueLastSessionOnStartUp,
+              let app = NSApp.delegate as? App, let restoredState = MainPageViewModel.RestorableState(coder: state) else {
+            completionHandler(nil, CocoaError(.userCancelled))
+            return
+        }
+        completionHandler(app.newWindow(path: nil, restoredState: restoredState), nil)
+    }
+}
+
 extension App {
     struct ThemeColors {
         let light: NSColor
