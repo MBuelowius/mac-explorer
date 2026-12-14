@@ -6,6 +6,16 @@ import Testing
 @testable import FilesApp
 
 struct LayoutTests {
+    @Test func tabsShareTheStripWithinTabViewLimits() {
+        #expect(TabBar.equalTabWidth(available: 1000, count: 1) == 240)
+        #expect(TabBar.equalTabWidth(available: 1000, count: 6) == 166)
+        #expect(TabBar.equalTabWidth(available: 1000, count: 12) == 100)
+        #expect(TabBar.equalTabWidth(available: 0, count: 0) == 240)
+        // Dividers hide on the selected and hovered tabs and on the tab to their left.
+        #expect((0..<5).filter { TabBar.showsSeparator(at: $0, selected: 2, hovered: 4) } == [0])
+        #expect((0..<3).filter { TabBar.showsSeparator(at: $0, selected: nil, hovered: nil) } == [0, 1, 2])
+    }
+
     @Test func rectangleSelectionAppliesModifiersToTheInitialSelection() {
         let previous: Set<String> = ["One", "Two"]
         let intersecting: Set<String> = ["Two", "Three"]
