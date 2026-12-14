@@ -74,9 +74,10 @@ final class TagsPage: NSView, NSTextFieldDelegate {
     private func addTagRow() -> NSView {
         let vm = viewModel
         let title = NSTextField(labelWithString: "CreateNewTag".getLocalizedResource())
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
         newTagTextBox.placeholderString = "Name".getLocalizedResource()
         newTagTextBox.delegate = self
-        newTagTextBox.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        Self.preferWidth(200, of: newTagTextBox)
         let color = Self.colorPopup(bindings) { vm.newTag.color = $0 }
         bindings.observe { [weak color] in color.map { Self.select(vm.newTag.color, in: $0) } }
 
@@ -93,7 +94,8 @@ final class TagsPage: NSView, NSTextFieldDelegate {
         row.spacing = 12
         row.setCustomSpacing(20, after: newTagTextBox)
         row.arrangedSubviews[3].setContentHuggingPriority(.init(1), for: .horizontal)
-        row.edgeInsets = .init(top: 12, left: 32, bottom: 12, right: 32)
+        // macOS: 16pt instead of upstream's 32pt sides, so the row fits the settings column of a 1100pt window.
+        row.edgeInsets = .init(top: 12, left: 16, bottom: 12, right: 16)
         let host = FillView(brush: "CardBackgroundFillColorDefaultBrush")
         host.fill(with: row)
         let divider = FillView(brush: "ControlElevationBorderBrush")
@@ -109,7 +111,8 @@ final class TagsPage: NSView, NSTextFieldDelegate {
     private func deleteConfirmation() -> NSViewController {
         let message = NSTextField(wrappingLabelWithString: "ConfirmDeleteTag".getLocalizedResource())
         message.alignment = .center
-        message.preferredMaxLayoutWidth = 150
+        message.preferredMaxLayoutWidth = 180
+        message.widthAnchor.constraint(equalToConstant: 180).isActive = true
         let cancel = NSButton(title: "Cancel".getLocalizedResource(), target: nil, action: nil)
         bindings.onAction(cancel) { [weak self] in self?.deleteItemFlyout.close() }
         let delete = NSButton(title: "Delete".getLocalizedResource(), target: nil, action: nil)
@@ -175,11 +178,19 @@ final class TagsPage: NSView, NSTextFieldDelegate {
         }
         popup.setAccessibilityLabel("TagColor".getLocalizedResource())
         popup.toolTip = "TagColor".getLocalizedResource()
+        popup.setContentCompressionResistancePriority(.required, for: .horizontal)
         bindings.onAction(popup) { [weak popup] in
             guard let index = popup?.indexOfSelectedItem, FileTagsHelper.finderLabelColors.indices.contains(index) else { return }
             onChange(String(format: "#FF%06X", FileTagsHelper.finderLabelColors[index]))
         }
         return popup
+    }
+
+    // The name field gives up width first, so the labels and buttons beside it stay readable on a narrow page.
+    fileprivate static func preferWidth(_ width: CGFloat, of field: NSTextField) {
+        let preferred = field.widthAnchor.constraint(equalToConstant: width)
+        preferred.priority = .defaultLow
+        NSLayoutConstraint.activate([preferred, field.widthAnchor.constraint(greaterThanOrEqualToConstant: 80)])
     }
 
     fileprivate static func select(_ color: String, in popup: NSPopUpButton) {
@@ -225,7 +236,7 @@ private final class TagRow: NSView {
 
         nameTextBox.delegate = page
         nameTextBox.setAccessibilityLabel("Name".getLocalizedResource())
-        nameTextBox.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        TagsPage.preferWidth(200, of: nameTextBox)
         editPanel = NSStackView(views: [nameTextBox, colorPicker])
         editPanel.spacing = 16
 

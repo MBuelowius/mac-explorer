@@ -53,7 +53,8 @@ final class ToolbarCustomizationPage: NSView, NSOutlineViewDataSource, NSOutline
         availableToolbarItemsTree.addTableColumn(treeColumn)
         availableToolbarItemsTree.outlineTableColumn = treeColumn
         availableToolbarItemsTree.headerView = nil
-        availableToolbarItemsTree.style = .sourceList
+        availableToolbarItemsTree.style = .plain
+        availableToolbarItemsTree.backgroundColor = .clear
         availableToolbarItemsTree.dataSource = self
         availableToolbarItemsTree.delegate = self
         availableToolbarItemsTree.setDraggingSourceOperationMask(.copy, forLocal: true)
@@ -98,15 +99,8 @@ final class ToolbarCustomizationPage: NSView, NSOutlineViewDataSource, NSOutline
         let lists = NSStackView(views: [available, added])
         lists.spacing = 12
         lists.alignment = .top
+        added.widthAnchor.constraint(equalTo: lists.widthAnchor, constant: -252).isActive = true
         for view in lists.arrangedSubviews { view.heightAnchor.constraint(equalTo: lists.heightAnchor).isActive = true }
-
-        let preview = NSBox()
-        preview.boxType = .custom
-        preview.cornerRadius = 8
-        preview.borderColor = App.brush("CardStrokeColorDefaultBrush")
-        preview.fillColor = App.brush("LayerFillColorDefaultBrush")
-        preview.contentViewMargins = .init(width: 12, height: 12)
-        preview.contentView = previewCommandBar
 
         let reset = NSButton(title: "ResetDefaults".getLocalizedResource(), target: nil, action: nil)
         bindings.onAction(reset) { vm.resetToolbar() }
@@ -124,7 +118,10 @@ final class ToolbarCustomizationPage: NSView, NSOutlineViewDataSource, NSOutline
         actions.spacing = 8
         actions.setCustomSpacing(12, after: reset)
 
-        let grid = NSStackView(views: [title, contextPickerPanel, lists, preview, actions])
+        // The toolbar control draws its own card, so the preview needs no border of its own.
+        previewCommandBar.backgroundBrush = App.brush("App.Theme.Toolbar.BackgroundBrush")
+        previewCommandBar.borderBrush = App.brush("CardStrokeColorDefaultBrush")
+        let grid = NSStackView(views: [title, contextPickerPanel, lists, previewCommandBar, actions])
         grid.orientation = .vertical
         grid.alignment = .leading
         grid.spacing = 0
@@ -134,7 +131,7 @@ final class ToolbarCustomizationPage: NSView, NSOutlineViewDataSource, NSOutline
         grid.setCustomSpacing(12, after: contextPickerPanel)
         grid.setCustomSpacing(24, after: title)
         grid.setCustomSpacing(12, after: lists)
-        grid.setCustomSpacing(12, after: preview)
+        grid.setCustomSpacing(12, after: previewCommandBar)
         lists.setContentHuggingPriority(.init(1), for: .vertical)
         fill(with: grid)
 
