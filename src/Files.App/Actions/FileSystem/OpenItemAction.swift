@@ -89,17 +89,17 @@ struct OpenItemWithApplicationPickerAction: IAction {
 
     var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.OpenWith") }
 
+    // macOS: upstream allows one item; Launch Services opens several in one application, as Finder's Open With does.
     var isExecutable: Bool {
-        content.pageType != .recycleBin && content.selectedItem.map {
+        content.pageType != .recycleBin && content.hasSelection && content.selectedItems.allSatisfy {
             (!$0.isFolder && !$0.isShortcut && (!$0.isExecutable || $0.isScriptFile)) || ($0.isFolder && $0.isArchive)
-        } == true
+        }
     }
 
     var isServiceAvailable: Bool { ioc.isServiceRegistered(NavigationHelpers.self) }
 
     func executeAsync(_ parameter: Any?) async throws {
-        guard let path = content.selectedItem?.itemPath else { return }
         let service = try ioc.getCommandService(NavigationHelpers.self)
-        try await service.openSelectedItemsAsync([path], withApplicationPicker: true)
+        try await service.openSelectedItemsAsync(content.selectedItems.compactMap(\.itemPath), withApplicationPicker: true)
     }
 }

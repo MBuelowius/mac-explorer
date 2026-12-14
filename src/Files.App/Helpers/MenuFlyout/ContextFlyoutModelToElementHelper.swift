@@ -19,14 +19,18 @@ enum ContextFlyoutModelToElementHelper {
                 continue
             case let .command(command):
                 guard command.isExecutable, !command.label.isEmpty else { continue }
-                let equivalent = command.menuKeyEquivalent
-                item = NSMenuItem(title: command.label, action: #selector(BaseLayoutPage.executeMenuCommand(_:)), keyEquivalent: equivalent.key)
-                item.keyEquivalentModifierMask = equivalent.modifierMask
-                item.target = target
-                item.representedObject = command
-                item.state = command.isToggle && command.isOn ? .on : .off
-                if !command.glyph.themedIconStyle.isEmpty {
-                    item.image = image(style: command.glyph.themedIconStyle, appearance: target.effectiveAppearance)
+                item = commandItem(command, target: target)
+                // macOS: like upstream's SwapLeafForSubMenu("OpenWith"), the picker leaf becomes the handler
+                // submenu, and the picker itself moves to its last entry as Finder's "Other...".
+                if command.code == .openItemWithApplicationPicker {
+                    let other = commandItem(command, target: target)
+                    other.title = "Other".getLocalizedResource() + "\u{2026}"
+                    other.image = nil
+                    if let submenu = ShellContextFlyoutFactory.getOpenWithItems(
+                        target.selectedItems.compactMap(\.itemPath).map { URL(fileURLWithPath: $0) }, other: other) {
+                        item.action = nil
+                        item.submenu = submenu
+                    }
                 }
             case let .submenu(title, items):
                 let submenu = self.menu(items, target: target)
@@ -38,6 +42,19 @@ enum ContextFlyoutModelToElementHelper {
             menu.addItem(item)
         }
         return menu
+    }
+
+    private static func commandItem(_ command: any IRichCommand, target: BaseLayoutPage) -> NSMenuItem {
+        let equivalent = command.menuKeyEquivalent
+        let item = NSMenuItem(title: command.label, action: #selector(BaseLayoutPage.executeMenuCommand(_:)), keyEquivalent: equivalent.key)
+        item.keyEquivalentModifierMask = equivalent.modifierMask
+        item.target = target
+        item.representedObject = command
+        item.state = command.isToggle && command.isOn ? .on : .off
+        if !command.glyph.themedIconStyle.isEmpty {
+            item.image = image(style: command.glyph.themedIconStyle, appearance: target.effectiveAppearance)
+        }
+        return item
     }
 
     private static func image(style: String, appearance: NSAppearance) -> NSImage? {

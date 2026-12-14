@@ -276,3 +276,18 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         emptyIndicator.update(isSearch: model.location.query != nil || !model.filesAndFoldersFilter.isEmpty)
     }
 }
+
+// macOS: the selection is offered to the Services menus (app menu and context menu) as file URLs.
+extension BaseLayoutPage: @MainActor NSServicesMenuRequestor {
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if sendType == .fileURL, returnType == nil, !selectedItems.isEmpty { return self }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let urls = selectedItems.compactMap(\.itemPath).map { URL(fileURLWithPath: $0) as NSURL }
+        guard !urls.isEmpty else { return false }
+        pboard.clearContents()
+        return pboard.writeObjects(urls)
+    }
+}
