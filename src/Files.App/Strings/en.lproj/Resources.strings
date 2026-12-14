@@ -1573,3 +1573,4 @@
 "MacOS.ConnectToServer" = "Connect to Server";
 "MacOS.ConnectToServerDescription" = "Enter an SMB, AFP, or NFS server address.";
 "MacOS.Connect" = "Connect";
+"MacOS.ShowOpenTerminal" = "Show option to open folders in Terminal";

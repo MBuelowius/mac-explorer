@@ -88,6 +88,7 @@ enum AppLifecycleHelper {
         BaseShellPage.pageInitializers[.grid] = { GridLayoutPage($0) }
         BaseShellPage.pageInitializers[.columns] = { ColumnsLayoutPage($0) }
         BaseShellPage.pageInitializers[.column] = { ColumnLayoutPage($0) }
+        BaseShellPage.pageInitializers[.settings] = { SettingsPage($0) }
         ioc.register(DetailsLayoutPageCommands.self, DetailsLayoutPageCommandService())
         ioc.register(NavigationHelpers.self, MacOSNavigationHelpers())
         ioc.register(IPreviewPopupService.self, PreviewPopupService())

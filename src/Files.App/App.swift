@@ -345,6 +345,10 @@ extension App {
             "App.Theme.FillColorAttentionBrush": attention,
             "App.Theme.CardBackgroundFillColorTertiaryBrush": ThemeColors(0xFFFFFFFF, 0x12FFFFFF, highContrast: window),
             "CardBackgroundFillColorDefaultBrush": ThemeColors(0xB3FFFFFF, 0x0DFFFFFF, highContrast: window),
+            "CardBackgroundFillColorSecondaryBrush": cardSecondary,
+            "LayerOnMicaBaseAltFillColorDefaultBrush": micaLayer,
+            // ControlElevationBorderBrush is a gradient over ControlStrokeColorDefault; the flat stroke is enough at 1pt.
+            "ControlElevationBorderBrush": ThemeColors(0x0F000000, 0x12FFFFFF, highContrast: .separatorColor),
             "SystemFillColorNeutralBackgroundBrush": ThemeColors(0x06000000, 0x08FFFFFF, highContrast: window),
             "App.Theme.IconBaseColor": ThemeColors(0xDB202020, 0xD8F0F0F0, highContrast: .labelColor),
             "App.Theme.IconBaseBrush": ThemeColors(0xDB202020, 0xD8F0F0F0, highContrast: .labelColor),

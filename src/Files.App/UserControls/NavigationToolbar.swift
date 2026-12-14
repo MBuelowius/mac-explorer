@@ -180,6 +180,8 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         }
         pathMode.text = viewModel.pathControlDisplayText == "Home" ? "Home".getLocalizedResource() : viewModel.pathControlDisplayText
         pathMode.itemsSource = []
+        searchMode.placeholderText = (viewModel.shellPage?.pageType == .settings ? "SearchSettings" : "OmnibarSearchModeTextPlaceholder")
+            .getLocalizedResource()
         if !omnibar.isFocused { omnibar.currentSelectedMode = pathMode }
     }
 
@@ -225,6 +227,11 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
             let match = (args.item as? NavigationToolbarViewModel.OmnibarCommandPaletteModeSuggestionModel)
                 ?? viewModel.commandSuggestions(for: args.text).first
             if let match { App.execute(match.command, in: window) }
+        } else if let shellPage = viewModel.shellPage, shellPage.pageType == .settings {
+            // Settings search: apply the query in-page, then hand focus back to the pane.
+            (shellPage.itemDisplayFrame.subviews.first as? SettingsPage)?.applySearchQuery(args.text)
+            searchMode.text = ""
+            window?.makeFirstResponder(shellPage)
         } else {
             viewModel.shellPage?.submitSearch(args.text)
         }
