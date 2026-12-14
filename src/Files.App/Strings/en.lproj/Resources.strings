@@ -1562,6 +1562,7 @@
 "MacOS.HideApplication" = "Hide %@";
 "MacOS.HideOthers" = "Hide Others";
 "MacOS.ShowAll" = "Show All";
+"MacOS.Services" = "Services";
 "MacOS.OpenTerminal" = "Open in Terminal";
 "MacOS.OpenStorageSettings" = "Open Storage Settings";
 "MacOS.ConnectToServer" = "Connect to Server";

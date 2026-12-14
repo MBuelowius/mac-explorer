@@ -176,6 +176,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         applicationMenu.addItem(.separator())
         applicationMenu.addItem(Self.commandMenuItem(.openSettings))
         applicationMenu.addItem(.separator())
+        let services = NSMenu(title: "MacOS.Services".getLocalizedResource())
+        applicationMenu.addItem(withTitle: services.title, action: nil, keyEquivalent: "").submenu = services
+        application.servicesMenu = services
+        application.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
+        applicationMenu.addItem(.separator())
         applicationMenu.addItem(withTitle: String(format: "MacOS.HideApplication".getLocalizedResource(), Self.applicationName),
                                 action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = application
         let hideOthers = applicationMenu.addItem(withTitle: "MacOS.HideOthers".getLocalizedResource(),
