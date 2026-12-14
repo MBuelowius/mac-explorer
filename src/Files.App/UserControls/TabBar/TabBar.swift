@@ -30,9 +30,9 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         ![selected, hovered].contains { (other: Int?) in other == index || other == index + 1 }
     }
 
-    // TabPathIdentifier: the dragged tab's serialized TabBarItemParameter.
+    // macOS: TabPathIdentifier on the DataPackage -> a private pasteboard type holding the serialized TabBarItemParameter.
     nonisolated static let tabPasteboardType = NSPasteboard.PasteboardType("local.mac-explorer.app.tab")
-    // TabDropHandledIdentifier: every window lives in this process, so the drop target tells the source through a static.
+    // macOS: TabDropHandledIdentifier in LocalSettings -> a static, since every window lives in this process.
     private static var tabDropHandled = false
 
     // TabView_TabStripDrop: before the first tab whose right edge is past the pointer, otherwise at the end.
@@ -437,6 +437,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         header.beginDraggingSession(with: [draggingItem], event: event, source: self).animatesToStartingPositionsOnCancelOrFail = false
     }
 
+    // macOS: only this app's tab bars accept a tab, so a drop on Finder or the desktop ends with no operation.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? .move : []
     }
@@ -457,6 +458,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             moveTab(dragged.item, to: dragged.index)
             return
         }
+        // macOS: TabDroppedOutside -> no drop target and no window of this app under the drop point.
         let overAppWindow = NSApp.window(withWindowNumber: NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)) != nil
         let distance = hypot(screenPoint.x - dragged.start.x, screenPoint.y - dragged.start.y)
         guard operation == [], !overAppWindow,
@@ -473,7 +475,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
     }
 
     // TabView_TabStripDragOver; a tab from this strip reorders live, as TabView's CanReorderTabs does.
-    // macOS: AppKit drags have no caption, so TabStripDragAndDropUIOverrideCaption is not shown; the marker shows the target.
+    // ponytail: TabStripDragAndDropUIOverrideCaption is not shown; the insertion marker shows the target. Add it as a
+    // label in the drag image's components if the marker proves unclear.
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
