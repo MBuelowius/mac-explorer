@@ -209,7 +209,9 @@ public class ToolbarButton: NSButton {
         // macOS: WinUI's hover border and the checked state's double accent border -> a flat fill, as AppKit toolbar
         // buttons draw; the accent foreground and filled icon carry the checked state.
         if hovered || pressed || checked {
-            (pressed ? appearance.filesPressed : appearance.filesPointerOver).setFill()
+            // A checked button rests on a neutral fill: the pointer-over brush is the accent under Increase Contrast.
+            let checkedFill = appearance.filesColor(0x09000000, 0x0FFFFFFF, contrast: .separatorColor)
+            (pressed ? appearance.filesPressed : checked ? checkedFill : appearance.filesPointerOver).setFill()
             buttonPath(in: bounds).fill()
         }
 

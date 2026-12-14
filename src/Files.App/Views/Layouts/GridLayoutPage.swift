@@ -14,7 +14,14 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
             if accepted, let shell = page?.associatedInstance { shell.owner?.activate(shell) }
+            if accepted { visibleItems().forEach { $0.view.needsDisplay = true } }
             return accepted
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned { visibleItems().forEach { $0.view.needsDisplay = true } }
+            return resigned
         }
 
         override func menu(for event: NSEvent) -> NSMenu? {
@@ -67,7 +74,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     }
 
     // macOS: WinUI LocalRegularItemContainerStyle -> one rounded layer. Selection is a fill, not the accent border,
-    // and turns grey when the window is not key, like native selection.
+    // and turns grey when the collection does not have keyboard focus, like native selection; it carries focus in
+    // place of a ring around the collection.
     private final class TileSurface: NSView {
         var card = false { didSet { needsDisplay = true } }
         var selected = false { didSet { needsDisplay = true } }
@@ -108,8 +116,9 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         override func updateLayer() {
             guard let layer else { return }
             let selected = selected || highlighted
+            let focused = window?.isKeyWindow == true && (window?.firstResponder as? NSCollectionView).map(isDescendant(of:)) == true
             let background: NSColor = selected
-                ? window?.isKeyWindow == true ? NSColor.controlAccentColor.withAlphaComponent(0.22) : .unemphasizedSelectedContentBackgroundColor
+                ? focused ? NSColor.controlAccentColor.withAlphaComponent(0.22) : .unemphasizedSelectedContentBackgroundColor
                 : hovered ? NSColor.quaternarySystemFill
                 : card ? App.brush("CardBackgroundFillColorDefaultBrush") : .clear
             layer.cornerRadius = 8
@@ -159,7 +168,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             collection.isSelectable = true
             collection.allowsMultipleSelection = true
             collection.allowsEmptySelection = true
-            // macOS: as in Finder's icon view, no ring around the whole collection inside the rounded pane.
+            // macOS: as in Finder's icon view, no ring around the whole collection inside the rounded pane; the tiles'
+            // selection emphasis shows keyboard focus.
             collection.focusRingType = .none
             collection.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
             collection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
