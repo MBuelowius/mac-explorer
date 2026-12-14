@@ -11,4 +11,5 @@ protocol IFileTagsService {
     func getItemsForTagAsync(_ tagUid: String) async throws -> [TaggedItemModel]
     func getAllFileTagsAsync() async throws -> [TaggedItemModel]
     func getAllItemsGroupedByTagAsync() async throws -> [String: [TaggedItemModel]]
+    func retagFilesAsync(_ oldName: String, _ newTag: String?) async
 }

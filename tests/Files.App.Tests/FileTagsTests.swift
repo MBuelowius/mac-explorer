@@ -38,4 +38,41 @@ struct FileTagsTests {
         #expect(FileTagsContextMenu.toggled(["home\n0"], home, add: true) == ["home\n0"])
         #expect(FileTagsContextMenu.toggled(["HOME\n2", "Red\n6"], home, add: false) == ["Red\n6"])
     }
+
+    @Test func retaggingReplacesInPlaceAndRemoves() {
+        #expect(FileTagsHelper.retagged(["Red\n6", "work\n6", "Blue\n4"], from: "Work", to: "Job\n4") == ["Red\n6", "Job\n4", "Blue\n4"])
+        #expect(FileTagsHelper.retagged(["Work\n6", "job\n0"], from: "Work", to: "Job\n4") == ["Job\n4"])
+        #expect(FileTagsHelper.retagged(["Work\n6", "Red\n6"], from: "Work", to: nil) == ["Red\n6"])
+        #expect(FileTagsHelper.retagged(["Red\n6"], from: "Work", to: nil) == ["Red\n6"])
+    }
+
+    @Test func settingsEditsRetagFilesOnlyWhenFinderSeesAChange() {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = FileTagsSettingsService(directory: directory)
+        var retags: [String] = []
+        let viewModel = TagsViewModel(fileTagsSettingsService: settings) { retags.append("\($0)>\($1 ?? "nil")") }
+        let work = viewModel.tags[1]
+
+        viewModel.beginEdit(work)
+        viewModel.renameTextChanged("Home")
+        #expect(!work.isNameValid && !work.canCommit)
+        viewModel.renameTextChanged("Job.")
+        #expect(!work.isNameValid)
+        viewModel.renameTextChanged("Job")
+        viewModel.commitChanges()
+        #expect(settings.fileTagList[1].name == "Job" && viewModel.tags[1] === work && !work.isEditing)
+
+        viewModel.editExistingTag(viewModel.tags[1], "Job", "#FFFD796B")
+        viewModel.deleteExistingTag(viewModel.tags[1])
+        #expect(retags == ["Work>Job\n6", "Job>nil"])
+        #expect(settings.fileTagList.map(\.name) == ["Home", "Photos", "Important"])
+
+        viewModel.addTag()
+        viewModel.newTagNameChanged(".x")
+        #expect(!viewModel.newTag.canCommit)
+        viewModel.newTagNameChanged("Fresh")
+        viewModel.saveNewTag()
+        #expect(viewModel.tags.last?.tag.name == "Fresh" && FileTagsHelper.finderLabel(forColor: viewModel.newTag.color) > 0)
+    }
 }

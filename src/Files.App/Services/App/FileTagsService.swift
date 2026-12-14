@@ -33,9 +33,26 @@ final class FileTagsService: IFileTagsService {
     // A tag UID from settings resolves to its name; any other value is taken as a Finder tag name.
     func getItemsForTagAsync(_ tagUid: String) async throws -> [TaggedItemModel] {
         let name = settings.fileTagList.first { $0.uid == tagUid }?.name ?? tagUid
+        return try await taggedItems(Self.tagQuery(name))
+    }
+
+    // macOS: upstream's tag database holds UIDs, so a renamed tag follows its files for free. Finder tags are stored by
+    // name, so every file Spotlight finds with the old name is rewritten. URL tagNames is the documented setter, but it
+    // writes label 0 for custom names, which would drop the colour; FileTagsHelper writes the same attribute with it.
+    func retagFilesAsync(_ oldName: String, _ newTag: String?) async {
+        for path in await Self.spotlightPaths(Self.tagQuery(oldName)) {
+            guard let tags = try? FileTagsHelper.readFileTag(path) else { continue }
+            let updated = FileTagsHelper.retagged(tags, from: oldName, to: newTag)
+            guard updated != tags else { continue }
+            do { try FileTagsHelper.writeFileTag(path, updated) }
+            catch { FileLoggerProvider().createLogger("FileTags").error("Could not update file tags") }
+        }
+    }
+
+    private static func tagQuery(_ name: String) -> String {
         let literal = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "*", with: "\\*")
-        return try await taggedItems("kMDItemUserTags == \"\(literal)\"c")
+        return "kMDItemUserTags == \"\(literal)\"c"
     }
 
     func getAllFileTagsAsync() async throws -> [TaggedItemModel] {
