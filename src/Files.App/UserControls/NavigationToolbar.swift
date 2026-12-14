@@ -10,7 +10,6 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     private let viewModel = NavigationToolbarViewModel()
     private let commands = Ioc.default.getRequiredService(ICommandManager.self)
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
-    private let glass = NSGlassEffectView()
     private let omnibar = Omnibar(accessibilityLabel: "Path".getLocalizedResource(), clearButtonToolTip: "Clear".getLocalizedResource())
     private let breadcrumbBar = BreadcrumbBar(accessibilityLabel: "Path".getLocalizedResource())
     private let pathMode = OmnibarMode(modeName: "Path", placeholderText: "OmnibarPathModeTextPlaceholder".getLocalizedResource(), isDefault: true, iconOnActive: "Omnibar.Path", iconOnInactive: "Omnibar.Path")
@@ -32,12 +31,8 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
 
     init() {
         super.init(frame: .zero)
-        // macOS: WinUI address toolbar background -> a native Liquid Glass navigation surface.
-        glass.cornerRadius = 0
-        glass.tintColor = App.brush("App.Theme.AddressBar.BackgroundBrush")
         let content = NSView()
-        glass.contentView = content
-        fill(with: glass)
+        fill(with: content)
 
         let left = NSStackView(views: [sidebarButton, back, more, forward, up, refresh])
         left.spacing = 4
@@ -118,6 +113,17 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    // A flat fill, not glass, so this row and the selected tab above it render as one surface in every window state.
+    override func draw(_ dirtyRect: NSRect) {
+        App.brush("App.Theme.AddressBar.BackgroundBrush").setFill()
+        bounds.fill(using: .sourceOver)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override func layout() {
         let isCompact = bounds.width < 641

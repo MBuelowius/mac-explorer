@@ -322,8 +322,6 @@ extension App {
         let highlight = NSColor.selectedContentBackgroundColor
 
         let colors: [String: ThemeColors] = [
-            "WindowCaptionBackground": ThemeColors(0, 0),
-            "WindowCaptionBackgroundDisabled": ThemeColors(0, 0),
             "App.Theme.BackgroundBrush": ThemeColors(0, 0),
             "App.Theme.AddressBar.BackgroundBrush": micaLayer,
             "App.Theme.Toolbar.BackgroundBrush": cardSecondary,
