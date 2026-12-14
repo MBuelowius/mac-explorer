@@ -88,6 +88,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             keyObservers.forEach(NotificationCenter.default.removeObserver)
+            guard let window else { keyObservers = []; return }
             keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
                 NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.needsDisplay = true }

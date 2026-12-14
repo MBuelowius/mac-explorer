@@ -48,7 +48,8 @@ final class ColumnLayoutPage: BaseGroupableLayoutPage {
         let width = (associatedInstance?.listedItems ?? []).map {
             (($0.name ?? "") as NSString).size(withAttributes: [.font: font]).width
         }.max()
-        return width.map { ceil($0 + itemIconSize + 50) } ?? 200
+        // The inset table style adds 10 pt on each side of the row.
+        return width.map { ceil($0 + itemIconSize + 70) } ?? 200
     }
 
     override func itemClicked(_ row: Int, event: NSEvent) {
