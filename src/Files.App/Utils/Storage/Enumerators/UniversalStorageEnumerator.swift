@@ -109,8 +109,8 @@ enum UniversalStorageEnumerator {
         return item
     }
 
-    // Reads Finder tags on a background thread, in order. Reads still running after 2 s are abandoned, so an item on a
-    // stuck file system leaves it and the items after it untagged instead of stalling the listing.
+    // Reads Finder tags on a background thread, in order. When no read finishes for 2 s the rest is abandoned, so an item
+    // on a stuck file system leaves it and the items after it untagged instead of stalling the listing.
     static func loadFileTagsAsync(_ items: [ListedItem]) async {
         let paths = items.map(\.itemPath)
         let read = OSAllocatedUnfairLock(initialState: [[String]]())
@@ -123,7 +123,13 @@ enum UniversalStorageEnumerator {
                 }
                 pending.withLock { $0.take() }?.resume()
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { pending.withLock { $0.take() }?.resume() }
+            @Sendable func resumeOnStall(after seen: Int) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                    let count = read.withLock { $0.count }
+                    if count == seen { pending.withLock { $0.take() }?.resume() } else { resumeOnStall(after: count) }
+                }
+            }
+            resumeOnStall(after: 0)
         }
         for (item, tags) in zip(items, read.withLock { $0 }) { item.fileTags = tags }
     }
