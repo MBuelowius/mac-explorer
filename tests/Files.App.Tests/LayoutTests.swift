@@ -47,4 +47,17 @@ struct LayoutTests {
         #expect(chain.last?.hasSuffix("/real/a") == true)
         #expect(chain.allSatisfy { !$0.contains("/link") })
     }
+
+    @MainActor
+    @Test func dragWritesFileURLsOnlyForRealPaths() {
+        let file = ListedItem()
+        file.itemPath = "/tmp/Report.txt"
+        #expect((BaseLayoutPage.pasteboardWriter(for: file) as? URL)?.path == "/tmp/Report.txt")
+        for path in [nil, "Home", "relative/file"] {
+            let pseudo = ListedItem()
+            pseudo.itemPath = path
+            #expect(BaseLayoutPage.pasteboardWriter(for: pseudo) == nil)
+        }
+        #expect(BaseLayoutPage.pasteboardWriter(for: nil) == nil)
+    }
 }
