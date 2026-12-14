@@ -20,7 +20,8 @@ enum ContentPageContextFlyoutFactory {
             var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection, .copyItemPath, .rename, .shareItem, .deleteItem]
             if settings.showCreateFolderWithSelection { edit.insert(.createFolderWithSelection, at: 4) }
             if extended { edit += [.copyItemPathWithQuotes, .deleteItemPermanently] }
-            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other)
+            let tags: ContextMenuFlyoutItemViewModel = .submenu("EditTags".getLocalizedResource(), [.fileTags, .separator] + entries([.removeTags]))
+            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other) + [.separator, tags]
         }
 
         let layouts: [CommandCodes] = [.layoutDetails, .layoutList, .layoutCards, .layoutGrid, .layoutColumns, .layoutAdaptive]

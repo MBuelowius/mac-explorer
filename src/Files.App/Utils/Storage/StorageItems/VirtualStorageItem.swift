@@ -73,7 +73,7 @@ struct VirtualStorageItem: IStorageItem {
             path: path, name: name, displayType: item.itemType ?? "",
             attributes: .init(
                 isDirectory: item.isFolder, isHidden: item.isHiddenItem, isPackage: item.isPackage,
-                isAlias: item.isAlias, isSymbolicLink: item.isSymbolicLink, tags: item.fileTags, isVolume: item.isDriveRoot
+                isAlias: item.isAlias, isSymbolicLink: item.isSymbolicLink, tags: item.fileTags.map(FileTagsHelper.name), isVolume: item.isDriveRoot
             ),
             basicProperties: .init(
                 size: item.isFolder ? nil : item.fileSizeBytes, dateCreated: item.itemDateCreatedReal,
