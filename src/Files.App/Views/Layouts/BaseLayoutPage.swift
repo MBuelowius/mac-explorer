@@ -26,6 +26,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
     private let unavailableIndicator = LocationUnavailableIndicator()
     private let progress = NSProgressIndicator()
     private var changes: Set<AnyCancellable> = []
+    private var checkboxSettingsChanges: AnyCancellable?
     private var hoverSelection: DispatchWorkItem?
     private var editing: (field: NSTextField, label: NSTextField, url: URL, hiddenExtension: String, isFolder: Bool)?
     private(set) var isDraggingSelection = false
@@ -76,6 +77,9 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
                 break
             }
         }.store(in: &changes)
+        checkboxSettingsChanges = commandsViewModel.folders.propertyChanged.sink { [weak self] key in
+            if key == "ShowCheckboxesWhenSelectingItems" { self?.refreshSelectionCheckboxes() }
+        }
         updateIndicators()
     }
 
@@ -128,6 +132,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
 
     func reloadItems() {}
     func updateSelection() {}
+    func refreshSelectionCheckboxes() {}
     func startRename() {}
 
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu(for: nil, event: event) }

@@ -85,12 +85,20 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         var highlighted = false { didSet { needsDisplay = true } }
         weak var page: GridLayoutPage?
         var item: ListedItem?
+        let checkbox = ItemSelectionCheckbox()
         private var hovered = false
         private var keyObservers: [any NSObjectProtocol] = []
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             wantsLayer = true
+            addSubview(checkbox)
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6).isActive = true
+            checkbox.topAnchor.constraint(equalTo: topAnchor, constant: 6).isActive = true
+            checkbox.changed = { [weak self] selected in
+                guard let self, let item else { return }
+                page?.setCheckboxSelection(item, selected: selected)
+            }
         }
 
         @available(*, unavailable)
@@ -126,6 +134,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             guard let layer else { return }
             let selected = selected || highlighted
             let focused = window?.isKeyWindow == true && (window?.firstResponder as? NSCollectionView).map(isDescendant(of:)) == true
+            checkbox.update(selected: self.selected, visible: hovered || (self.selected && page?.showsSelectionCheckboxes == true), name: item?.name)
             iconBox?.fillColor = selected ? .unemphasizedSelectedContentBackgroundColor : hovered ? .quaternarySystemFill : .clear
             let pill: NSColor = selected ? focused ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor : .clear
             title?.layer?.backgroundColor = pill.cgColor
@@ -222,13 +231,22 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
                 item.itemPath.map(paths.contains) == true ? IndexPath(item: index, section: section) : nil
             }
         })
-        guard indexes != collection.selectionIndexPaths else { return }
-        isUpdatingSelection = true
-        collection.selectionIndexPaths = indexes
-        if !isDraggingSelection, let index = indexes.min(), !collection.indexPathsForVisibleItems().contains(index) {
-            collection.scrollToItems(at: [index], scrollPosition: .nearestVerticalEdge)
+        if indexes != collection.selectionIndexPaths {
+            isUpdatingSelection = true
+            collection.selectionIndexPaths = indexes
+            if !isDraggingSelection, let index = indexes.min(), !collection.indexPathsForVisibleItems().contains(index) {
+                collection.scrollToItems(at: [index], scrollPosition: .nearestVerticalEdge)
+            }
+            isUpdatingSelection = false
         }
-        isUpdatingSelection = false
+        refreshSelectionCheckboxes()
+    }
+
+    override func refreshSelectionCheckboxes() {
+        guard mode != .list else { super.refreshSelectionCheckboxes(); return }
+        for index in collection.indexPathsForVisibleItems() {
+            (collection.item(at: index) as? Tile)?.surface.needsDisplay = true
+        }
     }
 
     private func item(at path: IndexPath) -> ListedItem? {
@@ -358,7 +376,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let tile = collectionView.makeItem(withIdentifier: Self.tile, for: indexPath) as! Tile
         guard let item = item(at: indexPath) else { return tile }
-        tile.surface.subviews.forEach { $0.removeFromSuperview() }
+        tile.surface.subviews.filter { $0 !== tile.surface.checkbox }.forEach { $0.removeFromSuperview() }
         tile.surface.card = mode == .cards
         tile.surface.toolTip = item.itemTooltipText
         tile.view.setAccessibilityLabel(item.name)
@@ -382,7 +400,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             label.cell?.wraps = true
             label.preferredMaxLayoutWidth = metrics.width - 4
             for view in [box, label] {
-                surface.addSubview(view)
+                surface.addSubview(view, positioned: .below, relativeTo: surface.checkbox)
                 view.translatesAutoresizingMaskIntoConstraints = false
             }
             NSLayoutConstraint.activate([
@@ -409,8 +427,12 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let top = detailsStack([label, captionLabel(item.itemType)])
         let bottom = detailsStack([captionLabel(contextual), captionLabel(item.fileSize)])
         let details = NSView()
-        for (parent, view) in [(surface, preview), (surface, details), (details, top), (details, bottom)] {
-            parent.addSubview(view)
+        for view in [preview, details] {
+            surface.addSubview(view, positioned: .below, relativeTo: surface.checkbox)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        for view in [top, bottom] {
+            details.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([

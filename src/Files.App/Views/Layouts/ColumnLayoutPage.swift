@@ -17,6 +17,7 @@ final class ColumnLayoutPage: BaseGroupableLayoutPage {
 
     override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(zoomSize) }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.columns, size: zoomSize) }
+    override var supportsSelectionCheckboxes: Bool { false }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
         super.init(arguments)

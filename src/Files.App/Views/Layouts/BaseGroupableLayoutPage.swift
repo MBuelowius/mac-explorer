@@ -4,6 +4,36 @@
 import AppKit
 
 @MainActor
+final class ItemSelectionCheckbox: NSButton {
+    var changed: ((Bool) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        setButtonType(.switch)
+        title = ""
+        controlSize = .small
+        target = self
+        action = #selector(toggleSelection)
+        setAccessibilityLabel("Select item")
+        isHidden = true
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 18).isActive = true
+        heightAnchor.constraint(equalToConstant: 18).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func update(selected: Bool, visible: Bool, name: String?) {
+        state = selected ? .on : .off
+        isHidden = !visible
+        setAccessibilityLabel("\(selected ? "Deselect" : "Select") \(name ?? "item")")
+    }
+
+    @objc private func toggleSelection() { changed?(state == .on) }
+}
+
+@MainActor
 class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableViewDelegate {
     struct Section {
         let title: String?
@@ -68,6 +98,28 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         private var hovered = false
         weak var page: BaseGroupableLayoutPage?
         var item: ListedItem?
+        private let checkbox = ItemSelectionCheckbox()
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            addSubview(checkbox)
+            checkbox.changed = { [weak self] selected in
+                guard let self, let item else { return }
+                page?.setCheckboxSelection(item, selected: selected)
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+        override func layout() {
+            super.layout()
+            guard let table = superview as? NSTableView, table.numberOfColumns > 0 else { return }
+            let firstCell = table.rect(ofColumn: 0)
+            let origin = convert(NSPoint(x: firstCell.minX, y: frame.minY), from: table)
+            checkbox.frame = NSRect(x: origin.x + 1, y: (bounds.height - 18) / 2, width: 18, height: 18)
+            checkbox.update(selected: isSelected, visible: page?.supportsSelectionCheckboxes == true && (hovered || (isSelected && page?.showsSelectionCheckboxes == true)), name: item?.name)
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -78,9 +130,10 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         override func mouseEntered(with event: NSEvent) {
             hovered = true
             if let item { page?.itemEntered(item, modifiers: event.modifierFlags.intersection([.command, .shift, .control, .option])) }
+            needsLayout = true
             needsDisplay = true
         }
-        override func mouseExited(with event: NSEvent) { hovered = false; page?.itemExited(); needsDisplay = true }
+        override func mouseExited(with event: NSEvent) { hovered = false; page?.itemExited(); needsLayout = true; needsDisplay = true }
 
         override func drawBackground(in dirtyRect: NSRect) {
             super.drawBackground(in: dirtyRect)
@@ -98,6 +151,19 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
     var isUpdatingSelection = false
     var rowHeight: CGFloat { 32 }
     var itemIconSize: CGFloat { 16 }
+    var supportsSelectionCheckboxes: Bool { true }
+    var showsSelectionCheckboxes: Bool { commandsViewModel.folders.showCheckboxesWhenSelectingItems }
+
+    func setCheckboxSelection(_ item: ListedItem, selected: Bool) {
+        if let page = associatedInstance { page.owner?.activate(page) }
+        var items = selectedItems
+        if selected, !items.contains(where: { $0.itemPath == item.itemPath }) {
+            items.append(item)
+        } else if !selected {
+            items.removeAll { $0.itemPath == item.itemPath }
+        }
+        commandsViewModel.setSelection(items)
+    }
 
     func installTable(header: NSTableHeaderView? = nil) {
         table.page = self
@@ -148,11 +214,22 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         guard scrollView.documentView === table, !isUpdatingSelection else { return }
         let paths = Set(selectedItems.compactMap(\.itemPath))
         let indexes = IndexSet(rows.indices.filter { item(at: $0)?.itemPath.map(paths.contains) == true })
-        guard indexes != table.selectedRowIndexes else { return }
-        isUpdatingSelection = true
-        table.selectRowIndexes(indexes, byExtendingSelection: false)
-        if !isDraggingSelection, let row = indexes.first, !table.rows(in: table.visibleRect).contains(row) { table.scrollRowToVisible(row) }
-        isUpdatingSelection = false
+        if indexes != table.selectedRowIndexes {
+            isUpdatingSelection = true
+            table.selectRowIndexes(indexes, byExtendingSelection: false)
+            if !isDraggingSelection, let row = indexes.first, !table.rows(in: table.visibleRect).contains(row) { table.scrollRowToVisible(row) }
+            isUpdatingSelection = false
+        }
+        refreshSelectionCheckboxes()
+    }
+
+    override func refreshSelectionCheckboxes() {
+        guard scrollView.documentView === table else { return }
+        let visibleRows = table.rows(in: table.visibleRect)
+        guard visibleRows.location != NSNotFound else { return }
+        for row in visibleRows.location..<NSMaxRange(visibleRows) {
+            table.rowView(atRow: row, makeIfNecessary: false)?.needsLayout = true
+        }
     }
 
     func item(at index: Int) -> ListedItem? {
@@ -228,6 +305,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isUpdatingSelection else { return }
         commandsViewModel.setSelection(table.selectedRowIndexes.compactMap(item(at:)))
+        refreshSelectionCheckboxes()
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
