@@ -110,12 +110,14 @@ enum FilesystemOperations {
               if [ "$op" = delete ]; then /bin/rm -rf -- "$1"; shift; continue; fi
               src="$1"; dest="$2"; replace="$3"; shift 3
               if [ "$replace" = 1 ] && { [ -e "$dest" ] || [ -L "$dest" ]; }; then
-                aside="$(/usr/bin/dirname -- "$dest")/.$(/usr/bin/basename -- "$dest").$$"
-                /bin/mv -- "$dest" "$aside" || exit 1
-                if [ "$op" = copy ]; then /bin/cp -Rp -- "$src" "$dest"; else /bin/mv -- "$src" "$dest"; fi || { /bin/mv -- "$aside" "$dest"; exit 1; }
+                aside="$(/usr/bin/mktemp -d -- "$(/usr/bin/dirname -- "$dest")/.refiles.XXXXXX")" || exit 1
+                /bin/mv -n -- "$dest" "$aside/" || exit 1
+                if [ "$op" = copy ]; then /bin/cp -RPp -- "$src" "$dest"; else /bin/mv -n -- "$src" "$dest"; fi || {
+                  /bin/mv -n -- "$aside/$(/usr/bin/basename -- "$dest")" "$dest"; exit 1; }
                 /bin/rm -rf -- "$aside"
-              elif [ "$op" = copy ]; then /bin/cp -Rp -- "$src" "$dest" || exit 1
-              else /bin/mv -- "$src" "$dest" || exit 1
+              else
+                { [ -e "$dest" ] || [ -L "$dest" ]; } && exit 1
+                if [ "$op" = copy ]; then /bin/cp -RPp -- "$src" "$dest"; else /bin/mv -n -- "$src" "$dest"; fi || exit 1
               fi
             done
             """
