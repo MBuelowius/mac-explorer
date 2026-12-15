@@ -18,6 +18,8 @@ final class LayoutPage: NSView, NSPopoverDelegate {
 
         let syncPreferencesToggleSwitch = b.toggle(vm, \.syncFolderPreferencesAcrossDirectories,
                                                    label: "SyncFolderPreferencesAcrossDirectories".getLocalizedResource())
+        let resetPreferences = NSButton(title: "ResetDefaults".getLocalizedResource(), target: nil, action: nil)
+        b.onAction(resetPreferences) { vm.resetLayoutPreferences() }
 
         let layoutType = popup(["Details", "List", "Cards", "Columns", "Grid", "Adaptive"], \.selectedDefaultLayoutModeIndex, label: "LayoutType")
         // Adaptive needs per-folder preferences, so it is unavailable while they are synced.
@@ -62,6 +64,7 @@ final class LayoutPage: NSView, NSPopoverDelegate {
             SettingsPageLayout.title("Layout".getLocalizedResource()),
             SettingsCard(header: "SyncFolderPreferencesAcrossDirectories".getLocalizedResource(),
                          icon: SettingsIcon.symbol("arrow.triangle.2.circlepath"), content: syncPreferencesToggleSwitch),
+            SettingsCard(header: "ResetFolderPreferences".getLocalizedResource(), content: resetPreferences),
             SettingsCard(header: "LayoutType".getLocalizedResource(), icon: SettingsIcon.symbol("rectangle.grid.1x2"), content: layoutType),
             SettingsPageLayout.section("SortingAndGrouping".getLocalizedResource()),
             sortBy,

@@ -31,6 +31,66 @@ struct LayoutFoldersSettingsTests {
         }
     }
 
+    @Test func folderLayoutPreferencesRoundTripAndSyncAcrossPaths() {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstIoc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        let settings = firstIoc.getRequiredService(ILayoutSettingsService.self)
+        let globalColumnOrder = settings.columnOrder
+        let globalShowSizeColumn = settings.showSizeColumn
+        let globalNameColumnWidth = settings.nameColumnWidth
+        let globalGridSize = settings.gridViewSize
+        let preferences = LayoutPreferencesManager(settings: settings)
+        let first = "/tmp/layouts/../layouts/Photos"
+        let second = "/tmp/layouts/Documents"
+        var firstValue = FolderLayoutPreferences(settings: settings)
+        firstValue.layoutMode = .gridView
+        firstValue.sortOption = .dateModified
+        firstValue.sortDirection = .descending
+        firstValue.groupOption = .fileType
+        firstValue.sortFilesFirst = true
+        preferences.save(firstValue, for: first)
+        var secondValue = FolderLayoutPreferences(settings: settings)
+        secondValue.layoutMode = .listView
+        secondValue.sortOption = .size
+        secondValue.groupOption = .dateModified
+        secondValue.groupDirection = .descending
+        secondValue.sortDirectoriesAlongsideFiles = true
+        preferences.save(secondValue, for: second)
+
+        let secondIoc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        let reloadedSettings = secondIoc.getRequiredService(ILayoutSettingsService.self)
+        let reloadedPreferences = LayoutPreferencesManager(settings: reloadedSettings)
+        #expect(reloadedPreferences.preferences(for: "/tmp/layouts/Photos") == firstValue)
+        #expect(reloadedPreferences.preferences(for: second) == secondValue)
+        #expect(reloadedSettings.columnOrder == globalColumnOrder)
+        #expect(reloadedSettings.showSizeColumn == globalShowSizeColumn)
+        #expect(reloadedSettings.nameColumnWidth == globalNameColumnWidth)
+        #expect(reloadedSettings.gridViewSize == globalGridSize)
+
+        let viewModel = LayoutViewModel(userSettingsService: secondIoc.getRequiredService(IUserSettingsService.self))
+        viewModel.syncFolderPreferencesAcrossDirectories = true
+        #expect(reloadedSettings.folderLayoutPreferences.isEmpty)
+        #expect(reloadedPreferences.preferences(for: first).layoutMode == .detailsView)
+        #expect(reloadedPreferences.preferences(for: first) == reloadedPreferences.preferences(for: second))
+
+        reloadedPreferences.update(for: first) {
+            $0.layoutMode = .listView
+            $0.sortOption = .size
+        }
+        #expect(reloadedPreferences.preferences(for: first) == reloadedPreferences.preferences(for: second))
+        viewModel.syncFolderPreferencesAcrossDirectories = false
+        reloadedPreferences.update(for: first) { $0.layoutMode = .detailsView }
+        viewModel.resetLayoutPreferences()
+        #expect(reloadedSettings.folderLayoutPreferences.isEmpty)
+        #expect(reloadedPreferences.preferences(for: first).layoutMode == .listView)
+        #expect(reloadedPreferences.preferences(for: second).layoutMode == .listView)
+        #expect(reloadedSettings.columnOrder == globalColumnOrder)
+        #expect(reloadedSettings.showSizeColumn == globalShowSizeColumn)
+        #expect(reloadedSettings.nameColumnWidth == globalNameColumnWidth)
+        #expect(reloadedSettings.gridViewSize == globalGridSize)
+    }
+
     @Test func aliasNamesAreCaseInsensitiveAndIgnoreTheEditedAlias() {
         withHost { ioc in
             let viewModel = FolderAliasesViewModel(foldersSettingsService: ioc.getRequiredService(IFoldersSettingsService.self))

@@ -8,6 +8,7 @@ final class LayoutViewModel {
     let propertyChanged = PassthroughSubject<String, Never>()
     private let userSettingsService: any IUserSettingsService
     private var settings: any ILayoutSettingsService { userSettingsService.layoutSettingsService }
+    private let preferences: LayoutPreferencesManager
     private var subscription: AnyCancellable?
 
     // FileTag combobox indexes (required to hide SyncStatus)
@@ -19,6 +20,7 @@ final class LayoutViewModel {
 
     init(userSettingsService: any IUserSettingsService = Ioc.default.getRequiredService(IUserSettingsService.self)) {
         self.userSettingsService = userSettingsService
+        preferences = LayoutPreferencesManager(settings: userSettingsService.layoutSettingsService)
         subscription = userSettingsService.layoutSettingsService.propertyChanged.sink { [weak self] key in
             self?.propertyChanged.send(key)
         }
@@ -29,13 +31,17 @@ final class LayoutViewModel {
         set {
             guard newValue != settings.syncFolderPreferencesAcrossDirectories else { return }
             settings.syncFolderPreferencesAcrossDirectories = newValue
-            // macOS: ResetLayoutPreferences has nothing to clear, since the port keeps no per-folder layout database.
+            if newValue { preferences.resetAll() }
             if newValue && defaultLayoutMode == .adaptive {
                 // Change the default layout to Details, as Adaptive layout is not available when preferences are synced.
                 selectedDefaultLayoutModeIndex = 0
                 showAdaptiveDisabledTeachingTip = true
             }
         }
+    }
+
+    func resetLayoutPreferences() {
+        preferences.resetAll()
     }
 
     var defaultLayoutMode: FolderLayoutModes {

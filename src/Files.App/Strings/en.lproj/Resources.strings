@@ -1472,6 +1472,7 @@
 "Window" = "Window";
 "DualPaneCategory" = "Dual Pane";
 "ResetDefaults" = "Reset defaults";
+"ResetFolderPreferences" = "Folder preferences";
 "Separator" = "Separator";
 "Icon" = "Icon";
 "Label" = "Label";

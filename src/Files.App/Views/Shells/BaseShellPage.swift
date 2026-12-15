@@ -30,6 +30,7 @@ class BaseShellPage: NSView, IShellPage {
     private(set) var currentPageType: PageType?
     private var displayedLocation: ShellViewModel.Location?
     private var displayedLayout: LayoutTypes?
+    private let layoutPreferences: LayoutPreferencesManager
     let shellViewModel: ShellViewModel
     let propertyChanged = PassthroughSubject<String, Never>()
     let contentChanged = PassthroughSubject<Void, Never>()
@@ -45,6 +46,7 @@ class BaseShellPage: NSView, IShellPage {
 
     init(history: NavigationHistory<ShellViewModel.Location>, layouts: [String: LayoutTypes] = [:]) {
         shellViewModel = ShellViewModel(history: history)
+        layoutPreferences = LayoutPreferencesManager(settings: Ioc.default.getRequiredService(ILayoutSettingsService.self))
         layoutByPath = layouts
         super.init(frame: .zero)
         shellViewModel.propertyChanged.sink { [weak self] key in
@@ -60,9 +62,19 @@ class BaseShellPage: NSView, IShellPage {
             Task { await self.updateGitHead() }
         }.store(in: &changes)
         shellViewModel.contentChanged.sink { [weak self] in
+            self?.loadLayoutPreferences()
             self?.navigateContentFrame()
             self?.contentChanged.send()
         }.store(in: &changes)
+        Ioc.default.getRequiredService(ILayoutSettingsService.self).propertyChanged.sink { [weak self] name in
+            guard let self else { return }
+            guard ["FolderLayoutPreferences", "SyncFolderPreferencesAcrossDirectories", "DefaultLayoutMode", "DefaultSortOption", "DefaultSortColumnId",
+                   "DefaultDirectorySortDirection", "DefaultSortDirectoriesAlongsideFiles", "DefaultSortFilesFirst",
+                   "DefaultGroupOption", "DefaultGroupColumnId", "DefaultDirectoryGroupDirection", "DefaultGroupByDateUnit"].contains(name) else { return }
+            loadLayoutPreferences()
+            navigateContentFrame()
+        }.store(in: &changes)
+        loadLayoutPreferences()
     }
 
     @available(*, unavailable)
@@ -94,6 +106,9 @@ class BaseShellPage: NSView, IShellPage {
     var layoutType: LayoutTypes {
         get {
             if let layout = layoutByPath[shellViewModel.location.path] { return layout }
+            if let path = activeFolderPath {
+                return Self.layoutType(for: layoutPreferences.preferences(for: path).layoutMode)
+            }
             switch Ioc.default.getRequiredService(ILayoutSettingsService.self).defaultLayoutMode {
             case .detailsView: return .details
             case .listView: return .list
@@ -105,7 +120,12 @@ class BaseShellPage: NSView, IShellPage {
         }
         set {
             guard layoutType != newValue else { return }
-            layoutByPath[shellViewModel.location.path] = newValue
+            if let path = activeFolderPath {
+                layoutByPath.removeValue(forKey: path)
+                layoutPreferences.update(for: path) { $0.layoutMode = Self.folderLayoutMode(for: newValue) }
+            } else {
+                layoutByPath[shellViewModel.location.path] = newValue
+            }
             navigateContentFrame()
             propertyChanged.send("layoutType")
         }
@@ -141,31 +161,105 @@ class BaseShellPage: NSView, IShellPage {
 
     var sortOption: SortOption {
         get { shellViewModel.sortOption }
-        set { shellViewModel.sortOption = newValue }
+        set {
+            guard sortOption != newValue else { return }
+            shellViewModel.sortOption = newValue
+            saveLayoutPreference { $0.sortOption = newValue }
+        }
     }
     var sortDirection: SortDirection {
         get { shellViewModel.sortDirection }
-        set { shellViewModel.sortDirection = newValue }
+        set {
+            guard sortDirection != newValue else { return }
+            shellViewModel.sortDirection = newValue
+            saveLayoutPreference { $0.sortDirection = newValue }
+        }
     }
     var groupOption: GroupOption {
         get { shellViewModel.groupOption }
-        set { shellViewModel.groupOption = newValue }
+        set {
+            guard groupOption != newValue else { return }
+            shellViewModel.groupOption = newValue
+            saveLayoutPreference { $0.groupOption = newValue }
+        }
     }
     var groupDirection: SortDirection {
         get { shellViewModel.groupDirection }
-        set { shellViewModel.groupDirection = newValue }
+        set {
+            guard groupDirection != newValue else { return }
+            shellViewModel.groupDirection = newValue
+            saveLayoutPreference { $0.groupDirection = newValue }
+        }
     }
     var groupByDateUnit: GroupByDateUnit {
         get { shellViewModel.groupByDateUnit }
-        set { shellViewModel.groupByDateUnit = newValue }
+        set {
+            guard groupByDateUnit != newValue else { return }
+            shellViewModel.groupByDateUnit = newValue
+            saveLayoutPreference { $0.groupByDateUnit = newValue }
+        }
     }
     var sortDirectoriesAlongsideFiles: Bool {
         get { shellViewModel.sortDirectoriesAlongsideFiles }
-        set { shellViewModel.sortDirectoriesAlongsideFiles = newValue }
+        set {
+            guard sortDirectoriesAlongsideFiles != newValue else { return }
+            shellViewModel.sortDirectoriesAlongsideFiles = newValue
+            saveLayoutPreference { $0.sortDirectoriesAlongsideFiles = newValue }
+        }
     }
     var sortFilesFirst: Bool {
         get { shellViewModel.sortFilesFirst }
-        set { shellViewModel.sortFilesFirst = newValue }
+        set {
+            guard sortFilesFirst != newValue else { return }
+            shellViewModel.sortFilesFirst = newValue
+            saveLayoutPreference { $0.sortFilesFirst = newValue }
+        }
+    }
+
+    private var activeFolderPath: String? {
+        switch pageType {
+        case .folder, .cloudDrive: shellViewModel.workingDirectory
+        default: nil
+        }
+    }
+
+    private func loadLayoutPreferences() {
+        guard let path = activeFolderPath else { return }
+        let value = layoutPreferences.preferences(for: path)
+        shellViewModel.sortOption = value.sortOption
+        shellViewModel.sortDirection = value.sortDirection
+        shellViewModel.sortDirectoriesAlongsideFiles = value.sortDirectoriesAlongsideFiles
+        shellViewModel.sortFilesFirst = value.sortFilesFirst
+        shellViewModel.groupOption = value.groupOption
+        shellViewModel.groupDirection = value.groupDirection
+        shellViewModel.groupByDateUnit = value.groupByDateUnit
+    }
+
+    private func saveLayoutPreference(_ change: (inout FolderLayoutPreferences) -> Void) {
+        guard let path = activeFolderPath else { return }
+        layoutPreferences.update(for: path, change)
+    }
+
+    private static func layoutType(for mode: FolderLayoutModes) -> LayoutTypes {
+        switch mode {
+        case .detailsView: .details
+        case .listView: .list
+        case .cardsView: .cards
+        case .gridView: .grid
+        case .columnView: .columns
+        case .adaptive: .adaptive
+        }
+    }
+
+    private static func folderLayoutMode(for layout: LayoutTypes) -> FolderLayoutModes {
+        switch layout {
+        case .details: .detailsView
+        case .list: .listView
+        case .cards: .cardsView
+        case .grid: .gridView
+        case .columns: .columnView
+        case .adaptive, .none: .adaptive
+        }
     }
 
     func whenIsCurrent() async { await shellViewModel.loadTask?.value }

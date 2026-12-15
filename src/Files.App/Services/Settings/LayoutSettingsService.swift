@@ -9,6 +9,11 @@ final class LayoutSettingsService: BaseObservableJsonSettings, ILayoutSettingsSe
         set { set(newValue, key: "SyncFolderPreferencesAcrossDirectories") }
     }
 
+    var folderLayoutPreferences: [String: FolderLayoutPreferences] {
+        get { get([:], key: "FolderLayoutPreferences") }
+        set { set(newValue, key: "FolderLayoutPreferences") }
+    }
+
     var defaultLayoutMode: FolderLayoutModes {
         get { get(.adaptive, key: "DefaultLayoutMode") }
         set { set(newValue, key: "DefaultLayoutMode") }
