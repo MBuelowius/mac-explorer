@@ -38,8 +38,14 @@ final class MacOSFilePropertiesHelpers: NSObject, FilePropertiesHelpers, NSWindo
         window.setContentSize(NSSize(width: 800, height: 500))
 
         // Opens at the pointer, kept inside the work area of the display under it, as upstream does.
-        let pointer = NSEvent.mouseLocation
-        if let area = (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main)?.visibleFrame {
+        // macOS: when the pointer is outside the window the command came from (Cmd-I, the menu bar), it opens over that
+        // window instead, so it never lands on another display.
+        let parent = (associatedInstance as? NSView)?.window ?? NSApp.keyWindow
+        var pointer = NSEvent.mouseLocation
+        if let parent, !NSMouseInRect(pointer, parent.frame, false) {
+            pointer = NSPoint(x: parent.frame.midX - window.frame.width / 2, y: parent.frame.midY + window.frame.height / 2)
+        }
+        if let area = (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? parent?.screen ?? NSScreen.main)?.visibleFrame {
             let frame = window.frame
             window.setFrameOrigin(NSPoint(x: max(area.minX, min(area.maxX - frame.width, pointer.x)),
                                           y: max(area.minY, min(area.maxY - frame.height, pointer.y - frame.height))))

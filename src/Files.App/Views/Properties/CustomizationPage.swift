@@ -17,6 +17,8 @@ extension Properties {
             let header = PropertiesStyles.sectionHeader("MacOS.ChooseCustomIcon".getLocalizedResource())
             let description = PropertiesStyles.propertyValue("MacOS.ChooseCustomIconDescription".getLocalizedResource())
             description.textColor = .secondaryLabelColor
+            // Prose wraps at words; propertyValue wraps at characters for paths.
+            description.lineBreakMode = .byWordWrapping
 
             // macOS: an editable image well takes a dropped image, as Finder's Get Info icon does.
             iconWell.isEditable = true
@@ -29,6 +31,7 @@ extension Properties {
             let pickedFilePathTextBox = NSTextField()
             pickedFilePathTextBox.isEditable = false
             pickedFilePathTextBox.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            pickedFilePathTextBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
             let browse = NSButton(title: "Browse".getLocalizedResource(), target: self, action: #selector(openFilePicker))
             let pathRow = NSStackView(views: [pickedFilePathTextBox, browse])
             let restoreDefault = NSButton(title: "RestoreDefault".getLocalizedResource(), target: self, action: #selector(restoreDefaultIcon))
