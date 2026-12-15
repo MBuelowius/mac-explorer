@@ -8,10 +8,14 @@ import Testing
 @MainActor
 struct StorageArchiveServiceTests {
     let root: String
-    let service = StorageArchiveService()
+    let service: StorageArchiveService
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appending(component: "mx-archive-\(UUID().uuidString)").path
+        // An Ioc without a dialog service keeps both items on a name conflict.
+        service = StorageArchiveService(filesystemHelpers: FilesystemHelpers(
+            trash: StorageTrashBinService(directory: URL(fileURLWithPath: root).appending(component: "settings")), ioc: Ioc()),
+            reportFailure: { _, _ in })
         for folder in ["src/sub", "src/empty", "out"] {
             try FileManager.default.createDirectory(atPath: path(folder), withIntermediateDirectories: true)
         }
@@ -87,5 +91,40 @@ struct StorageArchiveServiceTests {
         #expect(entries.map(\.isDirectory) == [false, false, true])
         #expect(entries[1].size == 12)
         #expect(entries[1].lastWriteTime.map { Calendar(identifier: .gregorian).component(.year, from: $0) } == 2020)
+    }
+
+    @Test func legacyShiftJISZipIsDetectedAndExtracted() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try Data("x".utf8).write(to: URL(fileURLWithPath: path("src/日本語.txt")))
+        let archive = path("sj.zip")
+        _ = try await StorageArchiveService.runToolAsync("/usr/bin/bsdtar", [
+            "-c", "-f", archive, "--format", "zip", "--options", "zip:hdrcharset=SHIFT_JIS", "-C", path("src"), "日本語.txt"])
+        #expect(await service.isEncodingUndeterminedAsync(archive))
+        let encoding = await service.detectEncodingAsync(archive)
+        #expect(encoding == "shift_jis")
+        #expect(await service.decompressAsync(archive, path("out"), password: "", encoding: encoding))
+        #expect(FileManager.default.fileExists(atPath: path("out/日本語.txt")))
+    }
+
+    @Test func loneGzipStreamExtractsToTheArchiveName() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let archive = path("note.txt.gz")
+        FileManager.default.createFile(atPath: archive, contents: nil)
+        let output = try FileHandle(forWritingTo: URL(fileURLWithPath: archive))
+        _ = try await StorageArchiveService.runToolAsync("/usr/bin/gzip", ["-c", path("src/a.txt")], standardOutput: output)
+        try output.close()
+        #expect(await service.decompressAsync(archive, path("out"), password: "", encoding: nil))
+        #expect(try String(contentsOfFile: path("out/note.txt"), encoding: .utf8) == "a")
+    }
+
+    @Test func extractionKeepsExistingFilesAndLeavesNothingOnFailure() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let archive = await compress(.zip, password: "secret").archivePath
+        #expect(await !service.decompressAsync(archive, path("out"), password: "wrong", encoding: nil))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: path("out")).isEmpty)
+        try Data("mine".utf8).write(to: URL(fileURLWithPath: path("out/a.txt")))
+        #expect(await service.decompressAsync(archive, path("out"), password: "secret", encoding: nil))
+        #expect(try String(contentsOfFile: path("out/a.txt"), encoding: .utf8) == "mine")
+        #expect(try String(contentsOfFile: path("out/a (2).txt"), encoding: .utf8) == "a")
     }
 }

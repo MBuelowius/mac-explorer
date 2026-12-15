@@ -13,12 +13,29 @@ import Foundation
 // can observe through Progress.addSubscriber(forFileURL:); cancelling it ends the tool.
 @MainActor
 final class StorageArchiveService: IStorageArchiveService {
+    private let filesystemHelpers: any IFilesystemHelpers
     private var inProgressArchives: Set<String> = []
     let compressionCompleted = PassthroughSubject<String, Never>()
 
     // bsdtar asks for a passphrase on the terminal when an entry is encrypted and none was given; one that matches
     // nothing makes it fail instead of waiting.
     nonisolated static let sentinelPassphrase = "\u{1}"
+
+    // macOS: upstream reports failures as Status Center cards; until the port has one, the card's header and
+    // subheader are shown as a dialog.
+    private let reportFailure: @MainActor (_ title: String, _ message: String) async -> Void
+
+    init(filesystemHelpers: any IFilesystemHelpers,
+         reportFailure: @escaping @MainActor (String, String) async -> Void = { _ = await DialogDisplayHelper.showDialogAsync($0, $1) }) {
+        self.filesystemHelpers = filesystemHelpers
+        self.reportFailure = reportFailure
+    }
+
+    private static func format(_ key: String, _ counts: [Int], _ arguments: String...) -> String {
+        arguments.enumerated().reduce(key.getLocalizedFormatResource(counts)) { text, argument in
+            text.replacingOccurrences(of: "{\(argument.offset + counts.count)}", with: argument.element)
+        }
+    }
 
     func isCompressionInProgress(_ archivePath: String) -> Bool { inProgressArchives.contains(archivePath) }
 
@@ -46,17 +63,36 @@ final class StorageArchiveService: IStorageArchiveService {
             compressionCompleted.send(archivePath)
         } else {
             try? FileManager.default.removeItem(atPath: archivePath)
+            if !compressionModel.isCancelled {
+                let count = compressionModel.sources.count, archiveName = (archivePath as NSString).lastPathComponent
+                await reportFailure(
+                    Self.format("StatusCenter_CompressFailed_Header", [count], archiveName),
+                    Self.format("StatusCenter_CompressFailed_SubHeader", [count], compressionModel.directory, archivePath))
+            }
         }
         return isSuccess
     }
 
     func decompressAsync(_ archiveFilePath: String, _ destinationFolderPath: String, password: String = "",
                          encoding: String? = nil) async -> Bool {
-        guard !archiveFilePath.isEmpty, !destinationFolderPath.isEmpty,
-              let entries = try? await getArchiveFileDataAsync(archiveFilePath) else { return false }
-        let progress = Self.publishedProgress(destinationFolderPath, .decompressingAfterDownloading,
-                                              count: entries.filter { !$0.isDirectory }.count)
+        guard !archiveFilePath.isEmpty, !destinationFolderPath.isEmpty else { return false }
+        let progress = Self.publishedProgress(destinationFolderPath, .decompressingAfterDownloading, count: 0)
         defer { progress.unpublish() }
+        let isSuccess = await extractAsync(archiveFilePath, destinationFolderPath, password, encoding, progress)
+        if !isSuccess, !progress.isCancelled {
+            let archiveName = (archiveFilePath as NSString).lastPathComponent
+            await reportFailure(
+                Self.format("StatusCenter_DecompressFailed_Header", [], archiveName, (destinationFolderPath as NSString).lastPathComponent),
+                Self.format("StatusCenter_DecompressFailed_SubHeader", [], archiveName,
+                            (archiveFilePath as NSString).deletingLastPathComponent, destinationFolderPath))
+        }
+        return isSuccess
+    }
+
+    private func extractAsync(_ archiveFilePath: String, _ destinationFolderPath: String, _ password: String,
+                              _ encoding: String?, _ progress: Progress) async -> Bool {
+        guard let entries = try? await getArchiveFileDataAsync(archiveFilePath) else { return false }
+        progress.totalUnitCount = Int64(entries.filter { !$0.isDirectory }.count)
         do {
             try FileManager.default.createDirectory(atPath: destinationFolderPath, withIntermediateDirectories: true)
             if let rawStream = Self.rawStreamTool(archiveFilePath), Self.isRawStream(entries, archiveFilePath) {
@@ -73,13 +109,25 @@ final class StorageArchiveService: IStorageArchiveService {
                 Self.copyQuarantine(from: archiveFilePath, to: target)
                 return true
             }
-            var arguments = ["-x", "-v", "-f", archiveFilePath, "-C", destinationFolderPath,
+            // macOS: SevenZipSharp wrote straight into the destination and overwrote what was there. Here the archive
+            // is extracted into a staging folder on the same volume, which is dropped if extraction fails (a wrong
+            // password leaves partial files), and its items are moved in through the copy/move conflict dialog.
+            let stage = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                    appropriateFor: URL(fileURLWithPath: destinationFolderPath), create: true).path
+            defer { try? FileManager.default.removeItem(atPath: stage) }
+            var arguments = ["-x", "-v", "-f", archiveFilePath, "-C", stage,
                              "--passphrase", password.isEmpty ? Self.sentinelPassphrase : password]
             if let encoding { arguments += ["--options", "hdrcharset=\(encoding)"] }
             let result = try await Self.runToolAsync("/usr/bin/bsdtar", arguments, progress: progress) { line in
                 if line.hasPrefix("x "), !line.hasSuffix("/") { progress.completedUnitCount += 1 }
             }
-            return result.status == 0 && !progress.isCancelled
+            guard result.status == 0, !progress.isCancelled else { return false }
+            let items = try FileManager.default.contentsOfDirectory(atPath: stage)
+            let moveResult = try await filesystemHelpers.moveItemsAsync(
+                items.map { (stage as NSString).appendingPathComponent($0) },
+                items.map { (destinationFolderPath as NSString).appendingPathComponent($0) }, showDialog: false)
+            if moveResult == .cancelled { progress.cancel() }
+            return moveResult == .success
         } catch {
             FileLoggerProvider().createLogger("Archives").warning("Could not extract an archive: \(error.localizedDescription)")
             return false
