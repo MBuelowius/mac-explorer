@@ -218,7 +218,7 @@ final class InfoPaneViewModel {
 
         // macOS: upstream falls back to the rich-text control when a Windows preview handler fails; QLPreviewView
         // reports no failure, so rich text is read before Quick Look gets the item.
-        if FileExtensionHelpers.isRichTextFile(ext) || [".rtfd", ".doc", ".docx", ".odt"].contains(ext) {
+        if RichTextPreviewViewModel.documentTypes[ext] != nil {
             let model = RichTextPreviewViewModel(item)
             try await model.loadAsync()
             return RichTextPreview(model)

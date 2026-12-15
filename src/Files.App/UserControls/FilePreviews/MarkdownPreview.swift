@@ -56,7 +56,8 @@ final class MarkdownPreview: NSView {
                 font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(traits)), size: font.pointSize) ?? font
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-            if let link = run.link { attributes[.link] = link }
+            // Links in an untrusted file open only web and mail addresses, never file or app URL schemes.
+            if let link = run.link, ["http", "https", "mailto"].contains(link.scheme?.lowercased()) { attributes[.link] = link }
             if inline.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             result.append(NSAttributedString(string: prefix + String(parsed[run.range].characters), attributes: attributes))
         }

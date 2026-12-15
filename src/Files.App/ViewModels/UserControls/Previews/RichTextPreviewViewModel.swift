@@ -13,8 +13,14 @@ final class RichTextPreviewViewModel: BasePreviewModel {
         return []
     }
 
+    // The type comes from the extension, so a renamed HTML or web archive is never parsed as one.
+    nonisolated static let documentTypes: [String: NSAttributedString.DocumentType] = [
+        ".rtf": .rtf, ".rtfd": .rtfd, ".doc": .docFormat, ".docx": .officeOpenXML, ".odt": .openDocument
+    ]
+
     @concurrent
     private nonisolated static func readDocumentAsync(_ url: URL) async throws -> NSAttributedString {
-        try NSAttributedString(url: url, options: [:], documentAttributes: nil)
+        guard let type = documentTypes["." + url.pathExtension.lowercased()] else { throw CocoaError(.fileReadUnsupportedScheme) }
+        return try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil)
     }
 }

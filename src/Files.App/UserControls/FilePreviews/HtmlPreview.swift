@@ -19,7 +19,12 @@ final class HtmlPreview: NSView, WKNavigationDelegate {
         super.init(frame: .zero)
         webView.navigationDelegate = self
         fill(with: webView)
-        if let url = try? viewModel.previewFile {
+        guard let url = try? viewModel.previewFile else { return }
+        Task { [weak self] in
+            // Selecting a file must not reach the network: remote images and stylesheets could report the read.
+            let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}}]"#
+            guard let self, let list = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "HtmlPreview", encodedContentRuleList: rules) else { return }
+            webView.configuration.userContentController.add(list)
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
     }
