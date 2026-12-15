@@ -14,7 +14,7 @@ final class ColumnLayoutPage: BaseGroupableLayoutPage {
     }
 
     private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.columnsViewSize.rawValue, style: table.effectiveRowSizeStyle) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.columnsViewSize.rawValue) }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.columns, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {

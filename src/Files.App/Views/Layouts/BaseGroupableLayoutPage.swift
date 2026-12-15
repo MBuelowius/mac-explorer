@@ -101,8 +101,6 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         // macOS: upstream's 8 pt ListView padding and inset selection -> the native inset table style.
         table.style = .inset
         table.intercellSpacing = .zero
-        // Lets effectiveRowSizeStyle report the user's Appearance > Sidebar icon size, which the row height follows.
-        table.rowSizeStyle = .default
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = true
         // macOS: a rectangular ring around the file list would sit inside the rounded pane; Finder shows none and

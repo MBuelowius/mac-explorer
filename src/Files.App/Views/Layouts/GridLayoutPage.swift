@@ -146,7 +146,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     private var settingsChanges: AnyCancellable?
     private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.listViewSize.rawValue, style: table.effectiveRowSizeStyle) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.listViewSize.rawValue) }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(mode, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
@@ -301,12 +301,19 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     // Three lines of 12 pt text, as upstream's 60 pt name area holds three lines of 14 pt.
     nonisolated private static let gridLabelHeight: CGFloat = 46
 
-    // macOS: upstream GridViewBrowserTemplate centres the icon in an item-width square with a 12 pt PictureBorder
-    // margin. Finder's icon view instead puts a 4 pt highlight around the icon, 4 pt above the name, and spaces
-    // items one icon plus 48 pt apart (with the collection's 4 pt spacing).
-    nonisolated static func gridItemMetrics(iconSize: CGFloat, available: CGFloat) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
-        let icon = min(iconSize, available - 44)
+    // Upstream GridViewBrowserTemplate sizes the icon to the item width less its 12 pt PictureBorder margins.
+    // macOS: upstream centres that icon in an item-width square; Finder's icon view instead puts a 4 pt highlight
+    // around the icon, 4 pt above the name, and spaces items one icon plus 48 pt apart (with the collection's 4 pt
+    // spacing).
+    nonisolated static func gridItemMetrics(
+        itemWidth: CGFloat, iconSize: CGFloat, available: CGFloat
+    ) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+        let icon = max(16, min(itemWidth - 24, iconSize, available - 44))
         return (icon, icon + 8, icon + 44, icon + 8 + 4 + gridLabelHeight)
+    }
+
+    private func gridItemMetrics(available: CGFloat) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+        Self.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize), iconSize: itemIconSize, available: available)
     }
 
     private var cardDimensions: (image: NSSize, details: NSSize) {
@@ -324,7 +331,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     ) -> NSSize {
         let available = max(1, collectionView.bounds.width - 16)
         if mode == .grid {
-            let metrics = Self.gridItemMetrics(iconSize: itemIconSize, available: available)
+            let metrics = gridItemMetrics(available: available)
             return NSSize(width: metrics.width, height: metrics.height)
         }
         let card = cardDimensions
@@ -348,7 +355,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let surface = tile.surface
         surface.title = label
         if mode == .grid {
-            let metrics = Self.gridItemMetrics(iconSize: itemIconSize, available: max(1, collection.bounds.width - 16))
+            let metrics = gridItemMetrics(available: max(1, collection.bounds.width - 16))
             let box = iconBox(item, size: metrics.icon)
             surface.iconBox = box
             // macOS: Finder's 12 pt icon view label.
@@ -435,6 +442,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         box.borderWidth = 0
         box.titlePosition = .noTitle
         box.contentViewMargins = .zero
+        // macOS: the rounded highlight Finder draws behind a selected icon.
         box.cornerRadius = 8
         guard let icon = fileIcon(item, size: size), let content = box.contentView else { return box }
         // GridViewThumbnailCornerRadius

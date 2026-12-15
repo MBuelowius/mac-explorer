@@ -83,10 +83,15 @@ struct LayoutTests {
     }
 
     @Test func gridTileUsesFinderIconViewSpacing() {
-        let large = GridLayoutPage.gridItemMetrics(iconSize: LayoutSizeKindHelper.getGridViewIconSize(.large), available: 1000)
+        func metrics(_ size: GridViewSizeKind, icon: CGFloat, available: CGFloat = 1000) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+            GridLayoutPage.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(size), iconSize: icon, available: available)
+        }
+        #expect(metrics(.small, icon: 96).icon == 56)
+        let large = metrics(.large, icon: 128)
         #expect(large.icon == 128 && large.box == 136 && large.width == 172 && large.height == 186)
-        let narrow = GridLayoutPage.gridItemMetrics(iconSize: 128, available: 100)
-        #expect(narrow.icon == 56 && narrow.box == 64 && narrow.width == 100)
+        #expect(metrics(.extraLarge, icon: 256).icon == 256)
+        #expect(metrics(.large, icon: 128, available: 100).icon == 56)
+        #expect(metrics(.large, icon: 128, available: 1).icon == 16)
     }
 
     @MainActor

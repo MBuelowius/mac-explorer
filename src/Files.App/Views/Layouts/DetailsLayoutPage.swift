@@ -12,7 +12,7 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var settingsChanges: AnyCancellable?
     private var isConfiguringColumns = false
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.detailsViewSize.rawValue, style: table.effectiveRowSizeStyle) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.detailsViewSize.rawValue) }
     // Details shows sync status in its own column, as upstream does.
     override var showsSyncStatusBadge: Bool { false }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, settings: settings) }
