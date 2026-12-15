@@ -17,15 +17,16 @@ struct SidebarLayoutTests {
         }
     }
 
-    @Test func rowsShareOneColumnGrid() {
-        let header = SidebarItemLayout(depth: 0, isGroupHeader: true, supportsExpansion: true)
-        let home = SidebarItemLayout(depth: 0, isGroupHeader: false, supportsExpansion: true)
-        let child = SidebarItemLayout(depth: 1, isGroupHeader: false, supportsExpansion: true)
-        #expect(header.chevronX == 8 && header.iconX == 28 && header.textX == 52)
-        #expect(home.iconX == header.iconX && home.textX == 56)
-        #expect(child.chevronX == 24 && child.iconX == 44 && child.textX == 72)
-        let flat = SidebarItemLayout(depth: 0, isGroupHeader: false, supportsExpansion: false)
-        #expect(flat.chevronX == nil && flat.iconX == 16)
+    // Section headers are source-list group rows; the compact pane keeps them as icon rows that open a menu.
+    @Test func sectionHeadersAreGroupRowsOnlyWhenExpanded() {
+        let home = Row("Home")
+        let section = Row("Drives", children: [Row("Disk")])
+        let sidebar = SidebarView(innerContent: NSView())
+        let outline = NSOutlineView()
+        #expect(sidebar.outlineView(outline, isGroupItem: section))
+        #expect(!sidebar.outlineView(outline, isGroupItem: home))
+        sidebar.displayMode = .compact
+        #expect(!sidebar.outlineView(outline, isGroupItem: section))
     }
 
     // Issue #17: reloadItem re-posted did-expand and the handler recursed until the stack overflowed.

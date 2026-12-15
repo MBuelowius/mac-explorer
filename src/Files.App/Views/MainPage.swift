@@ -35,7 +35,7 @@ final class MainPage: NSView, NSMenuDelegate {
         self.viewModel = viewModel
         sidebarControl = SidebarView(
             innerContent: innerContent, openPaneLength: viewModel.appearance.sidebarWidth,
-            paneBackgroundBrush: App.brush("App.Theme.Sidebar.BackgroundBrush"),
+            // macOS: no App.Theme.Sidebar.BackgroundBrush card fill; the pane shows the AppKit sidebar material.
             accessibilityLabel: "Sidebar".getLocalizedResource()
         )
         super.init(frame: .zero)

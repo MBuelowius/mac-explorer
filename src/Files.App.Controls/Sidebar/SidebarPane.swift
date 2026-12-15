@@ -6,22 +6,25 @@ import AppKit
 final class SidebarPane: NSView {
     let scrollViewer = NSScrollView()
     private let overlaySurface = NSGlassEffectView()
+    private let sidebarSurface = NSVisualEffectView()
     private let paneContent = NSView()
     private let contentStack = NSStackView()
     private var top: NSLayoutConstraint!
     private var horizontal: [NSLayoutConstraint] = []
     private var sidebarContent: NSView?
-    private var showsBorder = false
     private var brush: NSColor = .clear
     private var isOverlay = false
 
     init(outline: NSOutlineView) {
         super.init(frame: .zero)
-        // macOS: upstream's floating pane is a flat card (CardBackgroundFillColorSecondary, CardStroke, radius 8), so it
-        // stays a flat layer; only the minimal-mode overlay, Acrylic upstream, becomes native Liquid Glass.
+        // macOS: upstream's pane is a flat card (CardBackgroundFillColorSecondary, CardStroke, radius 8); the docked
+        // pane takes the AppKit sidebar material instead, and the minimal-mode overlay, Acrylic upstream, Liquid Glass.
+        sidebarSurface.material = .sidebar
+        sidebarSurface.blendingMode = .behindWindow
+        sidebarSurface.state = .followsWindowActiveState
         overlaySurface.cornerRadius = 8
         overlaySurface.isHidden = true
-        for view in [overlaySurface, paneContent] {
+        for view in [sidebarSurface, overlaySurface, paneContent] {
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
             addSubview(view)
@@ -55,30 +58,25 @@ final class SidebarPane: NSView {
 
     func applyChrome(floating: Bool, overlay: Bool, brush: NSColor) {
         overlaySurface.isHidden = !overlay
+        sidebarSurface.isHidden = overlay
         isOverlay = overlay
         self.brush = brush
         top.constant = floating ? 2 : 8
         horizontal[0].constant = floating ? 0 : 4
         horizontal[1].constant = floating ? 0 : -4
         scrollViewer.contentInsets.bottom = floating ? 0 : 16
-        showsBorder = floating || overlay
-        updateBorder()
+        updateBrush()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateBorder()
+        updateBrush()
     }
 
-    private func updateBorder() {
-        let appearance = effectiveAppearance
-        appearance.performAsCurrentDrawingAppearance {
-            paneContent.layer?.cornerRadius = showsBorder ? 8 : 0
+    // A custom brush tints the material; the default clear brush leaves it as AppKit draws it.
+    private func updateBrush() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
             paneContent.layer?.backgroundColor = isOverlay ? nil : brush.cgColor
-            paneContent.layer?.borderWidth = showsBorder ? 1 : 0
-            paneContent.layer?.borderColor = appearance.filesColor(
-                0x0F000000, 0x19000000, contrast: .separatorColor
-            ).cgColor
         }
     }
 

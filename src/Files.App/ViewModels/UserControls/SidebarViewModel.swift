@@ -41,17 +41,47 @@ final class SidebarViewModel {
         }
         var canReorder: Bool { location.section == .pinned && location.path != nil && (location as? LocationItem)?.isDefaultLocation != true }
         var iconElement: NSView? {
-            if (sectionItems != nil || path == "Home"),
+            // Expanded section headers hide their icon; the compact pane still shows it.
+            if sectionItems != nil,
                let image = SidebarSectionIcons.image(for: location.section, appearance: NSApp.effectiveAppearance) {
                 return NSImageView(image: image)
             }
-            if ThemedIconStyle.named(themedIcon) != nil { return ThemedIcon(style: themedIcon) }
-            if let path, path.hasPrefix("/") {
-                // macOS: Windows ShellItem icons -> the Finder icon for the local path.
-                return NSImageView(image: location.iconElement ?? NSWorkspace.shared.icon(forFile: path))
+            // macOS: a tag row shows its colour as a dot, as Finder does, instead of upstream's tinted tag glyph.
+            if let color = (location as? FileTagItem)?.fileTag.flatMap({ NSColor(argbHexString: $0.color) }) {
+                let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [color])))
+                return NSImageView(image: dot ?? NSImage())
             }
-            return ThemedIcon(style: "Folder")
+            // macOS: upstream's Fluent glyphs and shell icons -> template SF Symbols, which the source list tints
+            // with the accent colour like Finder's sidebar.
+            return NSImageView(image: NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) ?? NSImage())
         }
+
+        private var symbolName: String {
+            switch themedIcon {
+            case "Home": "house"
+            case "RecycleBin": "trash"
+            case "Drive": (location as? DriveItem)?.isRemovable == true ? "externaldrive" : "internaldrive"
+            case "CloudDrive": path?.hasSuffix("com~apple~CloudDocs") == true ? "icloud" : "cloud"
+            case "NetworkDrive": "network"
+            case "Tag": "tag"
+            default: path.flatMap { Self.knownFolderSymbols[$0] } ?? "folder"
+            }
+        }
+
+        // Matched by path, not display name: localized folder names ("Dokumente") differ from the English ones.
+        private static let knownFolderSymbols: [String: String] = {
+            let folders: [(FileManager.SearchPathDirectory, String)] = [
+                (.desktopDirectory, "desktopcomputer"), (.documentDirectory, "doc"),
+                (.downloadsDirectory, "arrow.down.circle"), (.musicDirectory, "music.note"),
+                (.picturesDirectory, "photo"), (.moviesDirectory, "film")
+            ]
+            var symbols = [FileManager.default.homeDirectoryForCurrentUser.path: "house"]
+            for (directory, symbol) in folders {
+                for url in FileManager.default.urls(for: directory, in: .userDomainMask) { symbols[url.path] = symbol }
+            }
+            return symbols
+        }()
         var contentOpacity: CGFloat { (location as? LocationItem)?.isHidden == true ? 0.4 : 1 }
     }
 
