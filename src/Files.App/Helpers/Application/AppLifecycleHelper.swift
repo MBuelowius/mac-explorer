@@ -51,6 +51,7 @@ enum AppLifecycleHelper {
         ioc.register(TransferHelpers.self, filesystemHelpers)
         ioc.register(UIFilesystemShortcutHelpers.self, filesystemHelpers)
         ioc.register(IDialogService.self, factory: { DialogService() })
+        ioc.register(ICommonDialogService.self, factory: { WindowsDialogService() })
         ioc.register(IAddItemService.self, factory: { AddItemService() })
         ioc.register(IStorageArchiveService.self, factory: { StorageArchiveService(filesystemHelpers: filesystemHelpers) })
         ioc.register(IWindowsRecentItemsService.self, factory: { WindowsRecentItemsService(settings: generalSettings, trash: trash) })
@@ -88,6 +89,7 @@ enum AppLifecycleHelper {
             ModifiableCommandManager(commands: ioc.getRequiredService(ICommandManager.self))
         })
         BaseShellPage.pageInitializers[.home] = HomePage.init
+        BaseShellPage.pageInitializers[.releaseNotes] = ReleaseNotesPage.init
         BaseShellPage.pageInitializers[.details] = { DetailsLayoutPage($0) }
         BaseShellPage.pageInitializers[.grid] = { GridLayoutPage($0) }
         BaseShellPage.pageInitializers[.columns] = { ColumnsLayoutPage($0) }

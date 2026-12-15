@@ -1579,3 +1579,7 @@
 "MacOS.ShowOpenTerminal" = "Show option to open folders in Terminal";
 "MacOS.AddItemDialogOpenTemplatesFolder" = "Open templates folder";
 "MacOS.CreateSymbolicLink" = "Create a symbolic link instead of an alias";
+"MacOS.ReleaseNotesOpenOnGitHub" = "Open releases on GitHub";
+"MacOS.ReleaseNotesLoading" = "Loading release notes…";
+"MacOS.ReleaseNotesUnavailable" = "Release notes could not be loaded.";
+"MacOS.ReleaseNotesNone" = "No release notes have been published yet.";

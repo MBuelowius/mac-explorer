@@ -19,6 +19,7 @@ final class DialogService: IDialogService {
             entry(BulkRenameDialog.init),
             entry(CompressSkippedItemsDialog.init),
             entry(CreateShortcutDialog.init),
+            entry(CredentialDialog.init),
             entry(DecompressArchiveDialog.init),
             entry(FileTooLargeDialog.init)
         ])

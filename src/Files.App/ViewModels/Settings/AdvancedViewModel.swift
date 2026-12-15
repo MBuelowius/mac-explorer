@@ -93,10 +93,10 @@ final class AdvancedViewModel {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try importSettings(from: url) } catch {
             logger.warning("Error importing settings: \(error.localizedDescription, privacy: .public)")
-            let alert = NSAlert()
-            alert.messageText = "SettingsImportErrorTitle".getLocalizedResource()
-            alert.informativeText = "SettingsImportErrorDescription".getLocalizedResource()
-            alert.runModal()
+            Task {
+                _ = await DialogDisplayHelper.showDialogAsync("SettingsImportErrorTitle".getLocalizedResource(),
+                                                              "SettingsImportErrorDescription".getLocalizedResource())
+            }
         }
     }
 

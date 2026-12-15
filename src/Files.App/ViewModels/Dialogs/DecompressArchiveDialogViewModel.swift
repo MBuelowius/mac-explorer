@@ -39,16 +39,11 @@ final class DecompressArchiveDialogViewModel {
         selectedEncoding = encodingOptions[0]
     }
 
-    // macOS: ICommonDialogService.Open_FileOpenDialog -> NSOpenPanel, the system folder picker.
     func selectDestination() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: (archive as NSString).deletingLastPathComponent)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        destinationFolder = url.path
-        destinationFolderPath = url.path
+        guard let path = Ioc.default.getRequiredService(ICommonDialogService.self).openFileOpenDialog(
+            pickFoldersOnly: true, filters: [], defaultFolder: .desktopDirectory) else { return }
+        destinationFolder = path
+        destinationFolderPath = path
     }
 
     private func refreshEncodingOptions() {

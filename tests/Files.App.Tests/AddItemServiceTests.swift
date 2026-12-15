@@ -21,3 +21,12 @@ struct AddItemServiceTests {
         #expect(entries[1].template.map { URL(fileURLWithPath: $0).lastPathComponent } == "Report.docx")
     }
 }
+
+struct ConnectToServerTests {
+    @Test func serverAddressNeedsAFileSharingSchemeAndHost() {
+        #expect(WindowsDialogService.serverURL("smb://host/share") != nil)
+        #expect(WindowsDialogService.serverURL("afp://host") != nil)
+        #expect(WindowsDialogService.serverURL("http://host") == nil)
+        #expect(WindowsDialogService.serverURL("smb://") == nil)
+    }
+}

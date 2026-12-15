@@ -24,13 +24,17 @@ struct OpenInIDEAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.shellPage?.workingDirectory else { return }
         let ide = URL(fileURLWithPath: devTools.idePath)
-        if ide.pathExtension.lowercased() == "app" {
-            _ = try await NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: ide, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            let process = Process()
-            process.executableURL = ide
-            process.arguments = [path]
-            try process.run()
+        do {
+            if ide.pathExtension.lowercased() == "app" {
+                _ = try await NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: ide, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                let process = Process()
+                process.executableURL = ide
+                process.arguments = [path]
+                try process.run()
+            }
+        } catch {
+            await DynamicDialogFactory.showForIDEErrorDialog(devTools.ideName)
         }
     }
 }
