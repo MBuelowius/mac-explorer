@@ -32,14 +32,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // macOS: OnLaunched creates and activates the WinUI window -> the first window opens only when AppKit restored none.
-        guard !mainWindows.isEmpty else {
+        if mainWindows.isEmpty {
             newWindow(path: nil, restoreSession: true)
-            return
-        }
-        // A login relaunch leaves the app inactive, so no restored window becomes key: bind the one AppKit restored as main.
-        if let window = NSApp.mainWindow as? MainWindow ?? NSApp.orderedWindows.lazy.compactMap({ $0 as? MainWindow }).first {
+        } else if let window = NSApp.mainWindow as? MainWindow ?? NSApp.orderedWindows.lazy.compactMap({ $0 as? MainWindow }).first {
+            // A login relaunch leaves the app inactive, so no restored window becomes key: bind the one AppKit restored as main.
             bindContext(to: window)
         }
+        if let window = NSApp.mainWindow ?? mainWindows.values.first { FullDiskAccessHelper.requestIfNeeded(in: window) }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }

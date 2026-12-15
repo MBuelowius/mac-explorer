@@ -1577,3 +1577,8 @@
 "MacOS.ConnectToServerDescription" = "Enter an SMB, AFP, or NFS server address.";
 "MacOS.Connect" = "Connect";
 "MacOS.ShowOpenTerminal" = "Show option to open folders in Terminal";
+"MacOS.FullDiskAccessTitle" = "Full Disk Access";
+"MacOS.FullDiskAccessDescription" = "Refiles needs Full Disk Access to show the Trash and every folder on this Mac. Turn on Refiles in System Settings > Privacy & Security > Full Disk Access, then reopen Refiles.";
+"MacOS.FullDiskAccessGranted" = "Refiles can open the Trash and every folder on this Mac.";
+"MacOS.OpenSystemSettings" = "Open System Settings";
+"MacOS.NotNow" = "Not Now";

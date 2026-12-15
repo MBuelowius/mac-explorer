@@ -38,6 +38,12 @@ final class AdvancedPage: NSView {
             openOnStartupInfoBar?.isHidden = vm.canOpenOnWindowsStartup
         }
 
+        let fullDiskAccess = SettingsCard(header: "MacOS.FullDiskAccessTitle".getLocalizedResource(),
+                                          description: (FullDiskAccessHelper.isGranted ? "MacOS.FullDiskAccessGranted" : "MacOS.FullDiskAccessDescription").getLocalizedResource(),
+                                          icon: SettingsIcon.symbol("lock.open"))
+        fullDiskAccess.actionIconName = "arrow.up.forward.app"
+        fullDiskAccess.onClick = { FullDiskAccessHelper.openSystemSettings() }
+
         let openOnStartupGroup = SettingsPageLayout.stack([openOnStartupInfoBar, openOnStartup])
         openOnStartupGroup.spacing = 0
         let showFlattenOptions = "ShowFlattenOptions".getLocalizedResource()
@@ -47,6 +53,7 @@ final class AdvancedPage: NSView {
             importSettings,
             editSettingsFile,
             openOnStartupGroup,
+            fullDiskAccess,
             SettingsPageLayout.section("ExperimentalFeatureFlags".getLocalizedResource()),
             SettingsCard(header: showFlattenOptions, description: "ShowFlattenOptionsDescription".getLocalizedResource(),
                          icon: SettingsIcon.symbol("square.stack.3d.down.right"),
