@@ -59,9 +59,10 @@ final class WidgetContainerItem: NSView {
         super.init(frame: .zero)
 
         // macOS: WinUI Expander -> a header button with an SF Symbols chevron and a settings-backed content view.
+        // The title is a 13 pt semibold labelColor section header with the chevron after it, as in Finder's sidebar.
         let title = NSTextField(labelWithString: kind.title)
-        title.font = .systemFont(ofSize: 12, weight: .semibold)
-        title.textColor = App.brush("TextFillColorSecondaryBrush")
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.textColor = .labelColor
         title.setAccessibilityElement(false)
         title.lineBreakMode = .byTruncatingTail
         header.addSubview(title)
@@ -69,8 +70,8 @@ final class WidgetContainerItem: NSView {
         header.translatesAutoresizingMaskIntoConstraints = false
         title.translatesAutoresizingMaskIntoConstraints = false
         chevron.translatesAutoresizingMaskIntoConstraints = false
-        chevron.symbolConfiguration = .init(pointSize: 12, weight: .regular)
-        chevron.contentTintColor = App.brush("TextFillColorSecondaryBrush")
+        chevron.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        chevron.contentTintColor = .secondaryLabelColor
         chevron.setAccessibilityElement(false)
         header.invoke = { [weak self] in self?.toggleExpanded() }
         header.setAccessibilityRole(.disclosureTriangle)
@@ -82,11 +83,11 @@ final class WidgetContainerItem: NSView {
         var constraints = [
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            header.heightAnchor.constraint(equalToConstant: 32),
-            title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
-            title.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
+            header.heightAnchor.constraint(equalToConstant: 28),
+            title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 6),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            chevron.centerXAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            chevron.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 6),
+            chevron.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             chevron.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             widget.leadingAnchor.constraint(equalTo: leadingAnchor),
             widget.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -133,17 +134,18 @@ final class WidgetContainerItem: NSView {
         }
     }
 
-    // macOS: WinUI card buttons and pointer states -> an AppKit button with the Home theme brushes.
+    // macOS: WinUI card buttons and pointer states -> borderless items that show a system fill on hover and press,
+    // as Finder's icon view does, instead of resting on a card.
     final class Button: NSButton {
         var invoke: (() -> Void)?
         var openInNewTab: (() -> Void)?
         var itemMenu: (() -> NSMenu?)?
-        private let isCard: Bool
-        private var isHovered = false
+        /// Shown only while the pointer is over the item, as Finder shows secondary item controls.
+        var hoverOnlyView: NSView? { didSet { hoverOnlyView?.isHidden = !isHovered } }
+        private var isHovered = false { didSet { hoverOnlyView?.isHidden = !isHovered; needsDisplay = true } }
         private var tracking: NSTrackingArea?
 
-        init(label: String, isCard: Bool = false) {
-            self.isCard = isCard
+        init(label: String) {
             super.init(frame: .zero)
             title = ""
             isBordered = false
@@ -156,11 +158,12 @@ final class WidgetContainerItem: NSView {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-        static func icon(_ style: String, label: String, size: CGFloat = 14) -> Button {
+        static func icon(_ symbol: String, label: String, size: CGFloat = 13) -> Button {
             let button = Button(label: label)
-            let icon = ThemedIcon(style: style)
-            icon.iconSize = size
-            icon.foreground = App.brush("TextFillColorSecondaryBrush")
+            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+            icon.symbolConfiguration = .init(pointSize: size, weight: .regular)
+            icon.contentTintColor = .secondaryLabelColor
+            icon.setAccessibilityElement(false)
             button.fill(with: icon)
             button.toolTip = label
             return button
@@ -193,33 +196,29 @@ final class WidgetContainerItem: NSView {
             super.updateTrackingAreas()
         }
 
-        override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-        override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+        override func mouseEntered(with event: NSEvent) { isHovered = true }
+        override func mouseExited(with event: NSEvent) { isHovered = false }
         override func highlight(_ flag: Bool) { super.highlight(flag); needsDisplay = true }
 
         override func draw(_ dirtyRect: NSRect) {
-            if isCard { WidgetContainerItem.drawCard(in: bounds) }
             if isHighlighted || isHovered {
-                App.brush(isHighlighted ? "TabViewItemHeaderBackgroundPressed" : "TabViewItemHeaderBackgroundPointerOver").setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+                (isHighlighted ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
             }
             super.draw(dirtyRect)
         }
 
         override var focusRingMaskBounds: NSRect { bounds }
-        // macOS: the ring follows the card and hover shape instead of WinUI's focus visual inset inside it.
+        // macOS: the ring follows the hover shape instead of WinUI's focus visual inset inside it.
         override func drawFocusRingMask() {
-            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
     }
 
+    // macOS: WinUI's tertiary card fill and 1 px card stroke -> a stroke-free system fill, as AppKit groups content.
     static func drawCard(in bounds: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let shape = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush").setFill()
-        shape.fill()
-        App.brush("CardStrokeColorDefaultBrush").setStroke()
-        shape.stroke()
+        NSColor.quaternarySystemFill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
     }
 
     static func imageView(_ image: NSImage?, size: CGFloat) -> NSImageView {

@@ -3,7 +3,6 @@
 
 import AppKit
 import Combine
-import FilesAppControls
 
 @MainActor
 final class NetworkLocationsWidget: NSView {
@@ -18,12 +17,14 @@ final class NetworkLocationsWidget: NSView {
         self.viewModel = viewModel
         super.init(frame: .zero)
         info.boxType = .custom
-        info.cornerRadius = 4
-        info.borderColor = App.brush("CardStrokeColorDefaultBrush")
-        info.fillColor = App.brush("App.Theme.CardBackgroundFillColorTertiaryBrush")
+        // macOS: WinUI InfoBar card brushes -> a stroke-free system fill and the info.circle symbol.
+        info.cornerRadius = 8
+        info.borderColor = .clear
+        info.fillColor = .quaternarySystemFill
         info.contentViewMargins = .zero
 
-        let icon = ThemedIcon(style: "App.ThemedIcons.Info")
+        let icon = NSImageView(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
         let message = NSTextField(wrappingLabelWithString: "NoNetworkLocationsInfo".getLocalizedResource())
         let disable = NSButton(title: "Disable".getLocalizedResource(), target: self, action: #selector(disableWidget))
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -51,7 +52,7 @@ final class NetworkLocationsWidget: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     var optionsButton: WidgetContainerItem.Button {
-        let button = WidgetContainerItem.Button.icon("App.ThemedIcons.More", label: "MoreOptions".getLocalizedResource())
+        let button = WidgetContainerItem.Button.icon("ellipsis", label: "MoreOptions".getLocalizedResource())
         button.invoke = { [weak button, weak viewModel] in
             guard let button, let viewModel else { return }
             let menu = NSMenu()

@@ -27,7 +27,8 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
         table.usesAlternatingRowBackgroundColors = false
         table.selectionHighlightStyle = .none
         table.intercellSpacing = .zero
-        table.rowHeight = 32
+        // macOS: 24 pt rows, AppKit's list density, instead of WinUI's 32.
+        table.rowHeight = 24
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -42,7 +43,8 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
         table.setDraggingSourceOperationMask([.copy, .move, .link], forLocal: true)
 
         empty.alignment = .center
-        empty.font = .systemFont(ofSize: 14)
+        empty.font = .systemFont(ofSize: NSFont.systemFontSize)
+        empty.textColor = .secondaryLabelColor
         for view in [table, empty] as [NSView] {
             addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -159,8 +161,9 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         override func drawBackground(in dirtyRect: NSRect) {
             guard isPressed || isHovered || isSelected else { return }
-            App.brush(isPressed ? "TabViewItemHeaderBackgroundPressed" : "TabViewItemHeaderBackgroundPointerOver").setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+            // macOS: WinUI list pointer brushes -> the system fills Home's other items use.
+            (isPressed ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
     }
 
@@ -171,8 +174,8 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         init() {
             super.init(frame: .zero)
-            path.font = .systemFont(ofSize: 12)
-            path.textColor = App.brush("TextFillColorSecondaryBrush")
+            path.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            path.textColor = .secondaryLabelColor
             for label in [name, path] {
                 label.lineBreakMode = .byTruncatingTail
                 label.translatesAutoresizingMaskIntoConstraints = false
@@ -181,9 +184,9 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
             addSubview(name)
             addSubview(path)
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
                 icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-                name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 14),
+                name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
                 name.centerYAnchor.constraint(equalTo: centerYAnchor),
                 path.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 14),
                 path.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
