@@ -36,4 +36,14 @@ struct SidebarLayoutTests {
         sidebar.invoke(row: 0, event: nil)
         #expect(section.isExpanded)
     }
+
+    // NSOutlineView refuses collapseItem when shouldShowOutlineCellForItem returns false.
+    @Test func clickingAnExpandedSectionCollapsesIt() {
+        let section = Row("Pinned", children: [Row("Desktop")])
+        section.isExpanded = true
+        let sidebar = SidebarView(innerContent: NSView())
+        sidebar.menuItemsSource = [section]
+        sidebar.invoke(row: 0, event: nil)
+        #expect(!section.isExpanded)
+    }
 }

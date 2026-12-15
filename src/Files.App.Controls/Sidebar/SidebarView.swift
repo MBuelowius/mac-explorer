@@ -291,9 +291,6 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         return row
     }
 
-    // macOS: NSOutlineView's disclosure button sits off upstream's grid; SidebarItem draws the chevron in its own column.
-    public func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
-
     private func updateChevron(of item: any ISidebarItemModel) {
         let row = outline.row(forItem: item)
         guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarItem else { return }
@@ -491,6 +488,10 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
 private final class SidebarOutlineView: NSOutlineView {
     weak var sidebar: SidebarView?
+
+    // macOS: NSOutlineView's disclosure button sits off upstream's grid; SidebarItem draws the chevron in its own column.
+    // A zero frame hides it. shouldShowOutlineCellForItem false would also hide it, but then collapseItem is refused.
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
 
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         var frame = super.frameOfCell(atColumn: column, row: row)
