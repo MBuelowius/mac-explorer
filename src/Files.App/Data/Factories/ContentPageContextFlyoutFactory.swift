@@ -1,6 +1,8 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
+
 @MainActor
 enum ContentPageContextFlyoutFactory {
     static func items(for page: BaseShellPage, hasSelection: Bool, extended: Bool) -> [ContextMenuFlyoutItemViewModel] {
@@ -53,9 +55,12 @@ enum ContentPageContextFlyoutFactory {
         }
         var result: [ContextMenuFlyoutItemViewModel] = [
             .submenu("Layout".getLocalizedResource(), entries(layouts), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.IconLayout.Grid")),
-            .submenu("SortBy".getLocalizedResource(), entries(sort) + [.separator] + entries([.sortAscending, .sortDescending]),
-                     glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.Sorting")),
-            .submenu("GroupBy".getLocalizedResource(), group + [.separator] + entries([.groupAscending, .groupDescending]),
+            .submenu("SortBy".getLocalizedResource(), entries(sort) + [.separator, .action("MoreSortOptionsEllipsis".getLocalizedResource()) {
+                showOptionPicker(sortChoices, isGroup: false, in: page.window)
+            }, .separator] + entries([.sortAscending, .sortDescending]), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.Sorting")),
+            .submenu("GroupBy".getLocalizedResource(), group + [.separator, .action("MoreGroupsEllipsis".getLocalizedResource()) {
+                showOptionPicker(groupChoices, isGroup: true, in: page.window)
+            }, .separator] + entries([.groupAscending, .groupDescending]),
                      glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.Grouping")),
             .command(commands[.refreshItems]),
             .separator,
@@ -66,5 +71,50 @@ enum ContentPageContextFlyoutFactory {
         if settings.showOpenTerminal { result += entries([.openTerminal]) }
         if extended { result += entries([.copyPath, .copyPathWithQuotes]) }
         return result
+    }
+
+    // Every built-in option with the column that decides its group in the picker, as upstream's PropertyId does.
+    private static let sortChoices: [(CommandCodes, column: String, label: String?)] = [
+        (.sortByName, DetailsLayoutColumnIds.name, nil), (.sortByDateModified, DetailsLayoutColumnIds.dateModified, nil),
+        (.sortByDateCreated, DetailsLayoutColumnIds.dateCreated, nil), (.sortByType, DetailsLayoutColumnIds.itemType, nil),
+        (.sortBySize, DetailsLayoutColumnIds.size, nil), (.sortBySyncStatus, DetailsLayoutColumnIds.status, nil),
+        (.sortByTag, DetailsLayoutColumnIds.tag, nil), (.sortByPath, DetailsLayoutColumnIds.path, nil),
+        (.sortByOriginalFolder, DetailsLayoutColumnIds.originalPath, nil), (.sortByDateDeleted, DetailsLayoutColumnIds.dateDeleted, nil)
+    ]
+    private static let groupChoices: [(CommandCodes, column: String, label: String?)] = [
+        (.groupByNone, "", "None"), (.groupByName, DetailsLayoutColumnIds.name, nil),
+        (.groupByDateModifiedDay, DetailsLayoutColumnIds.dateModified, "DayUpdated"),
+        (.groupByDateModifiedMonth, DetailsLayoutColumnIds.dateModified, "MonthUpdated"),
+        (.groupByDateModifiedYear, DetailsLayoutColumnIds.dateModified, "YearUpdated"),
+        (.groupByType, DetailsLayoutColumnIds.itemType, nil), (.groupBySize, DetailsLayoutColumnIds.size, nil),
+        (.groupBySyncStatus, DetailsLayoutColumnIds.status, nil), (.groupByTag, DetailsLayoutColumnIds.tag, nil),
+        (.groupByFolderPath, DetailsLayoutColumnIds.path, nil), (.groupByOriginalFolder, DetailsLayoutColumnIds.originalPath, nil),
+        (.groupByDateDeletedDay, DetailsLayoutColumnIds.dateDeleted, "DayDeleted"),
+        (.groupByDateDeletedMonth, DetailsLayoutColumnIds.dateDeleted, "MonthDeleted"),
+        (.groupByDateDeletedYear, DetailsLayoutColumnIds.dateDeleted, "YearDeleted")
+    ]
+
+    // macOS: upstream adds "More sort options…" only when Windows property columns or built-ins outside the folder's list
+    // are left out of the menu. The port lists every built-in and has no property columns, so that condition would hide
+    // the searchable picker everywhere; the entry is always shown and the picker lists every option, as upstream's does.
+    private static func showOptionPicker(_ options: [(CommandCodes, column: String, label: String?)], isGroup: Bool, in window: NSWindow?) {
+        let commands = Ioc.default.getRequiredService(IModifiableCommandManager.self)
+        let choices = options.compactMap { code, column, label -> (LayoutPropertyChoice, any IRichCommand)? in
+            let command = commands[code]
+            guard command.isExecutable else { return nil }
+            return (LayoutPropertyChoice(displayName: label?.getLocalizedResource() ?? command.label, builtInOption: nil,
+                                         propertyId: column, columnId: column), command)
+        }
+        let none = choices.first { $0.1.code == .groupByNone }?.0
+        let picker = LayoutPropertyPickerViewModel(
+            title: (isGroup ? "ChooseGrouping" : "ChooseSorting").getLocalizedResource(),
+            description: (isGroup ? "ChooseGroupingDescription" : "ChooseSortingDescription").getLocalizedResource(),
+            searchPlaceholder: (isGroup ? "SearchGroupingCategories" : "SearchSortingCategories").getLocalizedResource(),
+            choices: choices.map(\.0).filter { $0 !== none }, selectedChoice: choices.first { $0.1.isOn }?.0, firstChoice: none)
+        picker.selected = { choice in
+            guard let command = choices.first(where: { $0.0 === choice })?.1 else { return }
+            App.execute(command, in: window)
+        }
+        ColumnCustomizationWindow.show(picker)
     }
 }

@@ -37,6 +37,12 @@ enum ContextFlyoutModelToElementHelper {
                 if needsSeparator && !tags.isEmpty { menu.addItem(.separator()); needsSeparator = false }
                 tags.forEach(menu.addItem)
                 continue
+            case let .action(title, handler):
+                let action = MenuAction(handler)
+                item = NSMenuItem(title: title, action: #selector(MenuAction.invoke), keyEquivalent: "")
+                item.target = action
+                // The menu item keeps its target only weakly.
+                item.representedObject = action
             case let .submenu(title, items, glyph):
                 let submenu = self.menu(items, target: target)
                 guard submenu.numberOfItems > 0 else { continue }
@@ -59,5 +65,11 @@ enum ContextFlyoutModelToElementHelper {
         item.state = command.isToggle && command.isOn ? .on : .off
         item.setVisibleImage(command.glyph.menuImage(appearance: target.effectiveAppearance))
         return item
+    }
+
+    private final class MenuAction: NSObject {
+        let handler: () -> Void
+        init(_ handler: @escaping () -> Void) { self.handler = handler }
+        @objc func invoke() { handler() }
     }
 }
