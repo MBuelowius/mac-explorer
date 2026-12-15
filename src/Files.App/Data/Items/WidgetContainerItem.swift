@@ -158,6 +158,7 @@ final class WidgetContainerItem: NSView {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+        // macOS: Fluent glyphs in secondary text colour -> SF Symbols in secondaryLabelColor.
         static func icon(_ symbol: String, label: String, size: CGFloat = 13) -> Button {
             let button = Button(label: label)
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())

@@ -41,6 +41,7 @@ final class DrivesWidget: NSView {
 
         let image = WidgetContainerItem.imageView(item.thumbnail, size: 32)
         let title = NSTextField(labelWithString: drive.text)
+        // macOS: 13 and 11 pt, the AppKit text sizes, instead of WinUI's 14 and 12.
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
         title.setAccessibilityElement(false)

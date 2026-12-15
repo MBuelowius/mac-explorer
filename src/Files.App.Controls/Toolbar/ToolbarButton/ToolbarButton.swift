@@ -233,27 +233,25 @@ public class ToolbarButton: NSButton {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let appearance = effectiveAppearance
         let checked = isToggleStyle && state != .off
         let pressed = isEnabled && isHighlighted
         let hovered = isEnabled && pointerOver
         // macOS: WinUI's hover border and the checked state's double accent border -> a flat fill, as AppKit toolbar
-        // buttons draw; the accent foreground and filled icon carry the checked state.
+        // buttons draw; the accent foreground and filled icon carry the checked state. WinUI's hex brushes -> system
+        // fills and label colours, which follow Increase Contrast on their own.
         if hovered || pressed || checked {
-            // A checked button rests on a neutral fill: the pointer-over brush is the accent under Increase Contrast.
-            let checkedFill = appearance.filesColor(0x09000000, 0x0FFFFFFF, contrast: .separatorColor)
-            (pressed ? appearance.filesPressed : checked ? checkedFill : appearance.filesPointerOver).setFill()
+            (pressed ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
             buttonPath(in: bounds).fill()
         }
 
-        let foreground = if !isEnabled {
-            appearance.filesColor(0x5C000000, 0x5DFFFFFF, contrast: .disabledControlTextColor)
+        let foreground: NSColor = if !isEnabled {
+            .tertiaryLabelColor
         } else if checked || isAccented {
-            NSColor.controlAccentColor
+            .controlAccentColor
         } else if pressed {
-            appearance.filesColor(0x9E000000, 0xC5FFFFFF, contrast: .labelColor)
+            .secondaryLabelColor
         } else {
-            appearance.filesColor(0xE4000000, 0xFFFFFFFF, contrast: .labelColor)
+            .labelColor
         }
         // macOS: SF Symbols draw hierarchically in the state's foreground, as AppKit toolbar items do.
         if usesMappedSymbol { symbolView.symbolConfiguration = .init(hierarchicalColor: foreground) }

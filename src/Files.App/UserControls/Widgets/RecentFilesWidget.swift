@@ -180,6 +180,7 @@ final class RecentFilesWidget: NSView, NSTableViewDataSource, NSTableViewDelegat
                 label.lineBreakMode = .byTruncatingTail
                 label.translatesAutoresizingMaskIntoConstraints = false
             }
+            // macOS: 6 pt insets and icon gap, AppKit's list spacing, instead of WinUI's 12 and 14.
             addSubview(icon)
             addSubview(name)
             addSubview(path)

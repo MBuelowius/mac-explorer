@@ -124,8 +124,8 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    // macOS: 36 pt, the visible height of the macOS 26 toolbar search field, instead of WinUI's 38.
-    public override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 36) }
+    // 38 pt matches both WinUI's omnibar and the macOS 26 toolbar search field, measured in Finder.
+    public override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 38) }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

@@ -40,6 +40,7 @@ final class FileTagsWidget: NSView {
             icon.iconColorType = .custom
             icon.color = container.color
             let name = NSTextField(labelWithString: container.name)
+            // macOS: 13 pt, the AppKit text size, instead of WinUI's 14.
             name.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
             name.lineBreakMode = .byTruncatingTail
             name.setAccessibilityElement(false)
