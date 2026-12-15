@@ -78,10 +78,12 @@ public enum FileExtensionHelpers {
         hasExtension(path, ".bat")
     }
 
+    // macOS: adds the bzip2 and xz tarballs and streams that bsdtar extracts, common on Unix systems.
     public static func isZipFile(_ path: String?) -> Bool {
         hasExtension(
             path, ".zip", ".msix", ".appx", ".msixbundle", ".appxbundle", ".7z", ".rar",
-            ".tar", ".mcpack", ".mcworld", ".mrpack", ".jar", ".gz", ".lzh"
+            ".tar", ".mcpack", ".mcworld", ".mrpack", ".jar", ".gz", ".lzh",
+            ".tgz", ".bz2", ".tbz", ".tbz2", ".xz", ".txz"
         )
     }
 

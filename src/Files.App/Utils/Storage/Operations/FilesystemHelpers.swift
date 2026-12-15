@@ -2,28 +2,62 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesShared
 
 // macOS: one shared instance instead of one per shell page; the page is passed per call.
 @MainActor
 final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, TransferHelpers {
     private let trash: any IStorageTrashBinService
     private let pasteboard: NSPasteboard
+    private let ioc: Ioc
 
-    init(trash: any IStorageTrashBinService, pasteboard: NSPasteboard = .general) {
+    init(trash: any IStorageTrashBinService, pasteboard: NSPasteboard = .general, ioc: Ioc = .default) {
         self.trash = trash
         self.pasteboard = pasteboard
+        self.ioc = ioc
     }
+
+    // macOS: Windows' reserved characters and device names -> what APFS and HFS+ refuse: "/" and NUL in a name,
+    // "." and "..", and names longer than 255 bytes.
+    static let restrictedCharacters: Set<Character> = ["/", "\0"]
+
+    static func isValidForFilename(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !containsRestrictedCharacters(name)
+            && name != "." && name != ".." && name.utf8.count <= 255
+    }
+
+    static func containsRestrictedCharacters(_ input: String) -> Bool { input.contains(where: restrictedCharacters.contains) }
+
+    static func filterRestrictedCharacters(_ input: String) -> String { input.filter { !restrictedCharacters.contains($0) } }
+
+    private var dialogService: (any IDialogService)? { ioc.getService(IDialogService.self) }
 
     func deleteItemsAsync(_ paths: [String], confirmationPolicy: DeleteConfirmationPolicies,
                           permanently: Bool, in page: any IShellPage) async throws {
         guard let first = paths.first else { return }
         let deleteFromRecycleBin = paths.contains { trash.isUnderTrashBin($0) }
         let canBeSentToBin = deleteFromRecycleBin ? false : await trash.canGoTrashBin(first)
-        let permanently = permanently || !canBeSentToBin
-        if confirmationPolicy == .always || confirmationPolicy == .permanentOnly && permanently {
-            guard await confirmDelete(paths.count, permanently: permanently, in: page) else { return }
+        var permanently = permanently
+        if confirmationPolicy == .always || confirmationPolicy == .permanentOnly && (permanently || !canBeSentToBin) {
+            let incomingItems = paths.map { path in
+                // Items in the bin show their original names
+                FileSystemDialogDefaultItemViewModel(
+                    sourcePath: path, displayName: trash.originalPath(for: URL(fileURLWithPath: path)).map { ($0 as NSString).lastPathComponent })
+            }
+            let dialogViewModel = FileSystemDialogViewModel.getDialogViewModel(
+                FileSystemDialogMode(isInDeleteMode: true), deleteOption: (canBeSentToBin ? permanently : true, canBeSentToBin),
+                .delete, incomingItems, [])
+            guard let dialogService, await dialogService.showDialogAsync(dialogViewModel) == .primary else { return }
+            permanently = dialogViewModel.deletePermanently
+        } else {
+            permanently = permanently || !canBeSentToBin
         }
-        try await deleteItemsAsync(paths, permanently: permanently)
+        do {
+            try await deleteItemsAsync(paths, permanently: permanently)
+        } catch where permanently && Self.isAccessDenied(error) {
+            guard await requestAdminOperation() else { return }
+            try await FilesystemOperations.runElevatedAsync(.delete, paths.map { [$0] })
+        }
     }
 
     // macOS: SHFileOperation recycle -> the trash service, which records each item's origin for Restore.
@@ -48,20 +82,158 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         let source = urls.map(\.path)
         let targets = source.map { (destination as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) }
         if pasteboard.data(forType: BaseTransferItemAction.cutType) != nil {
-            _ = try await FilesystemOperations.moveItemsAsync(source, targets)
+            guard try await moveItemsAsync(source, targets) != .cancelled else { return }
             pasteboard.clearContents()
         } else {
-            _ = try await FilesystemOperations.copyItemsAsync(source, targets)
+            try await copyItemsAsync(source, targets)
         }
     }
 
-    // ponytail: no name dialog yet; the item is created with the default name.
-    // CreateItemDialog comes with the dialogs milestone.
-    func createFileFromDialogResultTypeAsync(_ type: AddItemDialogItemType, in page: any IShellPage) async throws {
-        guard let directory = page.workingDirectory, type == .folder || type == .file else { return }
-        let name = (type == .folder ? "NewFolder" : "NewFile").getLocalizedResource()
-        let created = try await FilesystemOperations.createAsync(
-            (directory as NSString).appendingPathComponent(name), type == .folder ? .directory : .file)
+    @discardableResult
+    func copyItemsAsync(_ source: [String], _ destination: [String], showDialog: Bool = false) async throws -> ReturnResult {
+        try await transferItemsAsync(.copy, source, destination, showDialog: showDialog)
+    }
+
+    @discardableResult
+    func moveItemsAsync(_ source: [String], _ destination: [String], showDialog: Bool = false) async throws -> ReturnResult {
+        try await transferItemsAsync(.move, source, destination, showDialog: showDialog)
+    }
+
+    private func transferItemsAsync(_ operationType: FilesystemOperationType, _ source: [String], _ destination: [String],
+                                    showDialog: Bool) async throws -> ReturnResult {
+        var collisions = source.map { _ in FileNameConflictResolveOptionType.generateNewName }
+        var itemsResult: [any IFileSystemDialogConflictItemViewModel] = []
+        if let dialogService, let settings = ioc.getService(IGeneralSettingsService.self) {
+            let result = await Self.getCollisions(operationType, source, destination, forceDialog: showDialog, settings: settings) {
+                await dialogService.showDialogAsync($0)
+            }
+            guard !result.cancelOperation else { return .cancelled }
+            (collisions, itemsResult) = (result.collisions, result.itemsResult)
+        }
+        // A custom name chosen in the dialog changes the item's destination.
+        let destination = zip(source, destination).map { source, destination in
+            itemsResult.first { $0.sourcePath == source }?.destinationPath ?? destination
+        }
+        let tooLarge = await Self.itemsTooLargeForDestination(source, destination)
+        for index in source.indices where tooLarge.contains(source[index]) { collisions[index] = .skip }
+        let move = operationType == .move
+        for index in source.indices where collisions[index] != .skip {
+            do {
+                _ = move ? try await FilesystemOperations.moveItemsAsync([source[index]], [destination[index]], [collisions[index]])
+                    : try await FilesystemOperations.copyItemsAsync([source[index]], [destination[index]], [collisions[index]])
+            } catch where Self.isAccessDenied(error) {
+                guard await requestAdminOperation() else { return .cancelled }
+                let remaining = source.indices.filter { $0 >= index && collisions[$0] != .skip }.map { i in
+                    let target = collisions[i] == .replaceExisting ? destination[i] : FilesystemOperations.getIncrementalName(destination[i])
+                    return [source[i], target, collisions[i] == .replaceExisting ? "1" : "0"]
+                }
+                try await FilesystemOperations.runElevatedAsync(move ? .move : .copy, remaining)
+                break
+            }
+        }
+        if !tooLarge.isEmpty, let dialogService {
+            _ = await dialogService.showDialogAsync(FileTooLargeDialogViewModel(tooLarge))
+        }
+        return .success
+    }
+
+    // Returns one option per source item: Skip for items left out, the chosen option for conflicts, and
+    // GenerateNewName for items copied onto themselves.
+    static func getCollisions(
+        _ operationType: FilesystemOperationType, _ source: [String], _ destination: [String], forceDialog: Bool,
+        settings: any IGeneralSettingsService, showDialog: (FileSystemDialogViewModel) async -> DialogResult
+    ) async -> (collisions: [FileNameConflictResolveOptionType], cancelOperation: Bool, itemsResult: [any IFileSystemDialogConflictItemViewModel]) {
+        var nonConflictingItems: [BaseFileSystemDialogItemViewModel] = []
+        var conflictingItems: [BaseFileSystemDialogItemViewModel] = []
+        var collisions: [String: FileNameConflictResolveOptionType] = [:]
+        for (source, destination) in zip(source, destination) {
+            let incomingItem = FileSystemDialogConflictItemViewModel(sourcePath: source, destinationPath: destination)
+            collisions[source] = .generateNewName
+            // Assume GenerateNewName when source and destination are the same
+            if source != destination, FilesystemOperations.exists(destination) {
+                incomingItem.conflictResolveOption = .generateNewName
+                conflictingItems.append(incomingItem)
+            } else {
+                nonConflictingItems.append(incomingItem)
+            }
+        }
+        var itemsResult: [any IFileSystemDialogConflictItemViewModel] = []
+        let mustResolveConflicts = !conflictingItems.isEmpty
+        if mustResolveConflicts || forceDialog {
+            let dialogViewModel = FileSystemDialogViewModel.getDialogViewModel(
+                FileSystemDialogMode(conflictsExist: mustResolveConflicts), deleteOption: (false, false), operationType,
+                nonConflictingItems, conflictingItems, generalSettings: settings)
+            let result = await showDialog(dialogViewModel)
+            itemsResult = dialogViewModel.getItemsResult()
+            // If there were conflicts, result buttons are different
+            if mustResolveConflicts, result != .primary { return ([], true, itemsResult) }
+            collisions = [:]
+            for item in itemsResult {
+                if let path = item.sourcePath, collisions[path] == nil { collisions[path] = item.conflictResolveOption }
+            }
+        }
+        return (source.map { collisions[$0] ?? .skip }, false, itemsResult)
+    }
+
+    // macOS: the copy engine's FileTooLarge result -> a check before copying: FAT volumes hold no file of 4 GiB or more.
+    @concurrent static func itemsTooLargeForDestination(_ source: [String], _ destination: [String]) async -> [String] {
+        let limit: Int64 = 4 * 1024 * 1024 * 1024
+        return zip(source, destination).compactMap { source, destination in
+            let folder = URL(fileURLWithPath: (destination as NSString).deletingLastPathComponent)
+            guard (try? folder.resourceValues(forKeys: [.volumeTypeNameKey]))?.volumeTypeName == "msdos" else { return nil }
+            let url = URL(fileURLWithPath: source)
+            let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]).map { Array($0) } ?? []
+            let tooLarge = ([url] + files.compactMap { $0 as? URL }).contains {
+                Int64((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) >= limit
+            }
+            return tooLarge ? source : nil
+        }
+    }
+
+    static func isAccessDenied(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(error.code) { return true }
+        let posix = error.userInfo[NSUnderlyingErrorKey] as? NSError ?? error
+        return posix.domain == NSPOSIXErrorDomain && [EACCES, EPERM].contains(Int32(posix.code))
+    }
+
+    private func requestAdminOperation() async -> Bool {
+        await dialogService?.showDialogAsync(ElevateConfirmDialogViewModel()) == .primary
+    }
+
+    func createFileFromDialogResultTypeAsync(_ itemType: AddItemDialogItemType, _ itemInfo: ShellNewEntry?,
+                                             in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory, itemType == .folder || itemType == .file else { return }
+        // Skip rename dialog when ShellNewEntry has a Command
+        var userInput: String?
+        if itemType != .file || itemInfo?.command == nil {
+            let dialog = DynamicDialogFactory.getForCreateItemDialog(
+                (itemType == .folder ? "Folder" : "File").getLocalizedResource().lowercased(), itemInfo?.name)
+            _ = await dialog.showAsync()
+            guard dialog.viewModel.dynamicResult == .primary else { return }
+            userInput = (dialog.viewModel.additionalData as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        }
+        let created: String
+        do {
+            if itemType == .folder {
+                created = try await FilesystemOperations.createAsync(
+                    (currentPath as NSString).appendingPathComponent(userInput ?? "NewFolder".getLocalizedResource()), .directory)
+            } else {
+                let name = (userInput ?? itemInfo?.name ?? "NewFile".getLocalizedResource()) + (itemInfo?.extension ?? "")
+                let path = (currentPath as NSString).appendingPathComponent(name)
+                if let template = itemInfo?.template {
+                    created = FilesystemOperations.getIncrementalName(path)
+                    try FileManager.default.copyItem(atPath: template, toPath: created)
+                } else {
+                    created = try await FilesystemOperations.createAsync(path, .file)
+                }
+            }
+        } catch where Self.isAccessDenied(error) {
+            _ = await DialogDisplayHelper.showDialogAsync("AccessDenied".getLocalizedResource(),
+                                                          "AccessDeniedCreateDialogText".getLocalizedResource())
+            return
+        }
+        // macOS: upstream adds the item to Windows recent items; the port's recents come from Spotlight use dates.
         await selectNewItem(created, in: page)
     }
 
@@ -70,8 +242,7 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         let source = try items.map { try $0.getRequiredPath() }
         let folder = try await FilesystemOperations.createAsync(
             (directory as NSString).appendingPathComponent("NewFolder".getLocalizedResource()), .directory)
-        _ = try await FilesystemOperations.moveItemsAsync(
-            source, source.map { (folder as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) })
+        try await moveItemsAsync(source, source.map { (folder as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) })
         await selectNewItem(folder, in: page)
     }
 
@@ -79,16 +250,54 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         await page.refreshClick()
         await page.selectItem(path)
     }
+}
 
-    // ponytail: a plain NSAlert; upstream's FileSystemDialog (item list, permanent toggle) comes with the dialogs milestone.
-    private func confirmDelete(_ count: Int, permanently: Bool, in page: any IShellPage) async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "DeleteItemsDialogTitle".getLocalizedFormatResource(count)
-        alert.informativeText = "DeleteItemsDialogSubtitle".getLocalizedFormatResource(count)
-        alert.addButton(withTitle: (permanently ? "DeletePermanently" : "Delete").getLocalizedResource())
-        alert.addButton(withTitle: "Cancel".getLocalizedResource())
-        alert.buttons[0].hasDestructiveAction = permanently
-        guard let window = (page as? NSView)?.window else { return alert.runModal() == .alertFirstButtonReturn }
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+extension FilesystemHelpers: UIFilesystemShortcutHelpers {
+    func createShortcutAsync(_ items: [ListedItem], in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory else { return }
+        for selectedItem in items {
+            guard let target = selectedItem.itemPath else { continue }
+            await createLink(currentPath, Self.getShortcutNamingPreference(selectedItem.name), target)
+        }
+        await page.refreshClick()
+    }
+
+    func createShortcutFromDialogAsync(in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory, let dialogService else { return }
+        let viewModel = CreateShortcutDialogViewModel(currentPath)
+        guard await dialogService.showDialogAsync(viewModel) == .primary else { return }
+        if !viewModel.shortcutCreatedSuccessfully {
+            _ = await handleShortcutCannotBeCreated(viewModel.shortcutCompleteName, viewModel.fullPath)
+        }
+        await page.refreshClick()
+    }
+
+    func pasteItemAsShortcutAsync(_ path: String, in page: any IShellPage) async throws {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        for url in urls {
+            await createLink(path, Self.getShortcutNamingPreference(url.lastPathComponent), url.path)
+        }
+        await page.refreshClick()
+    }
+
+    // macOS: the Explorer NamingTemplates registry value -> upstream's default template, without ".lnk".
+    static func getShortcutNamingPreference(_ itemName: String?) -> String {
+        "ShortcutCreateNewSuffix".getLocalizedFormatResource(itemName ?? "")
+    }
+
+    private func createLink(_ directory: String, _ fileName: String, _ target: String) async {
+        let filePath = FilesystemOperations.getIncrementalName((directory as NSString).appendingPathComponent(fileName))
+        if !FilesystemOperations.createOrUpdateLink(filePath, target) {
+            _ = await handleShortcutCannotBeCreated(fileName, target)
+        }
+    }
+
+    func handleShortcutCannotBeCreated(_ shortcutName: String, _ destinationPath: String?) async -> Bool {
+        guard await DialogDisplayHelper.showDialogAsync(
+            "CannotCreateShortcutDialogTitle".getLocalizedResource(), "CannotCreateShortcutDialogMessage".getLocalizedResource(),
+            primaryText: "Create".getLocalizedResource(), secondaryText: "Cancel".getLocalizedResource()) else { return false }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].path
+        let shortcutPath = FilesystemOperations.getIncrementalName((desktop as NSString).appendingPathComponent(shortcutName))
+        return FilesystemOperations.createOrUpdateLink(shortcutPath, destinationPath ?? "")
     }
 }

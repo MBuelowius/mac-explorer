@@ -10,5 +10,7 @@ final class DecompressArchiveHereSmartAction: BaseDecompressArchiveAction {
 
     override var hotKey: HotKey { HotKey(.e, .ctrlShift) }
 
-    override var destination: ArchiveExtractionDestination { .smart }
+    override func executeAsync(_ parameter: Any?) async throws {
+        await decompressArchiveHereAsync(smart: true)
+    }
 }

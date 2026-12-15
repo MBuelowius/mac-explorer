@@ -48,27 +48,7 @@ final class NetworkLocationsWidgetViewModel: BaseWidgetViewModel {
 
     func connectToServer() {
         activatePane()
-        guard let window = shell?.window else { return }
-        // macOS: Map network drive -> a server address sheet whose SMB, AFP and NFS URLs open through NSWorkspace.
-        let alert = NSAlert()
-        alert.messageText = "MacOS.ConnectToServer".getLocalizedResource()
-        alert.informativeText = "MacOS.ConnectToServerDescription".getLocalizedResource()
-        let address = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        address.placeholderString = "smb://server/share"
-        address.setAccessibilityLabel("Address".getLocalizedResource())
-        alert.accessoryView = address
-        alert.window.initialFirstResponder = address
-        alert.addButton(withTitle: "MacOS.Connect".getLocalizedResource())
-        alert.addButton(withTitle: "Cancel".getLocalizedResource())
-        alert.beginSheetModal(for: window) { [weak self] choice in
-            guard choice == .alertFirstButtonReturn else { return }
-            let input = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = URL(string: input), let scheme = url.scheme?.lowercased(),
-                  ["smb", "afp", "nfs"].contains(scheme), let host = url.host, !host.isEmpty else {
-                self?.showError(CocoaError(.fileReadUnsupportedScheme))
-                return
-            }
-            if !NSWorkspace.shared.open(url) { self?.showError(CocoaError(.featureUnsupported)) }
-        }
+        // macOS: Map network drive -> ICommonDialogService's server address sheet, which mounts the share.
+        Task { _ = await Ioc.default.getService(ICommonDialogService.self)?.openNetworkConnectionDialog() }
     }
 }

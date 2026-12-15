@@ -8,5 +8,7 @@ final class DecompressArchiveHereAction: BaseDecompressArchiveAction {
 
     override var accessKey: String { "H" }
 
-    override var destination: ArchiveExtractionDestination { .here }
+    override func executeAsync(_ parameter: Any?) async throws {
+        await decompressArchiveHereAsync()
+    }
 }

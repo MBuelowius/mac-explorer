@@ -1596,3 +1596,9 @@
 "MacOS.FullDiskAccessGranted" = "Refiles can open the Trash and every folder on this Mac.";
 "MacOS.OpenSystemSettings" = "Open System Settings";
 "MacOS.NotNow" = "Not Now";
+"MacOS.AddItemDialogOpenTemplatesFolder" = "Open templates folder";
+"MacOS.CreateSymbolicLink" = "Create a symbolic link instead of an alias";
+"MacOS.ReleaseNotesOpenOnGitHub" = "Open releases on GitHub";
+"MacOS.ReleaseNotesLoading" = "Loading release notes…";
+"MacOS.ReleaseNotesUnavailable" = "Release notes could not be loaded.";
+"MacOS.ReleaseNotesNone" = "No release notes have been published yet.";
