@@ -173,9 +173,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         return item
     }
 
+    // macOS: AppKit keeps a submenu's parent enabled; this one greys out when none of its commands can run.
+    private final class CommandSubmenuItem: NSMenuItem {
+        override var isEnabled: Bool {
+            get {
+                // AppKit reads menu state on the main thread only.
+                nonisolated(unsafe) let items = submenu?.items ?? []
+                return MainActor.assumeIsolated {
+                    items.contains {
+                        ($0.representedObject as? MenuCommand)?.command.isExecutable == true || ($0 as? CommandSubmenuItem)?.isEnabled == true
+                    }
+                }
+            }
+            set {}
+        }
+    }
+
     private static func submenuItem(_ resource: String, glyph: String? = nil, _ codes: [CommandCodes], ioc: Ioc) -> NSMenuItem {
         let title = resource.getLocalizedResource()
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = CommandSubmenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = commandMenu(codes, title: title, ioc: ioc)
         item.image = glyph.flatMap { RichGlyph(themedIconStyle: "App.ThemedIcons.\($0)").menuImage() }
         return item

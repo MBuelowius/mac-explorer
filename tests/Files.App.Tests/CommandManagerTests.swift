@@ -174,7 +174,10 @@ struct CommandManagerTests {
                 if let submenu = item.submenu { walk(submenu) }
             }
         }
-        walk(App.makeMenuBar(ioc: ioc).bar)
+        let bar = App.makeMenuBar(ioc: ioc).bar
+        walk(bar)
+        // No window, so nothing in Go > Git can run and its parent greys out.
+        #expect(bar.item(withTitle: "Go")?.submenu?.item(withTitle: "Git")?.isEnabled == false)
 
         // Variants bound to the right-clicked Home, sidebar, shelf or tab item; Close all tabs, which Close Window covers;
         // the New item dialog, whose choices File > New lists; and Toggle full screen, which AppKit's Enter Full Screen replaces.
