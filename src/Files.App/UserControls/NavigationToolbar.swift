@@ -199,6 +199,8 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         if !omnibar.isFocused { omnibar.currentSelectedMode = pathMode }
     }
 
+    func showStatusCenter() { statusCenter.showFlyout(fallbackAnchor: self) }
+
     func editPath(initialText: String?) {
         omnibar.currentSelectedMode = pathMode
         let location = viewModel.pathControlDisplayText

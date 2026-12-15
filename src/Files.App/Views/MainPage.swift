@@ -290,6 +290,8 @@ final class MainPage: NSView, NSMenuDelegate {
         loadPaneChanged()
     }
 
+    func showStatusCenter() { navToolbar.showStatusCenter() }
+
     func toggleMediaPlayback() -> Bool { infoPane.viewModel.toggleMediaPlayback() }
 
     private func updateBackgroundImage() {

@@ -63,7 +63,7 @@ enum AppLifecycleHelper {
         ioc.register(IDialogService.self, factory: { DialogService() })
         ioc.register(ICommonDialogService.self, factory: { WindowsDialogService() })
         ioc.register(IAddItemService.self, factory: { AddItemService() })
-        ioc.register(IStorageArchiveService.self, factory: { StorageArchiveService(filesystemHelpers: filesystemHelpers) })
+        ioc.register(IStorageArchiveService.self, factory: { StorageArchiveService(filesystemHelpers: filesystemHelpers, statusCenter: statusCenter) })
         let git = LibGit2Service(statusCenter: statusCenter)
         ioc.register(IVersionControlService.self, git)
         ioc.register(GitHelpers.self, git)

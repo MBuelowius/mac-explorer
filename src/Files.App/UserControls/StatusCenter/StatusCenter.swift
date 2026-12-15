@@ -359,13 +359,16 @@ final class ShowStatusCenterButton: NSObject, NSPopoverDelegate {
         badgeIcon.contentTintColor = state == 3 ? .systemRed : .systemGreen
     }
 
-    private func showFlyout() {
+    func showFlyout(fallbackAnchor: NSView? = nil) {
+        guard popover?.isShown != true else { return }
+        guard let anchor = button.isHiddenOrHasHiddenAncestor ? fallbackAnchor : button, anchor.window != nil else { return }
+        let rect = anchor === button ? anchor.bounds : NSRect(x: anchor.bounds.maxX - 36, y: 0, width: 36, height: anchor.bounds.height)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = NSViewController()
         popover.contentViewController?.view = StatusCenter(viewModel: viewModel)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: button.isFlipped ? .maxY : .minY)
+        popover.show(relativeTo: rect, of: anchor, preferredEdge: anchor.isFlipped ? .maxY : .minY)
         self.popover = popover
         viewModel.onStatusCenterFlyoutOpened()
     }

@@ -9,13 +9,14 @@ import Testing
 struct StorageArchiveServiceTests {
     let root: String
     let service: StorageArchiveService
+    let statusCenter = StatusCenterViewModel()
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appending(component: "mx-archive-\(UUID().uuidString)").path
         // An Ioc without a dialog service keeps both items on a name conflict.
         service = StorageArchiveService(filesystemHelpers: FilesystemHelpers(
             trash: StorageTrashBinService(directory: URL(fileURLWithPath: root).appending(component: "settings")), ioc: Ioc()),
-            reportFailure: { _, _ in })
+            statusCenter: statusCenter, reportFailure: { _, _ in })
         for folder in ["src/sub", "src/empty", "out"] {
             try FileManager.default.createDirectory(atPath: path(folder), withIntermediateDirectories: true)
         }
@@ -40,6 +41,9 @@ struct StorageArchiveServiceTests {
         #expect(await service.decompressAsync(model.archivePath, path("out"), password: "", encoding: nil))
         #expect(try String(contentsOfFile: path("out/sub/b.txt"), encoding: .utf8) == "b")
         #expect(FileManager.default.fileExists(atPath: path("out/empty")))
+        #expect(statusCenter.statusCenterItems.map(\.operation) == [.extract, .compressed])
+        #expect(statusCenter.statusCenterItems.allSatisfy { $0.itemKind == .successful })
+        #expect(statusCenter.fileActivityState == nil)
     }
 
     @Test func secondArchiveOfTheSameNameGetsASuffix() async {

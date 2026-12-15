@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import Foundation
+import FilesLiveActivity
 import Synchronization
 import Testing
 @testable import FilesApp
@@ -55,6 +56,35 @@ struct StatusCenterTests {
         #expect(viewModel.infoBadgeState == 3)
         viewModel.removeAllCompletedItems()
         #expect(!viewModel.hasAnyItem)
+    }
+
+    @Test func activitySharesOnlyProgressForEligibleOperations() throws {
+        let viewModel = StatusCenterViewModel()
+        _ = StatusCenterHelper.addCard_Delete(viewModel, .inProgress, source: ["/private/deleted"])
+        #expect(viewModel.fileActivityState == nil)
+
+        let copy = StatusCenterHelper.addCard_Copy(viewModel, .inProgress, source: ["/private/source"],
+                                                  destination: ["/private/destination"], cancel: {})
+        #expect(viewModel.fileActivityState == .init(count: 1, percent: nil))
+        var snapshot = StatusCenterItemProgressModel.Snapshot(startTime: .now)
+        snapshot.enumerationCompleted = true
+        snapshot.totalSize = 100
+        snapshot.processedSize = 50
+        copy.reportProgress(snapshot)
+
+        let archive = StatusCenterHelper.addCard_Compress(viewModel, source: ["/private/archive"],
+                                                         destination: ["/private/archive.zip"], .inProgress)
+        #expect(viewModel.fileActivityState == .init(count: 2, percent: nil))
+        archive.reportProgress(snapshot)
+        let state = try #require(viewModel.fileActivityState)
+        #expect(state == .init(count: 2, percent: 50))
+        let encoded = try JSONEncoder().encode(state)
+        let keys = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Int])
+        #expect(keys == ["count": 2, "percent": 50])
+
+        copy.executeCancelCommand()
+        viewModel.removeItem(archive)
+        #expect(viewModel.fileActivityState == nil)
     }
 
     @Test func copyReportsDiscoveredItemsAndEndsWithACompleteCard() async throws {

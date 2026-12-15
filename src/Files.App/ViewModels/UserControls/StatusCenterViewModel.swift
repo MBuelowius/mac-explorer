@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import FilesLiveActivity
 
 @MainActor
 final class StatusCenterViewModel {
@@ -26,6 +27,17 @@ final class StatusCenterViewModel {
     }
 
     var inProgressItemCount: Int { statusCenterItems.count(where: \.isInProgress) }
+
+    var fileActivityState: FileOperationActivityState? {
+        let operations = statusCenterItems.filter {
+            $0.isInProgress && !$0.isCancellationRequested && [.copy, .move, .compressed, .extract].contains($0.operation)
+        }
+        guard !operations.isEmpty else { return nil }
+        let percent = operations.allSatisfy {
+            !$0.isDiscovering && !$0.isIndeterminateProgress && ($0.totalSize > 0 || $0.totalItemsCount > 0)
+        } ? operations.reduce(0) { $0 + min(max($1.progressPercentage, 0), 100) } / operations.count : nil
+        return FileOperationActivityState(count: operations.count, percent: percent)
+    }
 
     var hasAnyItemInProgress: Bool {
         let any = inProgressItemCount > 0

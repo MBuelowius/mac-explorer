@@ -4,12 +4,14 @@
 import AppKit
 import Combine
 import FilesAppControls
+import FilesLiveActivity
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var mainWindows: [ObjectIdentifier: MainWindow] = [:]
     private static let applicationName = "MacOS.ApplicationName".getLocalizedResource()
     private var commandChanges: AnyCancellable?
+    private var liveActivity: AnyObject?
 
     // macOS: AppKit restores windows between will- and didFinishLaunching, so services and menus exist before the first restored window.
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -31,6 +33,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if #available(macOS 27.3, *), Bundle.main.builtInPlugInsURL.map({
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("RefilesLiveActivity.appex").path)
+        }) == true {
+            liveActivity = FileOperationsLiveActivity(statusCenter: Ioc.default.getRequiredService(StatusCenterViewModel.self))
+        }
         // macOS: OnLaunched creates and activates the WinUI window -> the first window opens only when AppKit restored none.
         if mainWindows.isEmpty {
             newWindow(path: nil, restoreSession: true)
@@ -50,7 +57,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         // On a launch with a folder, AppKit restores the windows before this call but binds none until didFinishLaunching.
         if let existing { bindContext(to: existing) }
         let tabs = existing.flatMap { _ in Ioc.default.getRequiredService(IMultitaskingContext.self).control }
-        for url in urls where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        if urls.contains(FileOperationActivityState.statusCenterURL) {
+            let window = NSApp.mainWindow as? MainWindow ?? mainWindows.values.first ?? newWindow(path: nil)
+            window.makeKeyAndOrderFront(nil)
+            Task { @MainActor [weak window] in window?.mainPage.showStatusCenter() }
+        }
+        for url in urls where url.isFileURL && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             if let tabs { Task { _ = await tabs.addNewTab(url.path, select: true) } } else { newWindow(path: url.path) }
         }
     }
@@ -65,6 +77,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
             newWindow(path: nil)
         }
         return true
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        if #available(macOS 27.3, *) {
+            (liveActivity as? FileOperationsLiveActivity)?.appWillResignActive()
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if #available(macOS 27.3, *), let liveActivity = liveActivity as? FileOperationsLiveActivity, liveActivity.hasActivity {
+            Task {
+                await liveActivity.stop()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+        return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {

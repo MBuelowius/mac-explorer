@@ -10,10 +10,11 @@ let package = Package(
         .systemLibrary(name: "CLibArchive", path: "src/CLibArchive"),
         .executableTarget(
             name: "FilesApp",
-            dependencies: ["FilesAppControls", "FilesShared", "FilesStorage", "CLibArchive"],
+            dependencies: ["FilesAppControls", "FilesShared", "FilesStorage", "CLibArchive", "FilesLiveActivity"],
             path: "src/Files.App",
             resources: [.process("Strings"), .copy("Assets/FluentIcons/SidebarSections")]
         ),
+        .target(name: "FilesLiveActivity", path: "src/Files.LiveActivity"),
         .target(name: "FilesAppControls", path: "src/Files.App.Controls"),
         .target(name: "FilesShared", path: "src/Files.Shared"),
         .target(name: "FilesStorage", dependencies: ["FilesFTP"], path: "src/Files.Storage"),

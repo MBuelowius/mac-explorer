@@ -14,6 +14,7 @@ import Foundation
 @MainActor
 final class StorageArchiveService: IStorageArchiveService {
     private let filesystemHelpers: any IFilesystemHelpers
+    private let statusCenter: StatusCenterViewModel?
     private var inProgressArchives: Set<String> = []
     let compressionCompleted = PassthroughSubject<String, Never>()
 
@@ -22,8 +23,10 @@ final class StorageArchiveService: IStorageArchiveService {
     private let reportFailure: @MainActor (_ title: String, _ message: String) async -> Void
 
     init(filesystemHelpers: any IFilesystemHelpers,
+         statusCenter: StatusCenterViewModel? = nil,
          reportFailure: @escaping @MainActor (String, String) async -> Void = { _ = await DialogDisplayHelper.showDialogAsync($0, $1) }) {
         self.filesystemHelpers = filesystemHelpers
+        self.statusCenter = statusCenter
         self.reportFailure = reportFailure
     }
 
@@ -52,7 +55,9 @@ final class StorageArchiveService: IStorageArchiveService {
         let progress = Self.publishedProgress(archivePath, nil, count: compressionModel.sources.count)
         compressionModel.progress = progress
         inProgressArchives.insert(archivePath)
-        let isSuccess = await compressionModel.runCreationAsync()
+        let isSuccess = await trackArchive(progress, sources: compressionModel.sources, destination: archivePath, compressing: true) {
+            await compressionModel.runCreationAsync()
+        }
         inProgressArchives.remove(archivePath)
         progress.unpublish()
         if isSuccess {
@@ -73,7 +78,9 @@ final class StorageArchiveService: IStorageArchiveService {
         guard !archiveFilePath.isEmpty, !destinationFolderPath.isEmpty else { return false }
         let progress = Self.publishedProgress(destinationFolderPath, .decompressingAfterDownloading, count: 0)
         defer { progress.unpublish() }
-        let isSuccess = await extractAsync(archiveFilePath, destinationFolderPath, password, encoding, progress)
+        let isSuccess = await trackArchive(progress, sources: [archiveFilePath], destination: destinationFolderPath, compressing: false) {
+            await extractAsync(archiveFilePath, destinationFolderPath, password, encoding, progress)
+        }
         if !isSuccess, !progress.isCancelled {
             let archiveName = (archiveFilePath as NSString).lastPathComponent
             await reportFailure(
@@ -82,6 +89,35 @@ final class StorageArchiveService: IStorageArchiveService {
                             (archiveFilePath as NSString).deletingLastPathComponent, destinationFolderPath))
         }
         return isSuccess
+    }
+
+    private func trackArchive(_ progress: Progress, sources: [String], destination: String, compressing: Bool,
+                              operation: () async -> Bool) async -> Bool {
+        guard let statusCenter else { return await operation() }
+        func addCard(_ result: ReturnResult, count: Int64 = 0, cancel: (() -> Void)? = nil) -> StatusCenterItem {
+            if compressing {
+                return StatusCenterHelper.addCard_Compress(statusCenter, source: sources, destination: [destination],
+                                                           result, itemsCount: count, cancel: cancel)
+            }
+            return StatusCenterHelper.addCard_Decompress(statusCenter, source: sources, destination: [destination],
+                                                         result, itemsCount: count, cancel: cancel)
+        }
+        let card = addCard(.inProgress, cancel: { progress.cancel() })
+        let report = card.progressEventSource
+        let start = Date.now
+        let observation = progress.observe(\.fractionCompleted, options: [.initial, .new]) { progress, _ in
+            var snapshot = StatusCenterItemProgressModel.Snapshot(startTime: start)
+            snapshot.itemsCount = progress.totalUnitCount
+            snapshot.processedItemsCount = progress.completedUnitCount
+            snapshot.enumerationCompleted = progress.totalUnitCount > 0
+            report(snapshot)
+        }
+        let succeeded = await operation()
+        observation.invalidate()
+        statusCenter.removeItem(card)
+        let result: ReturnResult = succeeded ? .success : progress.isCancelled || Task.isCancelled ? .cancelled : .failed
+        _ = addCard(result, count: progress.totalUnitCount)
+        return succeeded
     }
 
     private func extractAsync(_ archiveFilePath: String, _ destinationFolderPath: String, _ password: String,
