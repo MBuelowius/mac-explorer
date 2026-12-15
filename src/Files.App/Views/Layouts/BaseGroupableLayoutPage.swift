@@ -230,7 +230,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
 
     func groupHeader(_ section: Section, leading: CGFloat = rowContentInset) -> NSView {
         let title = fileLabel(section.title ?? "")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.font = fileFont(.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold))
         let count = fileLabel(section.count ?? "")
         let secondary = NSColor.secondaryLabelColor
         count.textColor = secondary
@@ -282,6 +282,7 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
 
     func fileLabel(_ value: String, tooltip: String? = nil) -> NSTextField {
         let field = NSTextField(labelWithString: value)
+        field.font = fileFont(field.font ?? .systemFont(ofSize: NSFont.systemFontSize))
         field.lineBreakMode = .byTruncatingTail
         field.toolTip = tooltip
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

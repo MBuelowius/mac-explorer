@@ -64,8 +64,12 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
     override func draw(_ dirtyRect: NSRect) {
         // macOS: translucent file-area brush over Mica -> the native content background with a hairline separator, as
         // AppKit draws around inset content; the accent stroke still marks the active pane in dual-pane mode.
-        NSColor.controlBackgroundColor.setFill()
-        bounds.fill()
+        let filePage = ![.home, .releaseNotes, .settings].contains(pageType)
+        let hasBackgroundImage = (window as? MainWindow)?.mainPage.hasBackgroundImage == true
+        // Keep file labels legible over user images while leaving native chrome on its system surfaces.
+        let alpha: CGFloat = filePage && hasBackgroundImage ? 0.78 : 1
+        NSColor.controlBackgroundColor.withAlphaComponent(alpha).setFill()
+        bounds.fill(using: .sourceOver)
         let active = owner?.isMultiPaneActive == true && owner?.activePane === self
         // File area colours from the settings file tint the content background: the secondary one marks the inactive pane.
         let inactive = owner?.isMultiPaneActive == true && !active

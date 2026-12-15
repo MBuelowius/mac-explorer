@@ -360,7 +360,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             let box = iconBox(item, size: metrics.icon)
             surface.iconBox = box
             // macOS: Finder's 12 pt icon view label.
-            label.font = .systemFont(ofSize: 12)
+            label.font = fileFont(.systemFont(ofSize: 12))
             label.alignment = .center
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
@@ -385,7 +385,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let horizontal = settings.cardsViewSize == .small
         let preview = iconBox(item, size: itemIconSize)
         surface.iconBox = preview
-        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        label.font = fileFont(.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold))
         label.maximumNumberOfLines = settings.cardsViewSize == .extraLarge ? 1 : 2
         label.cell?.wraps = label.maximumNumberOfLines > 1
         label.preferredMaxLayoutWidth = dimensions.details.width - 24
@@ -425,7 +425,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         guard let value, !value.isEmpty else { return nil }
         let field = fileLabel(value)
         field.textColor = .secondaryLabelColor
-        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.font = fileFont(.systemFont(ofSize: NSFont.smallSystemFontSize))
         return field
     }
 

@@ -13,6 +13,9 @@ final class MainPage: NSView, NSMenuDelegate {
     private let navToolbar = NavigationToolbar()
     private let toolbar = Toolbar()
     private let pageContent = NSView()
+    private let backgroundImageView = AppBackgroundImageView()
+    private var backgroundImageSource: String?
+    var hasBackgroundImage: Bool { backgroundImageView.image != nil && backgroundImageView.opacity > 0 }
     private let sidebarControl: SidebarView
     private let innerContent = NSView()
     private let infoPaneSplitView = InfoPaneSplitView()
@@ -62,6 +65,16 @@ final class MainPage: NSView, NSMenuDelegate {
         appBackground.wantsLayer = true
         addSubview(appBackground)
         appBackground.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(backgroundImageView)
+        backgroundImageView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            backgroundImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backgroundImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backgroundImageView.topAnchor.constraint(equalTo: topAnchor),
+            backgroundImageView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        updateBackgroundImage()
 
         for view in [tabControl, navToolbar, sidebarControl] {
             addSubview(view)
@@ -139,6 +152,10 @@ final class MainPage: NSView, NSMenuDelegate {
         viewModel.appearance.propertyChanged.sink { [weak self] key in
             guard let self else { return }
             if key == "SidebarWidth" { sidebarControl.openPaneLength = viewModel.appearance.sidebarWidth }
+            if ["AppThemeBackgroundImageSource", "AppThemeBackgroundImageFit", "AppThemeBackgroundImageOpacity",
+                "AppThemeBackgroundImageVerticalAlignment", "AppThemeBackgroundImageHorizontalAlignment"].contains(key) {
+                updateBackgroundImage()
+            }
             updateSidebarDisplayMode()
             updateToolbarVisibility()
         }.store(in: &changes)
@@ -274,6 +291,19 @@ final class MainPage: NSView, NSMenuDelegate {
     }
 
     func toggleMediaPlayback() -> Bool { infoPane.viewModel.toggleMediaPlayback() }
+
+    private func updateBackgroundImage() {
+        let source = viewModel.appearance.appThemeBackgroundImageSource
+        if source != backgroundImageSource {
+            backgroundImageSource = source
+            backgroundImageView.image = source.isEmpty ? nil : NSImage(contentsOfFile: source)
+        }
+        backgroundImageView.fit = viewModel.appearance.appThemeBackgroundImageFit
+        backgroundImageView.opacity = CGFloat(viewModel.appearance.appThemeBackgroundImageOpacity)
+        backgroundImageView.verticalAlignment = viewModel.appearance.appThemeBackgroundImageVerticalAlignment
+        backgroundImageView.horizontalAlignment = viewModel.appearance.appThemeBackgroundImageHorizontalAlignment
+        backgroundImageView.needsDisplay = true
+    }
 
     private func loadPaneChanged() {
         let page = displayedTab?.activePaneOrColumn?.pageType ?? ContentPageTypes.none
@@ -413,6 +443,49 @@ final class MainPage: NSView, NSMenuDelegate {
             self.rightClickedSidebarItem = nil
             if self.ownsContexts { self.sidebarContext.rightClickedItem = nil }
         }
+    }
+}
+
+@MainActor
+private final class AppBackgroundImageView: NSView {
+    var image: NSImage?
+    var fit: Stretch = .uniformToFill
+    var opacity: CGFloat = 1
+    var verticalAlignment: VerticalAlignment = .center
+    var horizontalAlignment: HorizontalAlignment = .center
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, image.size.width > 0, image.size.height > 0, bounds.width > 0, bounds.height > 0 else { return }
+        let scaleX = bounds.width / image.size.width
+        let scaleY = bounds.height / image.size.height
+        let scale: CGFloat
+        switch fit {
+        case .none: scale = 1
+        case .fill: scale = 0
+        case .uniform: scale = min(scaleX, scaleY)
+        case .uniformToFill: scale = max(scaleX, scaleY)
+        }
+        let size = fit == .fill ? bounds.size : NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        let x: CGFloat
+        switch horizontalAlignment {
+        case .left: x = 0
+        case .center, .stretch: x = (bounds.width - size.width) / 2
+        case .right: x = bounds.width - size.width
+        }
+        let y: CGFloat
+        switch verticalAlignment {
+        case .top: y = 0
+        case .center, .stretch: y = (bounds.height - size.height) / 2
+        case .bottom: y = bounds.height - size.height
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: bounds).addClip()
+        image.draw(in: NSRect(origin: NSPoint(x: x, y: y), size: size), from: .zero, operation: .sourceOver,
+                   fraction: max(0, min(opacity, 1)), respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 

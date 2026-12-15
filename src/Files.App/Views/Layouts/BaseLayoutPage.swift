@@ -10,6 +10,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
     var associatedInstance: BaseShellPage? { shell }
     let commandsViewModel: BaseLayoutViewModel
     let scrollView = NSScrollView()
+    private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private let emptyIndicator = FolderEmptyIndicator(labelWithString: "")
     private let unavailableIndicator = LocationUnavailableIndicator()
     private let progress = NSProgressIndicator()
@@ -26,6 +27,10 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         fill(with: scrollView)
+        appearanceSettings.propertyChanged.sink { [weak self] key in
+            guard let self else { return }
+            if key == "AppThemeFontFamily" { reloadItems() }
+        }.store(in: &changes)
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
@@ -66,6 +71,15 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
 
     var isRenamingItem: Bool { shell?.isRenamingItem == true }
     var selectedItems: [ListedItem] { shell?.selectedItems ?? [] }
+
+    func fileFont(_ baseFont: NSFont) -> NSFont {
+        NSFontManager.shared.font(
+            withFamily: appearanceSettings.appThemeFontFamily,
+            traits: NSFontManager.shared.traits(of: baseFont),
+            weight: NSFontManager.shared.weight(of: baseFont),
+            size: baseFont.pointSize
+        ) ?? baseFont
+    }
 
     func focusItems() {
         if let document = scrollView.documentView { window?.makeFirstResponder(document) }
