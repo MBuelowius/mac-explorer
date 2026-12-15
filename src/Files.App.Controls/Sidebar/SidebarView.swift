@@ -78,7 +78,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         // macOS: WinUI focus visuals and tree keys -> native outline selection, disclosure and keyboard handling.
         outline.headerView = nil
         // macOS: WinUI's NavigationView look -> an AppKit source list, which brings the sidebar row height for the
-        // System Settings icon size, native indentation and disclosure, group rows and the sidebar selection.
+        // System Settings icon size, native indentation and disclosure, and the sidebar selection. Section headers
+        // stay ordinary rows, not group rows, so they keep upstream's icon and an always-visible disclosure.
         outline.style = .sourceList
         outline.rowSizeStyle = .default
         // macOS: no ring around the whole sidebar, as in Finder; the selection's emphasis shows keyboard focus.
@@ -246,14 +247,32 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         return cell
     }
 
-    // macOS: section headers render as source-list group rows: small secondary title, Finder's hover chevron.
-    public func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
-        displayMode != .compact && (item as? any ISidebarItemModel)?.isGroupHeader == true
+    // The system row height for the sidebar icon size, plus upstream's 12 pt gap above a section.
+    public func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        outlineView.rowHeight + sectionGap(before: item)
     }
 
-    // A click on a section header only toggles it, as upstream; keyboard focus may still land there.
+    func sectionGap(before item: Any?) -> CGFloat {
+        guard displayMode != .compact, let model = item as? any ISidebarItemModel,
+              let index = menuItemsSource.firstIndex(where: { $0 === model }), index > 0 else { return 0 }
+        let previous = menuItemsSource[index - 1]
+        return previous.children == nil || previous.isExpanded ? 12 : 0
+    }
+
+    private func refreshSectionGap(after item: any ISidebarItemModel) {
+        guard let index = menuItemsSource.firstIndex(where: { $0 === item }), index + 1 < menuItemsSource.count else {
+            return
+        }
+        let row = outline.row(forItem: menuItemsSource[index + 1])
+        guard row >= 0 else { return }
+        outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        // The row view places its disclosure button once; let it move with the new gap.
+        outline.rowView(atRow: row, makeIfNecessary: false)?.needsLayout = true
+    }
+
+    // A click on a section header only toggles it, as upstream; only the keyboard cursor may land there.
     public func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-        !((item as? any ISidebarItemModel)?.isGroupHeader == true && NSApp.currentEvent?.type == .leftMouseDown)
+        (item as? any ISidebarItemModel)?.isGroupHeader != true || NSApp.currentEvent?.type == .keyDown
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -274,6 +293,7 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             restoringExpansion = true
             outline.reloadItem(item, reloadChildren: true)
             restoringExpansion = false
+            refreshSectionGap(after: item)
             // A keyboard user's cursor on the header stays put; an empty selection gets the shown page back.
             if outline.selectedRow < 0 { revealSelection() }
         }
@@ -282,6 +302,7 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     public func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !restoringExpansion, let item = notification.userInfo?["NSObject"] as? any ISidebarItemModel else { return }
         item.isExpanded = false
+        refreshSectionGap(after: item)
         if outline.selectedRow < 0 { revealSelection() }
     }
 
@@ -292,11 +313,10 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         func containsSelection(_ model: any ISidebarItemModel) -> Bool {
             model === selectedItem || model.children?.contains(where: containsSelection) == true
         }
-        // macOS: the page's highlight never moves onto a section header, so a page hidden in a collapsed section
-        // shows no highlight, as in Finder.
+        // Upstream never selects a section header; only the compact pane, which hides children, marks the section.
         for row in (0..<outline.numberOfRows).reversed() {
             if let model = outline.item(atRow: row) as? any ISidebarItemModel,
-               !outlineView(outline, isGroupItem: model), containsSelection(model) {
+               !model.isGroupHeader || displayMode == .compact, containsSelection(model) {
                 return model
             }
         }
@@ -450,11 +470,21 @@ private final class SidebarOutlineView: NSOutlineView {
 
     // macOS: the compact pane has no disclosure, so its icon cells take the whole column instead of starting after
     // the source list's reserved disclosure space, which would push them off centre.
+    // The section gap sits above the cell and its disclosure, which keep the system row height.
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
-        let frame = super.frameOfCell(atColumn: column, row: row)
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        let gap = sidebar?.sectionGap(before: item(atRow: row)) ?? 0
+        frame.origin.y += gap
+        frame.size.height -= gap
         guard sidebar?.displayMode == .compact else { return frame }
         let columnFrame = rect(ofColumn: column)
         return NSRect(x: columnFrame.minX, y: frame.minY, width: columnFrame.width, height: frame.height)
+    }
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        var frame = super.frameOfOutlineCell(atRow: row)
+        frame.origin.y += (sidebar?.sectionGap(before: item(atRow: row)) ?? 0) / 2
+        return frame
     }
 
     // macOS: arrow keys move the native selection ahead of Return, as upstream's focus visual did; once focus

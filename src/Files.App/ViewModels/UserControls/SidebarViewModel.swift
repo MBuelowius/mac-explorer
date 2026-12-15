@@ -41,7 +41,7 @@ final class SidebarViewModel {
         }
         var canReorder: Bool { location.section == .pinned && location.path != nil && (location as? LocationItem)?.isDefaultLocation != true }
         var iconElement: NSView? {
-            // Expanded section headers hide their icon; the compact pane still shows it.
+            // Section headers keep upstream's coloured section images.
             if sectionItems != nil,
                let image = SidebarSectionIcons.image(for: location.section, appearance: NSApp.effectiveAppearance) {
                 return NSImageView(image: image)

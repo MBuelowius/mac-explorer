@@ -17,16 +17,15 @@ struct SidebarLayoutTests {
         }
     }
 
-    // Section headers are source-list group rows; the compact pane keeps them as icon rows that open a menu.
-    @Test func sectionHeadersAreGroupRowsOnlyWhenExpanded() {
-        let home = Row("Home")
-        let section = Row("Drives", children: [Row("Disk")])
+    // As upstream, a click on an empty section header neither navigates nor selects it.
+    @Test func clickingAnEmptySectionInvokesNothing() {
+        let section = Row("Network", children: [])
         let sidebar = SidebarView(innerContent: NSView())
-        let outline = NSOutlineView()
-        #expect(sidebar.outlineView(outline, isGroupItem: section))
-        #expect(!sidebar.outlineView(outline, isGroupItem: home))
-        sidebar.displayMode = .compact
-        #expect(!sidebar.outlineView(outline, isGroupItem: section))
+        var invoked = false
+        sidebar.itemInvoked = { _ in invoked = true }
+        sidebar.menuItemsSource = [section]
+        sidebar.invoke(row: 0, event: nil)
+        #expect(!invoked && sidebar.selectedItem == nil)
     }
 
     // Issue #17: reloadItem re-posted did-expand and the handler recursed until the stack overflowed.

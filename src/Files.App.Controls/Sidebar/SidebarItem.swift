@@ -75,22 +75,6 @@ public final class SidebarItem: NSTableCellView {
         setAccessibilityLabel(title)
         toolTip = presentation?.toolTip
 
-        // macOS: section headers are source-list group rows, title only, as in Finder; the icon stays for the
-        // compact pane, where it is the only thing to click.
-        if item.isGroupHeader && !compact {
-            let label = NSTextField(labelWithString: title)
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-            label.textColor = .secondaryLabelColor
-            label.lineBreakMode = .byTruncatingTail
-            textField = label
-            place(label, opacity: opacity)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: leadingAnchor),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor)
-            ])
-            return
-        }
-
         let icon = presentation?.iconElement ?? NSView()
         icon.setAccessibilityElement(false)
         place(icon, opacity: opacity)
@@ -114,6 +98,8 @@ public final class SidebarItem: NSTableCellView {
         icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2).isActive = true
 
         let label = NSTextField(labelWithString: title)
+        // macOS: upstream's 14 pt semibold header -> the 13 pt sidebar label size, still semibold.
+        if item.isGroupHeader { label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold) }
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
