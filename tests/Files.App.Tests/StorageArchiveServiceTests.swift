@@ -48,14 +48,58 @@ struct StorageArchiveServiceTests {
         #expect(await compress(.zip).archivePath == path("src (2).zip"))
     }
 
-    @Test func encryptedZipNeedsItsPassword() async {
+    @Test func encryptedZipNeedsItsPassword() async throws {
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let archive = await compress(.zip, password: "secret").archivePath
+        let password = "synthetic-Ä\nsecond line"
+        let content = Data(repeating: 0x41, count: 160_000)
+        try content.write(to: URL(fileURLWithPath: path("src/sub/日本語.txt")))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path("src/sub"))
+        try FileManager.default.createSymbolicLink(atPath: path("src/link"), withDestinationPath: "a.txt")
+        let archive = await compress(.zip, password: password).archivePath
         #expect(await service.isEncryptedAsync(archive))
+
+        let quarantine = Array("0081;00000000;ArchiveTest;".utf8)
+        try #require(setxattr(archive, "com.apple.quarantine", quarantine, quarantine.count, 0, 0) == 0)
         #expect(await !service.decompressAsync(archive, path("out"), password: "", encoding: nil))
-        #expect(await !service.decompressAsync(archive, path("out"), password: "wrong", encoding: nil))
-        #expect(await service.decompressAsync(archive, path("out"), password: "secret", encoding: nil))
-        #expect(FileManager.default.fileExists(atPath: path("out/a.txt")))
+        #expect(await !service.decompressAsync(archive, path("out"), password: "synthetic-Ä", encoding: nil))
+        #expect(await service.decompressAsync(archive, path("out"), password: password, encoding: nil))
+        let extracted = path("out/sub/日本語.txt")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: extracted)) == content)
+        #expect(FileManager.default.fileExists(atPath: path("out/empty")))
+        let permissions = try FileManager.default.attributesOfItem(atPath: path("out/sub"))[.posixPermissions] as? NSNumber
+        #expect(permissions?.intValue == 0o700)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path("out/link")) == "a.txt")
+        var attribute = [UInt8](repeating: 0, count: quarantine.count)
+        #expect(getxattr(extracted, "com.apple.quarantine", &attribute, attribute.count, 0, 0) == quarantine.count)
+        #expect(attribute == quarantine)
+    }
+
+    @Test func concurrentEncryptedArchivesOfTheSameNameGetDistinctPaths() async {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        async let first = compress(.zip, password: "synthetic-first").archivePath
+        async let second = compress(.zip, password: "synthetic-second").archivePath
+        let paths = await [first, second]
+        #expect(Set(paths) == [path("src.zip"), path("src (2).zip")])
+    }
+
+    @Test(arguments: [nil, "synthetic"] as [String?])
+    func zipCreationPreservesAnOccupiedDestinationAndHonorsCancellation(password: String?) async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let model = CompressArchiveModel([path("src")], root, "src", cpuThreads: 1, password: password)
+        let archive = path("src.zip")
+        let existing = Data("existing".utf8)
+        model.archivePath = archive
+        try existing.write(to: URL(fileURLWithPath: archive))
+        #expect(await !model.runCreationAsync())
+        #expect(try Data(contentsOf: URL(fileURLWithPath: archive)) == existing)
+
+        let progress = Progress(totalUnitCount: 0)
+        model.progress = progress
+        model.archivePath = path("cancelled.zip")
+        progress.cancel()
+        #expect(await !model.runCreationAsync())
+        #expect(model.isCancelled)
+        #expect(!FileManager.default.fileExists(atPath: model.archivePath))
     }
 
     @Test func entryClimbingOutOfTheDestinationIsNotWritten() async throws {

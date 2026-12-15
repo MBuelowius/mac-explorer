@@ -8,7 +8,7 @@ import Foundation
 // macOS: SevenZipSharp and SharpZipLib -> the system's bsdtar (libarchive), which reads zip, 7z, rar, tar and its
 // gzip, bzip2 and xz variants and writes zip, 7z and tar. A lone .gz, .bz2 or .xz stream goes through gzip, bzip2 or
 // compression_tool. bsdtar refuses absolute and ".." entry paths without -P, which this never passes, and copies the
-// archive's quarantine attribute to what it extracts.
+// archive's quarantine attribute to what it extracts. ZIPs with a password use libarchive directly.
 // macOS: Status Center cards -> a published Foundation Progress per operation, which the Status Center and Finder
 // can observe through Progress.addSubscriber(forFileURL:); cancelling it ends the tool.
 @MainActor
@@ -16,10 +16,6 @@ final class StorageArchiveService: IStorageArchiveService {
     private let filesystemHelpers: any IFilesystemHelpers
     private var inProgressArchives: Set<String> = []
     let compressionCompleted = PassthroughSubject<String, Never>()
-
-    // bsdtar asks for a passphrase on the terminal when an entry is encrypted and none was given; one that matches
-    // nothing makes it fail instead of waiting.
-    nonisolated static let sentinelPassphrase = "\u{1}"
 
     // macOS: upstream reports failures as Status Center cards; until the port has one, the card's header and
     // subheader are shown as a dialog.
@@ -48,7 +44,7 @@ final class StorageArchiveService: IStorageArchiveService {
     func compressAsync(_ compressionModel: any ICompressArchiveModel) async -> Bool {
         var archivePath = compressionModel.getArchivePath("")
         var index = 1
-        while FilesystemOperations.exists(archivePath) {
+        while inProgressArchives.contains(archivePath) || FilesystemOperations.exists(archivePath) {
             index += 1
             archivePath = compressionModel.getArchivePath(" (\(index))")
         }
@@ -62,7 +58,6 @@ final class StorageArchiveService: IStorageArchiveService {
         if isSuccess {
             compressionCompleted.send(archivePath)
         } else {
-            try? FileManager.default.removeItem(atPath: archivePath)
             if !compressionModel.isCancelled {
                 let count = compressionModel.sources.count, archiveName = (archivePath as NSString).lastPathComponent
                 await reportFailure(
@@ -115,19 +110,28 @@ final class StorageArchiveService: IStorageArchiveService {
             let stage = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                     appropriateFor: URL(fileURLWithPath: destinationFolderPath), create: true).path
             defer { try? FileManager.default.removeItem(atPath: stage) }
-            var arguments = ["-x", "-v", "-f", archiveFilePath, "-C", stage,
-                             "--passphrase", password.isEmpty ? Self.sentinelPassphrase : password]
-            if let encoding { arguments += ["--options", "hdrcharset=\(encoding)"] }
-            let result = try await Self.runToolAsync("/usr/bin/bsdtar", arguments, progress: progress) { line in
-                if line.hasPrefix("x "), !line.hasSuffix("/") { progress.completedUnitCount += 1 }
+            if password.isEmpty {
+                // A fresh placeholder prevents bsdtar from trying to prompt on a terminal.
+                var arguments = ["-x", "-v", "-f", archiveFilePath, "-C", stage, "--passphrase", UUID().uuidString]
+                if let encoding { arguments += ["--options", "hdrcharset=\(encoding)"] }
+                let result = try await Self.runToolAsync("/usr/bin/bsdtar", arguments, progress: progress) { line in
+                    if line.hasPrefix("x "), !line.hasSuffix("/") { progress.completedUnitCount += 1 }
+                }
+                guard result.status == 0 else { return false }
+            } else {
+                try await PasswordProtectedZip.extract(archiveFilePath, to: stage, password: password, encoding: encoding,
+                                                       progress: progress)
             }
-            guard result.status == 0, !progress.isCancelled else { return false }
+            guard !progress.isCancelled, !Task.isCancelled else { return false }
             let items = try FileManager.default.contentsOfDirectory(atPath: stage)
             let moveResult = try await filesystemHelpers.moveItemsAsync(
                 items.map { (stage as NSString).appendingPathComponent($0) },
                 items.map { (destinationFolderPath as NSString).appendingPathComponent($0) }, showDialog: false, recordHistory: false)
             if moveResult == .cancelled { progress.cancel() }
             return moveResult == .success
+        } catch is CancellationError {
+            progress.cancel()
+            return false
         } catch {
             FileLoggerProvider().createLogger("Archives").warning("Could not extract an archive: \(error.localizedDescription)")
             return false
@@ -162,7 +166,7 @@ final class StorageArchiveService: IStorageArchiveService {
     func getArchiveFileDataAsync(_ archiveFilePath: String) async throws -> [ArchiveFileInfo] {
         // The C locale fixes the month names the listing prints.
         let result = try await Self.runToolAsync("/usr/bin/bsdtar", [
-            "-t", "-v", "-f", archiveFilePath, "--passphrase", Self.sentinelPassphrase
+            "-t", "-v", "-f", archiveFilePath, "--passphrase", UUID().uuidString
         ], environment: ["LC_ALL": "C"])
         if result.status != 0 {
             // A lone compressed stream holds one nameless entry.
@@ -196,7 +200,7 @@ final class StorageArchiveService: IStorageArchiveService {
         guard length > 0 else { return }
         var value = [UInt8](repeating: 0, count: length)
         guard getxattr(source, name, &value, length, 0, 0) == length else { return }
-        setxattr(target, name, value, length, 0, 0)
+        setxattr(target, name, value, length, 0, XATTR_NOFOLLOW)
     }
 
     // Names of zip entries stored without the UTF-8 flag that are not plain ASCII.

@@ -1,11 +1,12 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import Darwin
 import FilesShared
 import Foundation
 
-// macOS: SevenZipSharp's SevenZipCompressor -> bsdtar (libarchive), which writes zip (with AES-256 encryption),
-// 7z, tar and gzip. It has no dictionary size, word size, thread count or 7z encryption options, so those settings
+// macOS: SevenZipSharp's SevenZipCompressor -> bsdtar for plain archives and libarchive for AES-256 ZIP.
+// The tools have no dictionary size, word size, thread count or 7z encryption options, so those settings
 // are kept but not applied (#24), and 7z volumes are cut from the finished archive the way 7-Zip
 // names them (.7z.001, .7z.002, ...); reading such volumes back is #25.
 @MainActor
@@ -37,8 +38,8 @@ final class CompressArchiveModel: ICompressArchiveModel {
         return megaBytes * 1000 * 1000
     }
 
-    private var formatArguments: [String] {
-        let level = switch compressionLevel {
+    private var toolCompressionLevel: Int {
+        switch compressionLevel {
         case .ultra: 9
         case .high: 7
         case .normal: 5
@@ -46,13 +47,13 @@ final class CompressArchiveModel: ICompressArchiveModel {
         case .fast: 1
         case .none: 0
         }
+    }
+
+    private var formatArguments: [String] {
+        let level = toolCompressionLevel
         switch fileFormat {
         case .zip:
-            let options = [level == 0 ? "zip:compression=store" : "zip:compression-level=\(level)"]
-                + (password.isEmpty ? [] : ["zip:encryption=aes256"])
-            // ponytail: the password rides on bsdtar's argv, visible to ps for the run (#26).
-            return ["--format", "zip", "--options", options.joined(separator: ",")]
-                + (password.isEmpty ? [] : ["--passphrase", password])
+            return ["--format", "zip", "--options", level == 0 ? "zip:compression=store" : "zip:compression-level=\(level)"]
         case .sevenZip:
             return ["--format", "7zip", "--options",
                     level == 0 ? "7zip:compression=store" : "7zip:compression=lzma2,7zip:compression-level=\(level)"]
@@ -117,12 +118,24 @@ final class CompressArchiveModel: ICompressArchiveModel {
         let listPath = (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(atPath: listPath) }
         do {
+            if fileFormat == .zip, !password.isEmpty {
+                try await PasswordProtectedZip.create(from: root, entries: entries, at: archivePath, password: password,
+                                                      compressionLevel: toolCompressionLevel, progress: progress)
+                return true
+            }
+            let destination = URL(fileURLWithPath: archivePath)
+            let manager = FileManager.default
+            let stage = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                        appropriateFor: destination, create: true)
+            defer { try? manager.removeItem(at: stage) }
+            let stagedArchive = stage.appendingPathComponent(destination.lastPathComponent)
+
             // A NUL-separated list (-T --null) with -n archives exactly the enumerated entries, whatever their names.
             try Data(entries.joined(separator: "\0").utf8).write(to: URL(fileURLWithPath: listPath))
             let progress = progress
             let result = try await StorageArchiveService.runToolAsync(
                 "/usr/bin/bsdtar",
-                ["-c", "-v", "-n", "--null", "-f", archivePath] + formatArguments + ["-C", root, "-T", listPath],
+                ["-c", "-v", "-n", "--null", "-f", stagedArchive.path] + formatArguments + ["-C", root, "-T", listPath],
                 progress: progress
             ) { line in
                 if line.hasPrefix("a ") { progress?.completedUnitCount += 1 }
@@ -133,9 +146,23 @@ final class CompressArchiveModel: ICompressArchiveModel {
                 return false
             }
             if fileFormat == .sevenZip, sevenZipVolumeSize > 0 {
-                try await Self.splitAsync(archivePath, sevenZipVolumeSize)
+                try await Self.splitAsync(stagedArchive.path, sevenZipVolumeSize)
+            }
+            try Task.checkCancellation()
+            guard progress?.isCancelled != true else { throw CancellationError() }
+            let outputs = try manager.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
+            let parent = destination.deletingLastPathComponent()
+            let targets = outputs.map { parent.appendingPathComponent($0.lastPathComponent).path }
+            guard !targets.contains(where: FilesystemOperations.exists) else { throw CocoaError(.fileWriteFileExists) }
+            for (output, target) in zip(outputs, targets) {
+                guard renamex_np(output.path, target, UInt32(RENAME_EXCL)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO, userInfo: [NSFilePathErrorKey: target])
+                }
             }
             return true
+        } catch is CancellationError {
+            isCancelled = true
+            return false
         } catch {
             logger.warning("Error compressing folder: \(error.localizedDescription)")
             return false
