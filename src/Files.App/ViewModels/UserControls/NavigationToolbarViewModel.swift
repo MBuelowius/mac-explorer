@@ -130,7 +130,12 @@ final class NavigationToolbarViewModel {
             // macOS: UNC network path entry -> NSWorkspace's mount and authentication flow for network URLs.
             do { try OpenItemAction.openFile(input) }
             catch { _ = page.window?.presentError(error) }
-        } else if let url = URL.navigationURL(input, relativeTo: page.workingDirectory) {
+        } else if let url = URL.navigationURL(input, relativeTo: page.pageType == .zipFolder ? page.shellViewModel.location.path : page.workingDirectory) {
+            if ZipStorageFolder(path: url.path) != nil {
+                page.navigateToPath(url.path)
+                page.owner?.focusActivePane()
+                return
+            }
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
                 _ = page.window?.presentError(CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: url.path]))

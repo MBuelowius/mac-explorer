@@ -172,7 +172,7 @@ final class InfoPaneViewModel {
 
         let ext = fileExtension.lowercased()
 
-        if shellPage?.pageType != .zipFolder && (FileExtensionHelpers.isAudioFile(ext) || FileExtensionHelpers.isVideoFile(ext)) {
+        if FileExtensionHelpers.isAudioFile(ext) || FileExtensionHelpers.isVideoFile(ext) {
             let model = MediaPreviewViewModel(item)
             try await model.loadAsync()
             return MediaPreview(model)
@@ -241,7 +241,7 @@ final class InfoPaneViewModel {
 
     private func updateSelectedItemPreviewCoreAsync(_ downloadItem: Bool) async {
         let selectedCount = shellPage?.selectedItems.count ?? 0
-        if shellPage?.pageType == .releaseNotes || shellPage?.pageType == .settings {
+        if let pageType = shellPage?.pageType, [.releaseNotes, .settings, .zipFolder].contains(pageType) {
             previewPaneState = .noPreviewOrDetailsAvailable
             previewPaneContent = nil
         } else if let selectedItem, selectedCount == 1 {

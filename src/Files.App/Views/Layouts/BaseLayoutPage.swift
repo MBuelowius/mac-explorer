@@ -180,7 +180,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
 
     // macOS: Windows DataPackage and drag callbacks -> file URLs exchanged by an AppKit dragging session.
     static func pasteboardWriter(for item: ListedItem?) -> (any NSPasteboardWriting)? {
-        guard let path = item?.itemPath, path.hasPrefix("/") else { return nil }
+        guard let item, item.archiveEntry == nil, let path = item.itemPath, path.hasPrefix("/") else { return nil }
         return URL(fileURLWithPath: path) as NSURL
     }
 
@@ -307,11 +307,12 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
 // macOS: the selection is offered to the Services menus (app menu and context menu) as file URLs.
 extension BaseLayoutPage: @MainActor NSServicesMenuRequestor {
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
-        if sendType == .fileURL, returnType == nil, !selectedItems.isEmpty { return self }
+        if sendType == .fileURL, returnType == nil, shell?.pageType != .zipFolder, !selectedItems.isEmpty { return self }
         return super.validRequestor(forSendType: sendType, returnType: returnType)
     }
 
     func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard shell?.pageType != .zipFolder else { return false }
         let urls = selectedItems.compactMap(\.itemPath).map { URL(fileURLWithPath: $0) as NSURL }
         guard !urls.isEmpty else { return false }
         pboard.clearContents()

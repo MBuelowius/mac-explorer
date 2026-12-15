@@ -25,6 +25,7 @@ struct OpenItemAction: IAction {
     var isExecutable: Bool {
         content.shellPage != nil && content.hasSelection
             && (content.pageType != .ftp || content.selectedItems.allSatisfy(\.isFolder))
+            && content.selectedItems.allSatisfy { $0.archiveEntry?.entry.isEncrypted != true }
     }
 
     static func openFile(_ path: String) throws {
@@ -39,11 +40,21 @@ struct OpenItemAction: IAction {
         for item in items {
             let targetPath = (item as? any IShortcutItem)?.targetPath
             let path = try targetPath ?? item.getRequiredPath()
-            if item.isFolder && !item.isPackage {
+            if (item.isFolder && !item.isPackage) || (item.archiveEntry == nil && ZipStorageFolder(path: path) != nil) {
                 if folders.openFoldersInNewTab, let tabBar = tabs.control {
                     await tabBar.addNewTab(path, select: false)
                 } else {
                     page.navigateToPath(path)
+                }
+            } else if let archive = item.archiveEntry?.location {
+                let file = try await archive.materialize()
+                do {
+                    try Task.checkCancellation()
+                    // Launch Services hands the path to another process after open returns.
+                    try Self.openFile(file.url.path)
+                } catch {
+                    file.discard()
+                    throw error
                 }
             } else {
                 try Self.openFile(path)
@@ -92,7 +103,7 @@ struct OpenItemWithApplicationPickerAction: IAction {
 
     // macOS: upstream allows one item; Launch Services opens several in one application, as Finder's Open With does.
     var isExecutable: Bool {
-        content.pageType != .recycleBin && content.hasSelection && content.selectedItems.allSatisfy {
+        ![.recycleBin, .zipFolder].contains(content.pageType) && content.hasSelection && content.selectedItems.allSatisfy {
             (!$0.isFolder && !$0.isShortcut && (!$0.isExecutable || $0.isScriptFile)) || ($0.isFolder && $0.isArchive)
         }
     }

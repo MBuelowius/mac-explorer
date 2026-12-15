@@ -306,7 +306,11 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
     func handleKeyDown(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
               event.keyCode == 36 || event.keyCode == 76, selectedItems.count == 1 else { return false }
-        startRename()
+        if associatedInstance?.pageType == .zipFolder {
+            commandsViewModel.openSelection()
+        } else {
+            startRename()
+        }
         return true
     }
 }

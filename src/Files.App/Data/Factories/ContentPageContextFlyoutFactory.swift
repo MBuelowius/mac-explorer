@@ -27,6 +27,7 @@ enum ContentPageContextFlyoutFactory {
             if settings.showOpenInNewTab { open.append(.openInNewTab) }
             if settings.showOpenInNewWindow { open.append(.openInNewWindow) }
             if settings.showOpenInNewPane { open += [.openInNewPane, .openInOtherPane] }
+            if page.pageType == .zipFolder { return entries(open) }
             var other: [CommandCodes] = [.downloadNow, .removeDownload, .pinFolderToSidebar, .unpinFolderFromSidebar, .launchPreviewPopup, .openProperties]
             if settings.showOpenTerminal { other.insert(.openTerminal, at: 0) }
             var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection]

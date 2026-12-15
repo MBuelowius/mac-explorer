@@ -190,7 +190,7 @@ final class StorageArchiveService: IStorageArchiveService {
         }
     }
 
-    private static func copyQuarantine(from source: String, to target: String) {
+    nonisolated static func copyQuarantine(from source: String, to target: String) {
         let name = "com.apple.quarantine"
         let length = getxattr(source, name, nil, 0, 0, 0)
         guard length > 0 else { return }

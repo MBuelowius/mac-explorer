@@ -237,7 +237,7 @@ class BaseShellPage: NSView, IShellPage {
     }
 
     func navigateToPath(_ path: String) {
-        guard let location = ShellViewModel.location(for: path, relativeTo: workingDirectory) else { return }
+        guard let location = ShellViewModel.location(for: path, relativeTo: pageType == .zipFolder ? shellViewModel.location.path : workingDirectory) else { return }
         if displayedLayoutType == .columns, [.folder, .cloudDrive].contains(location.type), location.path.hasPrefix("/") {
             layoutByPath[location.path] = .columns
         }

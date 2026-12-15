@@ -50,6 +50,7 @@ class ListedItem: IListedItem, IGroupableItem {
     var maxSpace: Int64 = 0
     var spaceUsed: Int64 = 0
     var key: String?
+    var archiveEntry: (location: ZipStorageFolder, entry: ZipStorageFolder.Entry)?
     var itemFile: (any BaseStorageFile)?
 
     init(folderRelativeId: String? = nil) {
@@ -112,6 +113,7 @@ class ListedItem: IListedItem, IGroupableItem {
     }
 
     func setFileTagsAsync(_ tags: [String]) async throws {
+        guard archiveEntry == nil else { throw CocoaError(.fileWriteNoPermission) }
         let path = try getRequiredPath()
         let storage = Ioc.default.getRequiredService(IStorageService.self)
         guard let storable = try await storage.tryGetStorableAsync(path) else { throw CocoaError(.fileNoSuchFile) }

@@ -16,6 +16,7 @@ final class ShellViewModel {
         var type: ContentPageTypes
         var query: String? = nil
         var settingsItem: String? = nil
+        var archive: ZipStorageFolder? = nil
 
         static let home = Self(path: "Home", type: .home)
     }
@@ -46,13 +47,13 @@ final class ShellViewModel {
     private let thumbnails = NSCache<NSString, NSImage>()
 
     var location: Location { history.current }
-    var workingDirectory: String? { location.path.hasPrefix("/") ? location.path : nil }
-    var canRefresh: Bool { workingDirectory != nil || location.type == .ftp || location.path.hasPrefix("tag:") }
+    var workingDirectory: String? { location.type != .zipFolder && location.path.hasPrefix("/") ? location.path : nil }
+    var canRefresh: Bool { workingDirectory != nil || [.ftp, .zipFolder].contains(location.type) || location.path.hasPrefix("tag:") }
     var canNavigateBackward: Bool { !history.backStack.isEmpty }
     var canNavigateForward: Bool { !history.forwardStack.isEmpty }
     var canNavigateToParent: Bool {
         if location.type == .ftp { return FTPAddress(location.path)?.parent != nil }
-        return workingDirectory != nil || [.searchResults, .recycleBin].contains(location.type)
+        return workingDirectory != nil || [.searchResults, .recycleBin, .zipFolder].contains(location.type)
     }
     var sortOption: SortOption = .name { didSet { applyFilesAndFoldersChanges() } }
     var sortDirection: SortDirection = .ascending { didSet { applyFilesAndFoldersChanges() } }
@@ -104,6 +105,7 @@ final class ShellViewModel {
         if FTPAddress.matches(input) { return FTPAddress(input).map { .init(path: $0.path, type: .ftp) } }
         if input.hasPrefix("tag:") { return .init(path: input, type: .folder) }
         guard let url = URL.navigationURL(input, relativeTo: directory) else { return nil }
+        if let archive = ZipStorageFolder(path: url.path) { return .init(path: url.path, type: .zipFolder, archive: archive) }
         let trash = Ioc.default.getRequiredService(IStorageTrashBinService.self)
         // macOS: upstream's IsPageTypeCloudDrive comes from the folder's sync status; an iCloud folder is a cloud drive page.
         let type: ContentPageTypes = trash.isUnderTrashBin(url.path) ? .recycleBin
@@ -148,8 +150,8 @@ final class ShellViewModel {
             navigate(to: .init(path: parent.path, type: .ftp))
         } else if location.type == .searchResults, let path = workingDirectory, let destination = Self.location(for: path) {
             navigate(to: destination)
-        } else if location.type != .recycleBin, let path = workingDirectory,
-                  let parent = URL(fileURLWithPath: path).navigationParent,
+        } else if location.type != .recycleBin, location.path.hasPrefix("/"),
+                  let parent = URL(fileURLWithPath: location.path).navigationParent,
                   let destination = Self.location(for: parent.path) {
             navigate(to: destination)
         } else {
@@ -284,6 +286,26 @@ final class ShellViewModel {
                     }
                     await UniversalStorageEnumerator.loadFileTagsAsync(tagged)
                     entries = tagged
+                } else if location.type == .zipFolder {
+                    guard let archive = location.archive else { throw CocoaError(.fileNoSuchFile) }
+                    folder = nil
+                    let showDotFiles = Ioc.default.getRequiredService(IFoldersSettingsService.self).showDotFiles
+                    entries = try await archive.list().filter { showDotFiles || !$0.name.hasPrefix(".") }.map { entry in
+                        let item = ListedItem(folderRelativeId: entry.path)
+                        item.archiveEntry = (archive.child(entry.name), entry)
+                        item.itemPath = (location.path as NSString).appendingPathComponent(entry.name)
+                        item.itemNameRaw = entry.name
+                        item.itemDateModifiedReal = entry.modified
+                        item.primaryItemAttribute = entry.isDirectory || entry.isZip ? .folder : .file
+                        if !entry.isDirectory {
+                            item.fileExtension = (entry.name as NSString).pathExtension
+                            item.fileSizeBytes = entry.size
+                            item.isSizeKnown = true
+                        }
+                        let type = entry.isDirectory ? UTType.folder : UTType(filenameExtension: item.fileExtension ?? "") ?? .data
+                        item.itemType = type.localizedDescription
+                        return item
+                    }
                 } else if location.type == .searchResults, location.path.hasPrefix("/") {
                     folder = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)
                     self?.entries = []
@@ -438,6 +460,12 @@ final class ShellViewModel {
         if location.type == .ftp {
             let type = item.fileExtension.flatMap { UTType(filenameExtension: $0) }
             return NSWorkspace.shared.icon(for: item.isFolder ? .folder : type ?? .item)
+        }
+        if let entry = item.archiveEntry?.entry {
+            let type = entry.isDirectory ? UTType.folder : UTType(filenameExtension: item.fileExtension ?? "") ?? .data
+            let image = NSWorkspace.shared.icon(for: type)
+            item.fileImage = image
+            return image
         }
         if let path = item.itemPath {
             let image = NSWorkspace.shared.icon(forFile: path)

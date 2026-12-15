@@ -7,9 +7,10 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "Refiles", targets: ["FilesApp"])],
     targets: [
+        .systemLibrary(name: "CLibArchive", path: "src/CLibArchive"),
         .executableTarget(
             name: "FilesApp",
-            dependencies: ["FilesAppControls", "FilesShared", "FilesStorage"],
+            dependencies: ["FilesAppControls", "FilesShared", "FilesStorage", "CLibArchive"],
             path: "src/Files.App",
             resources: [.process("Strings"), .copy("Assets/FluentIcons/SidebarSections")]
         ),

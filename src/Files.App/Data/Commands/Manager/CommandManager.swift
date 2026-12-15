@@ -19,6 +19,8 @@ final class CommandManager: ICommandManager {
         settings = ioc.getRequiredService(IActionsSettingsService.self)
         actions = Self.createCommands(ioc)
         commands = Dictionary(uniqueKeysWithValues: actions.map { ($0.code, $0) })
+        let content = ioc.getRequiredService(IContentPageContext.self)
+        for action in actions { action.contentPageContext = content }
 
         settings.propertyChanged.sink { [weak self] key in
             if key == "ActionsV2" {
@@ -28,7 +30,7 @@ final class CommandManager: ICommandManager {
         }.store(in: &subscriptions)
 
         let changes: [PassthroughSubject<String, Never>] = [
-            ioc.getRequiredService(IContentPageContext.self).propertyChanged,
+            content.propertyChanged,
             ioc.getRequiredService(IDisplayPageContext.self).propertyChanged,
             ioc.getRequiredService(IHomePageContext.self).propertyChanged,
             ioc.getRequiredService(IMultitaskingContext.self).propertyChanged,

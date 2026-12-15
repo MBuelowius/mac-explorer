@@ -9,6 +9,7 @@ final class ActionCommand: IRichCommand {
     let code: CommandCodes
     let action: any IAction
     let defaultHotKeys: HotKeyCollection
+    weak var contentPageContext: (any IContentPageContext)?
 
     var hotKeys: HotKeyCollection { didSet { isCustomHotKeys = true } }
     private(set) var isCustomHotKeys = false
@@ -26,14 +27,13 @@ final class ActionCommand: IRichCommand {
     var isExecutable: Bool { isServiceAvailable && isAvailableOnCurrentPage && action.isExecutable }
 
     private var isAvailableOnCurrentPage: Bool {
-        guard Ioc.default.getService(IContentPageContext.self)?.pageType == .ftp else { return true }
+        guard let pageType = contentPageContext?.pageType, [.ftp, .zipFolder].contains(pageType) else { return true }
         switch code {
-        case .refreshItems, .copyItemPath, .copyItemPathWithQuotes, .undo, .redo:
+        case .refreshItems, .copyItemPath, .copyItemPathWithQuotes, .undo, .redo,
+             .copyItemFromHome, .copyItemFromSidebar, .copyItemFromShelf, .cutItemFromShelf, .deleteItemFromShelf:
             return true
-        case .copyItemFromHome, .copyItemFromSidebar, .copyItemFromShelf, .cutItemFromShelf, .deleteItemFromShelf:
-            return true
-        case .openItemWithApplicationPicker, .openProperties, .openClassicProperties, .editInNotepad,
-             .launchPreviewPopup, .playAll, .search:
+        case .openItemWithApplicationPicker, .openProperties, .openClassicProperties, .openFileLocation, .editInNotepad,
+             .launchPreviewPopup, .playAll, .search, .layoutColumns:
             return false
         default:
             return ![.archive, .create, .fileSystem, .git, .image, .install, .run].contains(category)
