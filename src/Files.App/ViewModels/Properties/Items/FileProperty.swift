@@ -171,6 +171,10 @@ struct FileProperty: Sendable {
         for (property, attribute) in spotlightAttributes {
             values[property] = MDItemCopyAttribute(item, attribute as CFString).flatMap(sendableValue)
         }
+        // Spotlight fills title and headline with the file name for archives and plain text; Windows leaves them empty.
+        for property in ["System.Title", "System.Subject"] where values[property] as? String == url.lastPathComponent {
+            values[property] = nil
+        }
         if let width = MDItemCopyAttribute(item, kMDItemPixelWidth) as? Int, let height = MDItemCopyAttribute(item, kMDItemPixelHeight) as? Int {
             values["System.Image.Dimensions"] = "\(width) x \(height)"
         }

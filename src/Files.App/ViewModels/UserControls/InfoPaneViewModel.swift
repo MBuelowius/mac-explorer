@@ -78,7 +78,7 @@ final class InfoPaneViewModel {
         shellPage = page
         pageChanges.removeAll()
         page?.propertyChanged
-            .filter { $0 == "selectedItems" }
+            .filter { $0 == "selectedItems" || $0 == "folder" }
             .sink { [weak self] _ in self?.contentPageContextPropertyChanged() }
             .store(in: &pageChanges)
         page?.contentChanged.sink { [weak self] in self?.contentPageContextPropertyChanged() }.store(in: &pageChanges)

@@ -18,7 +18,6 @@ final class MainPage: NSView, NSMenuDelegate {
     private let infoPaneSplitView = InfoPaneSplitView()
     private let infoPane = InfoPane()
     private var infoPaneMinimum: NSLayoutConstraint?
-    private var isApplyingInfoPaneSize = false
     private let infoPaneSettings = Ioc.default.getRequiredService(IInfoPaneSettingsService.self)
     private var toolbarHeight: NSLayoutConstraint?
     private var toolbarSpacing: NSLayoutConstraint?
@@ -96,9 +95,9 @@ final class MainPage: NSView, NSMenuDelegate {
         infoPaneSplitView.addArrangedSubview(pageContent)
         infoPaneSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: infoPaneSplitView)
-            .sink { [weak self] notification in
+            .sink { [weak self] _ in
                 // Only a divider drag stores the size, as upstream saves it when the splitter manipulation completes.
-                guard let self, !isApplyingInfoPaneSize, notification.userInfo?["NSSplitViewDividerIndex"] != nil, infoPane.superview != nil else { return }
+                guard let self, infoPaneSplitView.isDraggingDivider, infoPane.superview != nil else { return }
                 if infoPane.position == .right { infoPaneSettings.verticalSizePx = infoPane.frame.width } else { infoPaneSettings.horizontalSizePx = infoPane.frame.height }
             }
             .store(in: &changes)
@@ -269,9 +268,7 @@ final class MainPage: NSView, NSMenuDelegate {
         infoPaneSplitView.layoutSubtreeIfNeeded()
         let length = isRight ? infoPaneSplitView.bounds.width : infoPaneSplitView.bounds.height
         let size = isRight ? infoPaneSettings.verticalSizePx : infoPaneSettings.horizontalSizePx
-        isApplyingInfoPaneSize = true
         infoPaneSplitView.setPosition(length - size - infoPaneSplitView.dividerThickness, ofDividerAt: 0)
-        isApplyingInfoPaneSize = false
     }
 
     private func updateTagsContext() {
@@ -377,6 +374,16 @@ final class MainPage: NSView, NSMenuDelegate {
 
 // macOS: upstream's GridSplitter is transparent and sits in the 8 pt gap between the file area and the pane card.
 private final class InfoPaneSplitView: NSSplitView {
+    // Layout and window resizes move the divider too and post the same notification with a divider index.
+    private(set) var isDraggingDivider = false
+
     override var dividerThickness: CGFloat { 8 }
     override func drawDivider(in rect: NSRect) {}
+
+    // NSSplitView tracks the divider drag inside mouseDown and returns on mouse up.
+    override func mouseDown(with event: NSEvent) {
+        isDraggingDivider = true
+        defer { isDraggingDivider = false }
+        super.mouseDown(with: event)
+    }
 }
