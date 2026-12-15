@@ -12,7 +12,8 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         var countBelow = false
         let items: [ListedItem]
 
-        var headerHeight: CGFloat { countBelow ? 52 : 36 }
+        // macOS: 13 pt headings over 24 pt rows instead of WinUI's 16 pt over 36 pt.
+        var headerHeight: CGFloat { countBelow ? 44 : 28 }
     }
 
     private enum Row {
@@ -100,6 +101,8 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         // macOS: upstream's 8 pt ListView padding and inset selection -> the native inset table style.
         table.style = .inset
         table.intercellSpacing = .zero
+        // Lets effectiveRowSizeStyle report the user's Appearance > Sidebar icon size, which the row height follows.
+        table.rowSizeStyle = .default
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = true
         // macOS: a rectangular ring around the file list would sit inside the rounded pane; Finder shows none and
@@ -229,9 +232,9 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
 
     func groupHeader(_ section: Section, leading: CGFloat = rowContentInset) -> NSView {
         let title = fileLabel(section.title ?? "")
-        title.font = .systemFont(ofSize: 16, weight: .semibold)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         let count = fileLabel(section.count ?? "")
-        let secondary = App.brush("TextFillColorSecondaryBrush")
+        let secondary = NSColor.secondaryLabelColor
         count.textColor = secondary
         let heading = NSStackView(views: [title])
         heading.alignment = .firstBaseline

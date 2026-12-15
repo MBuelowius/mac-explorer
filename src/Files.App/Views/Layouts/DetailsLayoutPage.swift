@@ -12,14 +12,15 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var settingsChanges: AnyCancellable?
     private var isConfiguringColumns = false
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.getDetailsViewRowHeight(settings.detailsViewSize) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.detailsViewSize.rawValue, style: table.effectiveRowSizeStyle) }
     // Details shows sync status in its own column, as upstream does.
     override var showsSyncStatusBadge: Bool { false }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
         super.init(arguments)
-        let header = DataGridHeader(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
+        // macOS: the table's own 28 pt header height in place of WinUI's 40 pt DataGrid header.
+        let header = DataGridHeader(frame: table.headerView?.frame ?? .zero)
         header.page = self
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
@@ -156,7 +157,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
             ])
         } else {
             let label = fileLabel(cellText(definition, item: item), tooltip: definition.getToolTip?(item))
-            if definition.id == IDs.name { label.identifier = Self.itemNameIdentifier }
+            // macOS: as in Finder's list view, only the name is primary text; the other columns are secondary.
+            if definition.id == IDs.name { label.identifier = Self.itemNameIdentifier } else { label.textColor = .secondaryLabelColor }
             if definition.id == IDs.tag, let tags = item.fileTagsUI { label.attributedStringValue = Self.tagText(tags) }
             cell.addSubview(label)
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -193,8 +195,9 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         guard let shell = associatedInstance else { return }
         for column in table.tableColumns {
             let sorted = DetailsLayoutColumnDefinitions.get(column.identifier.rawValue)?.sortOption == shell.sortOption
-            let symbol = shell.sortDirection == .ascending ? "chevron.up" : "chevron.down"
-            table.setIndicatorImage(sorted ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil, in: column)
+            // macOS: WinUI sort glyphs -> the header's native sort indicators.
+            let indicator = shell.sortDirection == .ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator"
+            table.setIndicatorImage(sorted ? NSImage(named: indicator) : nil, in: column)
         }
     }
 

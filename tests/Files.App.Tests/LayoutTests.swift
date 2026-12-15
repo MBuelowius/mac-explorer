@@ -82,11 +82,20 @@ struct LayoutTests {
         #expect(BaseLayoutPage.pasteboardWriter(for: nil) == nil)
     }
 
-    @Test func gridTileHugsItsIconAndSizesMatchUpstreamMargins() {
-        let large = GridLayoutPage.gridItemMetrics(itemWidth: 220, iconSize: 128)
-        #expect(large.icon == 128 && large.box == 152 && large.height == 220)
-        let small = GridLayoutPage.gridItemMetrics(itemWidth: 80, iconSize: 96)
-        #expect(small.icon == 56 && small.box == 80 && small.height == 148)
+    @Test func gridTileUsesFinderIconViewSpacing() {
+        let large = GridLayoutPage.gridItemMetrics(iconSize: LayoutSizeKindHelper.getGridViewIconSize(.large), available: 1000)
+        #expect(large.icon == 128 && large.box == 136 && large.width == 172 && large.height == 186)
+        let narrow = GridLayoutPage.gridItemMetrics(iconSize: 128, available: 100)
+        #expect(narrow.icon == 56 && narrow.box == 64 && narrow.width == 100)
+    }
+
+    @MainActor
+    @Test func rowHeightsFollowSizeSettingAndRowSizeStyle() {
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.compact.rawValue, style: .medium) == 20)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.small.rawValue, style: .medium) == 24)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.extraLarge.rawValue, style: .medium) == 40)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.compact.rawValue, style: .small) == 18)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.extraLarge.rawValue, style: .large) == 48)
     }
 
     @Test func iconsBelowUpstreamThumbnailSizeSkipThumbnails() {
