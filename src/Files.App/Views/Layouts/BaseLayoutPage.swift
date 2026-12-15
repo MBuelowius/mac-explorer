@@ -216,20 +216,56 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
 
     func acceptDrop(_ info: any NSDraggingInfo, into folder: URL?) -> Bool {
         let operation = dropOperation(info, into: folder)
-        guard !operation.isEmpty, let target = dropTarget(folder), let shell = associatedInstance else { return false }
-        let location = shell.shellViewModel.location
+        guard !operation.isEmpty, let target = dropTarget(folder), associatedInstance != nil else { return false }
         let sources = dropSources(info)
-        let destinations = sources.map { target.appendingPathComponent($0.lastPathComponent).path }
+        if info.draggingPasteboard.availableType(from: [ShelfPane.shelfBinderType]) != nil {
+            // Items dragged from the shelf ask what to do, as upstream's Files_ShelfBinder drop flyout.
+            let point = convert(info.draggingLocation, from: nil)
+            DispatchQueue.main.async { [weak self] in self?.showShelfDropMenu(sources, into: target, at: point) }
+            return true
+        }
+        performDrop(operation == .move ? 1 : 0, sources: sources, into: target)
+        return true
+    }
+
+    private func showShelfDropMenu(_ sources: [URL], into target: URL, at point: NSPoint) {
+        let menu = NSMenu()
+        let folderName = target.path == "/" ? "/" : target.lastPathComponent
+        for (tag, resource) in ["CopyToFolderCaptionText", "MoveToFolderCaptionText", "LinkToFolderCaptionText"].enumerated() {
+            let item = menu.addItem(withTitle: resource.getLocalizedFormatResource(folderName),
+                                    action: #selector(shelfDropMenuItem(_:)), keyEquivalent: "")
+            item.tag = tag
+            item.target = self
+            item.representedObject = (sources, target)
+        }
+        menu.popUp(positioning: nil, at: point, in: self)
+    }
+
+    @objc private func shelfDropMenuItem(_ item: NSMenuItem) {
+        guard let (sources, target) = item.representedObject as? ([URL], URL) else { return }
+        performDrop(item.tag, sources: sources, into: target)
+    }
+
+    // 0 copies, 1 moves, 2 creates links.
+    private func performDrop(_ operation: Int, sources: [URL], into target: URL) {
+        guard let shell = associatedInstance else { return }
+        let location = shell.shellViewModel.location
+        let targets = sources.map { target.appendingPathComponent($0.lastPathComponent).path }
+        // Dropped items go through FilesystemHelpers so they show in the Status Center like a paste.
         let helpers = Ioc.default.getRequiredService(IFilesystemHelpers.self)
         Task { [weak shell] in
+            var failure: (any Error)?
             do {
-                if operation == .move { try await helpers.moveItemsAsync(sources.map(\.path), destinations, showDialog: false) }
-                else { try await helpers.copyItemsAsync(sources.map(\.path), destinations, showDialog: false) }
-            } catch { shell?.presentError(error) }
-            guard let shell, shell.shellViewModel.location == location else { return }
-            await shell.refreshClick()
+                switch operation {
+                case 1: try await helpers.moveItemsAsync(sources.map(\.path), targets, showDialog: false)
+                case 2: try await FilesystemOperations.createLinksAsync(sources.map(\.path), targets)
+                default: try await helpers.copyItemsAsync(sources.map(\.path), targets, showDialog: false)
+                }
+            } catch { failure = error }
+            guard let shell else { return }
+            if shell.shellViewModel.location == location { await shell.refreshClick() }
+            if let error = failure as NSError? { shell.presentError(error) }
         }
-        return true
     }
 
     func contextMenu(for item: ListedItem?, event: NSEvent) -> NSMenu? {

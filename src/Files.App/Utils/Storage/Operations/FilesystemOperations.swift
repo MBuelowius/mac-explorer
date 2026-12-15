@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import Darwin
 import Foundation
 
 // macOS: StorageFile/StorageFolder and IFileOperation calls -> FileManager, run off the main actor.
@@ -27,34 +28,61 @@ enum FilesystemOperations {
         return target
     }
 
-    // Returns the paths written; skipped items have none. Without collisions every conflict keeps both items.
     @concurrent static func copyItemsAsync(_ source: [String], _ destination: [String],
                                            _ collisions: [FileNameConflictResolveOptionType]? = nil) async throws -> [String] {
-        try transfer(source, destination, collisions, move: false)
+        try await transfer(source, destination, collisions, move: false)
     }
 
     @concurrent static func moveItemsAsync(_ source: [String], _ destination: [String],
                                            _ collisions: [FileNameConflictResolveOptionType]? = nil) async throws -> [String] {
-        try transfer(source, destination, collisions, move: true)
+        try await transfer(source, destination, collisions, move: true)
     }
 
-    private static func transfer(_ source: [String], _ destination: [String], _ collisions: [FileNameConflictResolveOptionType]?,
-                                 move: Bool) throws -> [String] {
-        try zip(source, destination).enumerated().compactMap { index, pair in
-            let (source, destination) = pair
-            let collision = collisions?[index] ?? .generateNewName
-            if collision == .skip { return nil }
-            if move, standardized(source) == standardized(destination) { return source }
-            try checkNotSubfolder(source, destination)
-            if collision == .replaceExisting, exists(destination), standardized(source) != standardized(destination) {
-                try replace(source, destination, move: move)
-                return destination
+    private static func transfer(_ source: [String], _ destination: [String],
+                                 _ collisions: [FileNameConflictResolveOptionType]?, move: Bool) async throws -> [String] {
+        var results: [String] = []
+        for (index, (source, destination)) in zip(source, destination).enumerated() {
+            if let path = try await transferItem(source, destination, collisions?[index] ?? .generateNewName, move: move) {
+                results.append(path)
             }
-            let target = getIncrementalName(destination)
-            if move { try FileManager.default.moveItem(atPath: source, toPath: target) }
-            else { try FileManager.default.copyItem(atPath: source, toPath: target) }
-            return target
         }
+        return results
+    }
+
+    @concurrent static func transferItem(_ source: String, _ destination: String, _ collision: FileNameConflictResolveOptionType,
+                                         move: Bool, progress: StatusCenterItemProgressModel? = nil,
+                                         size: (count: Int64, size: Int64)? = nil) async throws -> String? {
+        try Task.checkCancellation()
+        guard collision != .skip else { return nil }
+        let samePath = standardized(source) == standardized(destination)
+        if move && samePath {
+            reportTransferredItem(source, size: size, progress: progress)
+            return source
+        }
+        try checkNotSubfolder(source, destination)
+        if collision == .replaceExisting, !samePath, exists(destination) {
+            try replace(source, destination, move: move)
+            reportTransferredItem(source, size: size, progress: progress)
+            return destination
+        }
+        let target = getIncrementalName(destination)
+        if move && isSameVolume(source, (target as NSString).deletingLastPathComponent) {
+            try FileManager.default.moveItem(atPath: source, toPath: target)
+            reportTransferredItem(source, size: size, progress: progress)
+        } else {
+            try copy(source, to: target, progress: progress)
+            if move { try FileManager.default.removeItem(atPath: source) }
+        }
+        return target
+    }
+
+    private static func reportTransferredItem(_ path: String, size: (count: Int64, size: Int64)?,
+                                              progress: StatusCenterItemProgressModel?) {
+        guard let size, let progress else { return }
+        progress.fileName = (path as NSString).lastPathComponent
+        progress.addProcessedItemsCount(size.count)
+        progress.setProcessedSize(progress.current.processedSize + size.size)
+        progress.report()
     }
 
     // macOS: IFileOperation replaces a file and merges a folder into the existing one. The replaced item is set aside
@@ -114,8 +142,118 @@ enum FilesystemOperations {
         }
     }
 
-    @concurrent static func deleteItemsAsync(_ source: [String]) async throws {
-        for path in source { try FileManager.default.removeItem(atPath: path) }
+    @concurrent static func createLinksAsync(_ source: [String], _ destination: [String]) async throws {
+        for (source, destination) in zip(source, destination) {
+            let path = getIncrementalName(destination)
+            guard createOrUpdateLink(path, source) else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+            }
+        }
+    }
+
+    @concurrent static func deleteItemsAsync(_ source: [String], progress: StatusCenterItemProgressModel? = nil) async throws {
+        let sizes: [(count: Int64, size: Int64)] = if let progress { await discover(source, progress) } else { [] }
+        for (index, path) in source.enumerated() {
+            try Task.checkCancellation()
+            try FileManager.default.removeItem(atPath: path)
+            if let progress, sizes.indices.contains(index) {
+                progress.fileName = (path as NSString).lastPathComponent
+                progress.addProcessedItemsCount(sizes[index].count)
+                progress.report()
+            }
+        }
+    }
+
+    // Upstream's discovery pass: counts every item and byte below the sources so the card can show totals and percentages.
+    @discardableResult
+    @concurrent static func discover(_ source: [String], _ progress: StatusCenterItemProgressModel) async -> [(count: Int64, size: Int64)] {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+        let sizes = source.map { path -> (count: Int64, size: Int64) in
+            func size(_ url: URL) -> Int64 {
+                let values = try? url.resourceValues(forKeys: Set(keys))
+                return values?.isRegularFile == true ? Int64(values?.fileSize ?? 0) : 0
+            }
+            let url = URL(fileURLWithPath: path)
+            var result: (count: Int64, size: Int64) = (1, size(url))
+            let isLink = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            guard !isLink, let children = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return result }
+            for case let child as URL in children {
+                result.count += 1
+                result.size += size(child)
+            }
+            return result
+        }
+        progress.itemsCount = sizes.reduce(0) { $0 + $1.count }
+        progress.totalSize = sizes.reduce(0) { $0 + $1.size }
+        progress.enumerationCompleted = true
+        progress.report()
+        return sizes
+    }
+
+    private final class CopyContext {
+        let progress: StatusCenterItemProgressModel?
+        var processedSize: Int64
+
+        init(_ progress: StatusCenterItemProgressModel?) {
+            self.progress = progress
+            processedSize = progress?.current.processedSize ?? 0
+        }
+    }
+
+    private static let copyCallback: copyfile_callback_t = { what, stage, state, source, _, context in
+        guard !Task.isCancelled, stage != COPYFILE_ERR, let context else { return COPYFILE_QUIT }
+        let copy = Unmanaged<CopyContext>.fromOpaque(context).takeUnretainedValue()
+        guard let progress = copy.progress else { return COPYFILE_CONTINUE }
+        switch (what, stage) {
+        case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
+            var copied: off_t = 0
+            copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
+            progress.setProcessedSize(copy.processedSize + Int64(copied))
+        case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+            var info = stat()
+            if let source, lstat(source, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG { copy.processedSize += Int64(info.st_size) }
+            progress.setProcessedSize(copy.processedSize)
+            progress.addProcessedItemsCount(1)
+            progress.fileName = source.map { (String(cString: $0) as NSString).lastPathComponent }
+        case (COPYFILE_RECURSE_DIR, COPYFILE_FINISH):
+            progress.addProcessedItemsCount(1)
+        default:
+            return COPYFILE_CONTINUE
+        }
+        progress.report()
+        return COPYFILE_CONTINUE
+    }
+
+    private static func copy(_ source: String, to target: String, progress: StatusCenterItemProgressModel?) throws {
+        let manager = FileManager.default
+        let targetURL = URL(fileURLWithPath: target)
+        let staging = targetURL.deletingLastPathComponent().appendingPathComponent(".refiles-copy-\(UUID().uuidString)")
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        let stagedFile = staging.appendingPathComponent(targetURL.lastPathComponent).path
+        let context = CopyContext(progress)
+        let state = copyfile_state_alloc()
+        defer { copyfile_state_free(state) }
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(copyCallback, to: UnsafeRawPointer.self))
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(context).toOpaque())
+        let flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC)
+        let result = withExtendedLifetime(context) { copyfile(source, stagedFile, state, flags) }
+        let copyError = errno
+        try Task.checkCancellation()
+        guard result == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: copyError) ?? .EIO, userInfo: [NSFilePathErrorKey: source])
+        }
+        guard renamex_np(stagedFile, target, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO, userInfo: [NSFilePathErrorKey: target])
+        }
+    }
+
+    private static func isSameVolume(_ source: String, _ directory: String) -> Bool {
+        func volume(_ path: String) -> NSObject? {
+            (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier) as? NSObject
+        }
+        guard let source = volume(source), let target = volume(directory) else { return true }
+        return source.isEqual(target)
     }
 
     enum ElevatedOperation: String { case copy, move, delete }

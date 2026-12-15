@@ -8,11 +8,14 @@ import FilesShared
 @MainActor
 final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, TransferHelpers {
     private let trash: any IStorageTrashBinService
+    private let statusCenter: StatusCenterViewModel
     private let pasteboard: NSPasteboard
     private let ioc: Ioc
 
-    init(trash: any IStorageTrashBinService, pasteboard: NSPasteboard = .general, ioc: Ioc = .default) {
+    init(trash: any IStorageTrashBinService, statusCenter: StatusCenterViewModel = StatusCenterViewModel(),
+         pasteboard: NSPasteboard = .general, ioc: Ioc = .default) {
         self.trash = trash
+        self.statusCenter = statusCenter
         self.pasteboard = pasteboard
         self.ioc = ioc
     }
@@ -62,8 +65,26 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
 
     // macOS: SHFileOperation recycle -> the trash service, which records each item's origin for Restore.
     func deleteItemsAsync(_ paths: [String], permanently: Bool) async throws {
-        guard !permanently else { return try await FilesystemOperations.deleteItemsAsync(paths) }
-        for path in paths { _ = try await trash.trashItemAsync(at: URL(fileURLWithPath: path)) }
+        if permanently {
+            try await StatusCenterHelper.runOperation(statusCenter, {
+                StatusCenterHelper.addCard_Delete($0, $1, source: paths, itemsCount: $2, totalSize: $3, cancel: $4)
+            }) { progress in try await FilesystemOperations.deleteItemsAsync(paths, progress: progress) }
+            return
+        }
+        let trash = trash
+        try await StatusCenterHelper.runOperation(statusCenter, {
+            StatusCenterHelper.addCard_Recycle($0, $1, source: paths, itemsCount: $2, totalSize: $3, cancel: $4)
+        }) { progress in
+            progress.itemsCount = Int64(paths.count)
+            progress.enumerationCompleted = true
+            for path in paths {
+                try Task.checkCancellation()
+                _ = try await trash.trashItemAsync(at: URL(fileURLWithPath: path))
+                progress.fileName = (path as NSString).lastPathComponent
+                progress.addProcessedItemsCount(1)
+                progress.report()
+            }
+        }
     }
 
     func executeTransferAsync(_ paths: [String], in page: any IShellPage, move: Bool) async throws {
@@ -116,20 +137,41 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         }
         let tooLarge = await Self.itemsTooLargeForDestination(source, destination)
         for index in source.indices where tooLarge.contains(source[index]) { collisions[index] = .skip }
-        let move = operationType == .move
-        for index in source.indices where collisions[index] != .skip {
-            do {
-                _ = move ? try await FilesystemOperations.moveItemsAsync([source[index]], [destination[index]], [collisions[index]])
-                    : try await FilesystemOperations.copyItemsAsync([source[index]], [destination[index]], [collisions[index]])
-            } catch where Self.isAccessDenied(error) {
-                guard await requestAdminOperation() else { return .cancelled }
-                let remaining = source.indices.filter { $0 >= index && collisions[$0] != .skip }.map { i in
-                    let target = collisions[i] == .replaceExisting ? destination[i] : FilesystemOperations.getIncrementalName(destination[i])
-                    return [source[i], target, collisions[i] == .replaceExisting ? "1" : "0"]
+        let entries = source.indices.filter { collisions[$0] != .skip }
+        if !entries.isEmpty {
+            let move = operationType == .move
+            let transferSources = entries.map { source[$0] }
+            let transferTargets = entries.map { destination[$0] }
+            let transferCollisions = entries.map { collisions[$0] }
+            let result = try await StatusCenterHelper.runOperation(statusCenter, { center, result, count, size, cancel in
+                if move {
+                    StatusCenterHelper.addCard_Move(center, result, source: transferSources, destination: transferTargets,
+                                                    itemsCount: count, totalSize: size, cancel: cancel)
+                } else {
+                    StatusCenterHelper.addCard_Copy(center, result, source: transferSources, destination: transferTargets,
+                                                    itemsCount: count, totalSize: size, cancel: cancel)
                 }
-                try await FilesystemOperations.runElevatedAsync(move ? .move : .copy, remaining)
-                break
+            }) { progress in
+                let sizes = await FilesystemOperations.discover(transferSources, progress)
+                for index in transferSources.indices {
+                    do {
+                        _ = try await FilesystemOperations.transferItem(
+                            transferSources[index], transferTargets[index], transferCollisions[index],
+                            move: move, progress: progress, size: sizes[index])
+                    } catch where Self.isAccessDenied(error) {
+                        guard await self.requestAdminOperation() else { throw CancellationError() }
+                        try Task.checkCancellation()
+                        let remaining = transferSources.indices.dropFirst(index).map { i in
+                            let replace = transferCollisions[i] == .replaceExisting
+                            let target = replace ? transferTargets[i] : FilesystemOperations.getIncrementalName(transferTargets[i])
+                            return [transferSources[i], target, replace ? "1" : "0"]
+                        }
+                        try await FilesystemOperations.runElevatedAsync(move ? .move : .copy, remaining)
+                        break
+                    }
+                }
             }
+            if result == .cancelled { return .cancelled }
         }
         if !tooLarge.isEmpty, let dialogService {
             _ = await dialogService.showDialogAsync(FileTooLargeDialogViewModel(tooLarge))

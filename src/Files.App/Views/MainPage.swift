@@ -22,6 +22,9 @@ final class MainPage: NSView, NSMenuDelegate {
     private let appBackground = NSView()
     private var toolbarHeight: NSLayoutConstraint?
     private var toolbarSpacing: NSLayoutConstraint?
+    private let shelfPane = ShelfPane(viewModel: Ioc.default.getRequiredService(ShelfViewModel.self),
+                                      shelfContext: Ioc.default.getRequiredService(IShelfContext.self))
+    private var contentTrailing: [NSLayoutConstraint] = []
     private let contentContext = Ioc.default.getRequiredService(IMultiPanesContext.self)
     private let sidebarContext = Ioc.default.getRequiredService(ISidebarContext.self)
     private let tabsContext = Ioc.default.getRequiredService(IMultitaskingContext.self)
@@ -87,7 +90,19 @@ final class MainPage: NSView, NSMenuDelegate {
             innerContent.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
             view.leadingAnchor.constraint(equalTo: innerContent.leadingAnchor).isActive = true
-            view.trailingAnchor.constraint(equalTo: innerContent.trailingAnchor).isActive = true
+            contentTrailing.append(view.trailingAnchor.constraint(equalTo: innerContent.trailingAnchor))
+        }
+        // Upstream's ShelfPane column: the last column of the inner grid, spanning the toolbar and the page content, with
+        // a 4 pt gap. An info pane belongs between the page content and this column.
+        innerContent.addSubview(shelfPane)
+        shelfPane.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate(contentTrailing + [
+            shelfPane.topAnchor.constraint(equalTo: innerContent.topAnchor),
+            shelfPane.bottomAnchor.constraint(equalTo: innerContent.bottomAnchor, constant: -8),
+            shelfPane.trailingAnchor.constraint(equalTo: innerContent.trailingAnchor, constant: -8)
+        ])
+        shelfPane.itemFocused = { [weak self] in
+            App.execute(Ioc.default.getRequiredService(ICommandManager.self)[.clearSelection], in: self?.window)
         }
         let toolbarHeight = toolbar.heightAnchor.constraint(equalToConstant: toolbar.intrinsicContentSize.height)
         let toolbarSpacing = infoPaneSplitView.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 4)
@@ -127,6 +142,9 @@ final class MainPage: NSView, NSMenuDelegate {
             updateSidebarDisplayMode()
             updateToolbarVisibility()
         }.store(in: &changes)
+        tabControl.general.propertyChanged.sink { [weak self] key in
+            if key == "ShowShelfPane" { self?.updateShelfPane() }
+        }.store(in: &changes)
         sidebarControl.paneLengthChanged = { [weak self] in self?.viewModel.appearance.sidebarWidth = $0 }
         sidebarControl.displayModeChanged = { [weak self] mode in
             guard let self, mode != .minimal else { return }
@@ -162,6 +180,7 @@ final class MainPage: NSView, NSMenuDelegate {
 
         reloadSidebar()
         updateToolbarVisibility()
+        updateShelfPane()
         viewModel.loadTabs(in: tabControl, initialPath: initialPath, restoreSession: restoreSession, restoredState: restoredState)
     }
 
@@ -328,6 +347,12 @@ final class MainPage: NSView, NSMenuDelegate {
             if sidebarContext.canToggleSidebar != canToggle { sidebarContext.canToggleSidebar = canToggle }
         }
         navToolbar.setSidebarToggleVisible(minimal, isSidebarOpen: open)
+    }
+
+    private func updateShelfPane() {
+        let visible = tabControl.general.showShelfPane
+        shelfPane.isHidden = !visible
+        for constraint in contentTrailing { constraint.constant = visible ? -(shelfPane.fittingSize.width + 12) : 0 }
     }
 
     private func updateToolbarVisibility() {

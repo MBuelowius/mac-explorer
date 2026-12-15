@@ -14,11 +14,8 @@ struct ToggleShelfPaneAction: IToggleAction {
 
     var glyph: RichGlyph { RichGlyph(themedIconStyle: "App.ThemedIcons.Shelf") }
 
-    var isAccessibleGlobally: Bool { _isDebugAssertConfiguration() }
-
-    var isExecutable: Bool {
-        _isDebugAssertConfiguration()
-    }
+    // Upstream limits the shelf to Dev builds until the feature is ready ("TODO Remove IsExecutable when shelf feature is
+    // ready"); the port's shelf collects and hands out items, so the toggle is available in every build.
 
     var isOn: Bool { general.showShelfPane }
 
