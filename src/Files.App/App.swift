@@ -137,29 +137,67 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         }
     }
 
-    private struct MenuCommand {
+    struct MenuCommand {
         let command: any IRichCommand
         let prepare: (() -> (() -> Void))?
     }
 
-    static func commandMenu(_ codes: [CommandCodes], title: String = "", prepare: (() -> (() -> Void))? = nil) -> NSMenu {
+    /// `.none` in `codes` marks a group boundary and becomes one separator.
+    static func commandMenu(_ codes: [CommandCodes], title: String = "", prepare: (() -> (() -> Void))? = nil,
+                            ioc: Ioc = .default) -> NSMenu {
         let menu = NSMenu(title: title)
-        for code in codes { menu.addItem(commandMenuItem(code, prepare: prepare)) }
+        addCommands(codes, to: menu, prepare: prepare, ioc: ioc)
+        if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.numberOfItems - 1) }
         return menu
     }
 
-    private static func commandMenuItem(_ code: CommandCodes, prepare: (() -> (() -> Void))? = nil) -> NSMenuItem {
-        let commands = Ioc.default.getRequiredService(IModifiableCommandManager.self)
+    private static func addCommands(_ codes: [CommandCodes], to menu: NSMenu, prepare: (() -> (() -> Void))? = nil, ioc: Ioc) {
+        for code in codes {
+            if code != .none {
+                menu.addItem(commandMenuItem(code, prepare: prepare, ioc: ioc))
+            } else if menu.items.last.map({ !$0.isSeparatorItem }) == true {
+                menu.addItem(.separator())
+            }
+        }
+    }
+
+    private static func commandMenuItem(_ code: CommandCodes, prepare: (() -> (() -> Void))?, ioc: Ioc) -> NSMenuItem {
+        let commands = ioc.getRequiredService(IModifiableCommandManager.self)
         let command = commands[code]
-        let item = NSMenuItem(title: command.label, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
-        item.target = NSApp.delegate
+        let item = NSMenuItem(title: command.menuLabel, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
+        item.target = NSApp?.delegate
         item.representedObject = MenuCommand(command: command, prepare: prepare)
+        item.setVisibleImage(command.glyph.menuImage())
         configure(item, for: command)
         return item
     }
 
+    // macOS: AppKit keeps a submenu's parent enabled; this one greys out when none of its commands can run.
+    private final class CommandSubmenuItem: NSMenuItem {
+        override var isEnabled: Bool {
+            get {
+                // AppKit reads menu state on the main thread only.
+                nonisolated(unsafe) let items = submenu?.items ?? []
+                return MainActor.assumeIsolated {
+                    items.contains {
+                        ($0.representedObject as? MenuCommand)?.command.isExecutable == true || ($0 as? CommandSubmenuItem)?.isEnabled == true
+                    }
+                }
+            }
+            set {}
+        }
+    }
+
+    private static func submenuItem(_ resource: String, glyph: String? = nil, _ codes: [CommandCodes], ioc: Ioc) -> NSMenuItem {
+        let title = resource.getLocalizedResource()
+        let item = CommandSubmenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = commandMenu(codes, title: title, ioc: ioc)
+        item.setVisibleImage(glyph.flatMap { RichGlyph(themedIconStyle: "App.ThemedIcons.\($0)").menuImage() })
+        return item
+    }
+
     private static func configure(_ item: NSMenuItem, for command: any IRichCommand) {
-        item.title = command.label
+        item.title = command.menuLabel
         let key = command.menuKeyEquivalent
         item.keyEquivalent = key.key
         item.keyEquivalentModifierMask = key.modifierMask
@@ -187,88 +225,139 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     }
 
     private func installMenu(in application: NSApplication) {
-        // macOS: WinUI toolbar and context commands -> native File, Edit, View, Go and Window menu entries.
+        let menus = Self.makeMenuBar()
+        application.mainMenu = menus.bar
+        application.servicesMenu = menus.services
+        application.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
+        application.windowsMenu = menus.window
+        // macOS: the Help menu gets the system menu search field.
+        application.helpMenu = menus.help
+        let commands = Ioc.default.getRequiredService(ICommandManager.self)
+        commandChanges = commands.propertyChanged.sink { [weak bar = menus.bar] in
+            if let bar { Self.updateKeyEquivalents(in: bar) }
+        }
+    }
+
+    // macOS: WinUI toolbar, context and keyboard commands -> the App, File, Edit, View, Go, Window and Help menus.
+    // Items without a target reach the key window and then this delegate through the responder chain.
+    static func makeMenuBar(ioc: Ioc = .default) -> (bar: NSMenu, services: NSMenu, window: NSMenu, help: NSMenu) {
         let menuBar = NSMenu()
-        let applicationMenu = NSMenu(title: Self.applicationName)
-        let file = Self.commandMenu([.newWindow, .newTab, .reopenClosedTab, .closeSelectedTab], title: "File".getLocalizedResource())
+        let applicationMenu = NSMenu(title: applicationName)
+        let file = commandMenu([.newWindow, .newTab], title: "File".getLocalizedResource(), ioc: ioc)
         let edit = NSMenu(title: "Edit".getLocalizedResource())
-        let view = Self.commandMenu([.toggleSidebar, .toggleToolbar, .toggleShowHiddenItems, .toggleShowFileExtensions, .toggleFullScreen], title: "MacOS.View".getLocalizedResource())
-        let go = Self.commandMenu([.navigateBack, .navigateForward, .navigateUp, .navigateHome, .editPath, .refreshItems, .search, .openCommandPalette, .openTerminal], title: "MacOS.Go".getLocalizedResource())
+        let view = commandMenu([
+            .toggleSidebar, .toggleToolbar, .toggleFilterHeader, .toggleShelfPane, .toggleDetailsPane, .togglePreviewPane,
+            .toggleInfoPane, .toggleDualPane, .none, .toggleShowHiddenItems, .toggleShowFileExtensions, .toggleDotFilesSetting
+        ], title: "MacOS.View".getLocalizedResource(), ioc: ioc)
+        let go = commandMenu([
+            .navigateBack, .navigateForward, .navigateUp, .navigateHome, .none, .editPath, .goToFolderAlias, .refreshItems, .none,
+            .openTerminal, .openInIDE, .openRepoInIDE
+        ], title: "MacOS.Go".getLocalizedResource(), ioc: ioc)
+        go.addItem(submenuItem("Git", glyph: "Git", [.gitClone, .gitInit, .none, .gitFetch, .gitPull, .gitPush, .gitSync], ioc: ioc))
         let window = NSMenu(title: "Window".getLocalizedResource())
-        for menu in [applicationMenu, file, edit, view, go, window] {
+        let help = commandMenu([.openHelp, .openReleaseNotes, .none, .openLogFile, .openSettingsFile],
+                               title: "Help".getLocalizedResource(), ioc: ioc)
+        for menu in [applicationMenu, file, edit, view, go, window, help] {
             let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
             item.submenu = menu
             menuBar.addItem(item)
         }
 
-        applicationMenu.addItem(withTitle: String(format: "MacOS.AboutApplication".getLocalizedResource(), Self.applicationName),
-                                action: #selector(showAbout(_:)), keyEquivalent: "").target = self
+        applicationMenu.addItem(withTitle: String(format: "MacOS.AboutApplication".getLocalizedResource(), applicationName),
+                                action: #selector(showAbout(_:)), keyEquivalent: "")
         applicationMenu.addItem(.separator())
-        applicationMenu.addItem(Self.commandMenuItem(.openSettings))
-        applicationMenu.addItem(.separator())
+        addCommands([.openSettings, .none, .emptyRecycleBin, .none], to: applicationMenu, ioc: ioc)
         let services = NSMenu(title: "MacOS.Services".getLocalizedResource())
         applicationMenu.addItem(withTitle: services.title, action: nil, keyEquivalent: "").submenu = services
-        application.servicesMenu = services
-        application.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
         applicationMenu.addItem(.separator())
-        applicationMenu.addItem(withTitle: String(format: "MacOS.HideApplication".getLocalizedResource(), Self.applicationName),
-                                action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = application
-        let hideOthers = applicationMenu.addItem(withTitle: "MacOS.HideOthers".getLocalizedResource(),
-                                                 action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
-        hideOthers.target = application
-        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        applicationMenu.addItem(withTitle: String(format: "MacOS.HideApplication".getLocalizedResource(), applicationName),
+                                action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        applicationMenu.addItem(withTitle: "MacOS.HideOthers".getLocalizedResource(),
+                                action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
         applicationMenu.addItem(withTitle: "MacOS.ShowAll".getLocalizedResource(),
-                                action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "").target = application
+                                action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         applicationMenu.addItem(.separator())
-        applicationMenu.addItem(withTitle: String(format: "MacOS.QuitApplication".getLocalizedResource(), Self.applicationName),
-                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = application
+        applicationMenu.addItem(withTitle: String(format: "MacOS.QuitApplication".getLocalizedResource(), applicationName),
+                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        file.addItem(.separator())
-        for code in [CommandCodes.createFolder, .createFile, .openItem, .openProperties, .rename, .deleteItem, .shareItem] {
-            file.addItem(Self.commandMenuItem(code))
-        }
+        file.addItem(submenuItem("BaseLayoutContextFlyoutNew.Label", glyph: "New.Item",
+                                 [.createFolder, .createFile, .createShortcutFromDialog], ioc: ioc))
+        addCommands([
+            .none, .openItem, .openItemWithApplicationPicker, .openParentFolder, .openFileLocation, .openInNewTab, .openInNewWindow,
+            .openInNewPane, .openInOtherPane, .openCurrentFolderInOtherPane, .openAllTagged, .launchPreviewPopup, .none,
+            .closeSelectedTab, .closeOtherTabsSelected
+        ], to: file, ioc: ioc)
+        // macOS: Cmd-Shift-W closes the window, as upstream's Close all tabs (same shortcut) does once the last tab closes.
+        file.addItem(withTitle: "MacOS.CloseWindow".getLocalizedResource(), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            .keyEquivalentModifierMask = [.command, .shift]
+        addCommands([
+            .reopenClosedTab, .duplicateSelectedTab, .none, .openProperties, .rename, .shareItem, .createShortcut,
+            .createFolderWithSelection, .calculateFolderSize, .flattenFolder, .none
+        ], to: file, ioc: ioc)
+        file.addItem(submenuItem("Compress", glyph: "Zip", [.compressIntoArchive, .compressIntoZip, .compressIntoSevenZip], ioc: ioc))
+        file.addItem(submenuItem("Extract", glyph: "Zip", [
+            .decompressArchive, .decompressArchiveHereSmart, .decompressArchiveHere, .decompressArchiveToChildFolder
+        ], ioc: ioc))
+        file.addItem(submenuItem("SetAsBackgroundFlyout", glyph: "SetWallpaper.16",
+                                 [.setAsWallpaperBackground, .setAsAppBackground], ioc: ioc))
+        addCommands([
+            .rotateLeft, .rotateRight, .playAll, .editInNotepad, .installFont, .installCertificate, .none,
+            .pinFolderToSidebar, .unpinFolderFromSidebar, .removeTags, .downloadNow, .removeDownload, .none,
+            .deleteItem, .deleteItemPermanently, .restoreRecycleBin, .restoreAllRecycleBin
+        ], to: file, ioc: ioc)
 
         // macOS: WinUI editing commands -> AppKit responder-chain items, with file actions on the window.
-        let editing: [(String, Selector, String, NSEvent.ModifierFlags)] = [
-            ("Undo", #selector(MainWindow.undo(_:)), "z", .command),
-            ("Redo", #selector(MainWindow.redo(_:)), "z", [.command, .shift]),
-            ("Cut", #selector(NSText.cut(_:)), "x", .command),
-            ("Copy", #selector(NSText.copy(_:)), "c", .command),
-            ("Paste", #selector(NSText.paste(_:)), "v", .command),
-            ("SelectAll", #selector(NSText.selectAll(_:)), "a", .command)
+        let editing: [(String, Selector, String, NSEvent.ModifierFlags, [CommandCodes])] = [
+            ("Undo", #selector(MainWindow.undo(_:)), "z", .command, []),
+            ("Redo", #selector(MainWindow.redo(_:)), "z", [.command, .shift], [.none]),
+            ("Cut", #selector(NSText.cut(_:)), "x", .command, []),
+            ("Copy", #selector(NSText.copy(_:)), "c", .command, []),
+            ("Paste", #selector(NSText.paste(_:)), "v", .command, [.pasteItemToSelection, .pasteItemAsShortcut, .none]),
+            ("SelectAll", #selector(NSText.selectAll(_:)), "a", .command, [.invertSelection, .clearSelection, .toggleSelect, .none])
         ]
-        for (resource, action, equivalent, modifiers) in editing {
-            if resource == "Cut" || resource == "SelectAll" { edit.addItem(.separator()) }
+        for (resource, action, equivalent, modifiers, following) in editing {
             edit.addItem(withTitle: resource.getLocalizedResource(), action: action, keyEquivalent: equivalent)
                 .keyEquivalentModifierMask = modifiers
+            addCommands(following, to: edit, ioc: ioc)
         }
-        for code in [CommandCodes.copyItemPath, .pasteItemAsShortcut, .invertSelection, .clearSelection] { edit.addItem(Self.commandMenuItem(code)) }
+        addCommands([.copyItemPath, .copyItemPathWithQuotes, .copyPath, .copyPathWithQuotes, .none, .search], to: edit, ioc: ioc)
 
         view.addItem(.separator())
-        for (resource, codes) in [("Layout", ToolbarViewModel.layouts), ("SortBy", ToolbarViewModel.sorts), ("GroupBy", ToolbarViewModel.groups)] {
-            let title = resource.getLocalizedResource()
-            let item = view.addItem(withTitle: title, action: nil, keyEquivalent: "")
-            item.submenu = Self.commandMenu(codes, title: title)
+        view.addItem(submenuItem("Layout", glyph: "IconLayout.Grid", ToolbarViewModel.layouts + [
+            .layoutAdaptive, .none, .layoutIncreaseSize, .layoutDecreaseSize
+        ], ioc: ioc))
+        view.addItem(submenuItem("SortBy", glyph: "Sorting", [
+            .sortByName, .sortByDateModified, .sortByDateCreated, .sortByType, .sortBySize, .sortBySyncStatus, .sortByTag, .sortByPath,
+            .sortByOriginalFolder, .sortByDateDeleted, .none, .sortAscending, .sortDescending, .toggleSortDirection, .none,
+            .sortFoldersFirst, .sortFilesFirst, .sortFilesAndFoldersTogether
+        ], ioc: ioc))
+        let group = submenuItem("GroupBy", glyph: "Grouping", [
+            .groupByNone, .groupByName, .groupByDateModified, .groupByType, .groupBySize, .groupBySyncStatus, .groupByTag,
+            .groupByFolderPath, .groupByOriginalFolder, .groupByDateDeleted
+        ], ioc: ioc)
+        // Upstream nests the date units under each date, as its context menu does.
+        for (resource, codes) in [("DateModifiedLowerCase", [CommandCodes.groupByDateModifiedDay, .groupByDateModifiedMonth, .groupByDateModifiedYear]),
+                                  ("DateDeleted", [.groupByDateDeletedDay, .groupByDateDeletedMonth, .groupByDateDeletedYear])] {
+            group.submenu?.addItem(submenuItem(resource, codes, ioc: ioc))
         }
-        view.addItem(Self.commandMenuItem(.toggleFilterHeader))
-        view.addItem(Self.commandMenuItem(.customizeToolbar))
+        addCommands([.none, .groupByYear, .groupByMonth, .toggleGroupByDateUnit, .none, .groupAscending, .groupDescending,
+                     .toggleGroupDirection], to: group.submenu!, ioc: ioc)
+        view.addItem(group)
+        addCommands([.none, .customizeColumns, .autoFitColumns, .customizeToolbar, .none], to: view, ioc: ioc)
+        view.addItem(submenuItem("SettingsAppearanceTheme", [.setDefaultTheme, .setLightTheme, .setDarkTheme, .none, .toggleAppTheme], ioc: ioc))
+        // macOS: AppKit adds its own Enter Full Screen item to View, which replaces upstream's Toggle full screen there.
+        addCommands([.none, .openCommandPalette], to: view, ioc: ioc)
 
         window.addItem(withTitle: "MacOS.Minimize".getLocalizedResource(), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "MacOS.Zoom".getLocalizedResource(), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        window.addItem(.separator())
-        for code in [CommandCodes.previousTab, .nextTab, .splitPaneVertically, .splitPaneHorizontally,
-                     .arrangePanesVertically, .arrangePanesHorizontally, .focusOtherPane, .closeActivePane] {
-            window.addItem(Self.commandMenuItem(code))
-        }
-        window.addItem(.separator())
-        window.addItem(withTitle: "MacOS.BringAllToFront".getLocalizedResource(), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "").target = application
-
-        application.mainMenu = menuBar
-        application.windowsMenu = window
-        let commands = Ioc.default.getRequiredService(ICommandManager.self)
-        commandChanges = commands.propertyChanged.sink { [weak menuBar] in
-            if let menuBar { Self.updateKeyEquivalents(in: menuBar) }
-        }
+        addCommands([
+            .none, .previousTab, .nextTab, .none, .splitPaneVertically, .splitPaneHorizontally, .arrangePanesVertically,
+            .arrangePanesHorizontally, .focusOtherPane, .closeActivePane, .none, .toggleCompactOverlay, .enterCompactOverlay,
+            .exitCompactOverlay, .none
+        ], to: window, ioc: ioc)
+        window.addItem(withTitle: "MacOS.BringAllToFront".getLocalizedResource(), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        return (menuBar, services, window, help)
     }
 
     private static func updateKeyEquivalents(in menu: NSMenu) {

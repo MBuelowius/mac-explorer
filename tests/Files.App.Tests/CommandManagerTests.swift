@@ -159,4 +159,45 @@ struct CommandManagerTests {
         viewModel.restoreDefaults()
         #expect(settings.actionsV2 == nil && commands[.copyItem].hotKeys.contains(HotKey(.c, .ctrl)))
     }
+
+    @Test
+    func menuBarReachesEveryCommandWithSymbolsAndDistinctShortcuts() {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ioc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        var reached: Set<CommandCodes> = [.undo, .redo, .cutItem, .copyItem, .pasteItem, .selectAll] // Edit's responder-chain items
+        var shortcuts: [String] = []
+        func walk(_ menu: NSMenu) {
+            for item in menu.items {
+                if let code = (item.representedObject as? App.MenuCommand)?.command.code {
+                    reached.insert(code)
+                    // AppKit's own items (About, Hide) keep its automatic image choice.
+                    if #available(macOS 27, *), item.image != nil { #expect(item.preferredImageVisibility == .visible) }
+                }
+                if !item.keyEquivalent.isEmpty { shortcuts.append("\(item.keyEquivalentModifierMask.rawValue) \(item.keyEquivalent)") }
+                if let submenu = item.submenu { walk(submenu) }
+            }
+        }
+        let bar = App.makeMenuBar(ioc: ioc).bar
+        walk(bar)
+        // No window, so nothing in Go > Git can run and its parent greys out.
+        #expect(bar.item(withTitle: "Go")?.submenu?.item(withTitle: "Git")?.isEnabled == false)
+
+        // Variants bound to the right-clicked Home, sidebar, shelf or tab item; Close all tabs, which Close Window covers;
+        // the New item dialog, whose choices File > New lists; and Toggle full screen, which AppKit's Enter Full Screen replaces.
+        let contextOnly: Set<CommandCodes> = [
+            .copyItemFromHome, .openInNewPaneFromHome, .openInNewTabFromHome, .openInNewWindowFromHome, .openInOtherPaneFromHome,
+            .openTerminalFromHome, .copyItemFromSidebar, .openInNewPaneFromSidebar, .openInNewTabFromSidebar,
+            .openInNewWindowFromSidebar, .openInOtherPaneFromSidebar, .openTerminalFromSidebar, .copyItemFromShelf,
+            .cutItemFromShelf, .deleteItemFromShelf, .closeTabsToTheLeftSelected, .closeTabsToTheRightSelected, .closeAllTabs,
+            .addItem, .toggleFullScreen
+        ]
+        let commands = ioc.getRequiredService(ICommandManager.self).all.filter { $0.code != .none }
+        let missing = commands.map(\.code).filter { !reached.contains($0) && !contextOnly.contains($0) }
+        #expect(missing.isEmpty, Comment(rawValue: "\(missing)"))
+        #expect(Set(shortcuts).count == shortcuts.count, Comment(rawValue: "\(shortcuts.sorted())"))
+        for command in commands where !command.glyph.isNone {
+            #expect(command.glyph.menuImage()?.isTemplate == true, Comment(rawValue: command.code.rawValue))
+        }
+    }
 }

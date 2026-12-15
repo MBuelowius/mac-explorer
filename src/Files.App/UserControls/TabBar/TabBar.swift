@@ -373,8 +373,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             beginDrag(item, from: header, event: event)
         }
         let menu = App.commandMenu([
-            .newTab, .duplicateSelectedTab, .closeTabsToTheLeftSelected, .closeTabsToTheRightSelected,
-            .closeOtherTabsSelected, .reopenClosedTab
+            .newTab, .duplicateSelectedTab, .none, .closeTabsToTheLeftSelected, .closeTabsToTheRightSelected,
+            .closeOtherTabsSelected, .none, .reopenClosedTab
         ], prepare: { [weak self, weak item] in
             self?.setContextTab(item)
             return { [weak self] in self?.setContextTab(nil) }
@@ -522,7 +522,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
 
     private func tabActionsMenu() -> NSMenu {
         App.commandMenu([
-            .newWindow, .enterCompactOverlay, .exitCompactOverlay, .splitPaneVertically, .splitPaneHorizontally,
+            .newWindow, .enterCompactOverlay, .exitCompactOverlay, .none, .splitPaneVertically, .splitPaneHorizontally,
             .arrangePanesVertically, .arrangePanesHorizontally, .closeActivePane
         ])
     }

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesAppControls
 import Combine
 import FilesShared
 
@@ -77,13 +78,15 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                 addCommand(.openInOtherPaneFromHome, item: item, to: menu)
             }
         }
+        endGroup(menu)
         if allowsCopy { addCommand(.copyItemFromHome, item: item, to: menu) }
         if isFolder || allowsFileProperties {
-            addMenuItem("Properties", to: menu) { [weak self] in self?.showProperties(url) }
+            addMenuItem("Properties", icon: "Properties", to: menu) { [weak self] in self?.showProperties(url) }
         }
         if isFolder, settings.showPinToSideBar {
             let pinned = quickAccess.isItemPinned(path)
-            addMenuItem(pinned ? "UnpinFolderFromSidebar" : "PinFolderToSidebar", to: menu) { [weak self] in
+            addMenuItem(pinned ? "UnpinFolderFromSidebar" : "PinFolderToSidebar", icon: pinned ? "FavoritePinRemove" : "FavoritePin",
+                        to: menu) { [weak self] in
                 guard let self else { return }
                 Task {
                     do {
@@ -94,6 +97,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
             }
         }
         if !isFolder {
+            endGroup(menu)
             // macOS: the shell's Open With handlers -> Launch Services applications for the URL.
             let applications = NSWorkspace.shared.urlsForApplications(toOpen: url)
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
@@ -109,9 +113,11 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                         }
                     }
                 }
-                menu.addItem(withTitle: "OpenWith".getLocalizedResource(), action: nil, keyEquivalent: "").submenu = openWith
+                let item = menu.addItem(withTitle: "OpenWith".getLocalizedResource(), action: nil, keyEquivalent: "")
+                item.submenu = openWith
+                item.setVisibleImage(ToolbarButton.menuImage(forThemedIcon: "OpenWith", appearance: .currentDrawing()))
             }
-            addMenuItem("OpenFileLocation", to: menu) { [weak self] in
+            addMenuItem("OpenFileLocation", icon: "\u{E8DA}", to: menu) { [weak self] in
                 guard let shell = self?.shell else { return }
                 Task {
                     await shell.updatePathUIToWorkingDirectoryAsync(url.deletingLastPathComponent().path,
@@ -120,20 +126,29 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
             }
         }
         if allowsTerminal, settings.showOpenTerminal, commands.openTerminalFromHome.isExecutable {
-            menu.addItem(.separator())
+            endGroup(menu)
             addCommand(.openTerminalFromHome, item: item, to: menu)
         }
         return menu
     }
 
-    func addMenuItem(_ resource: String, to menu: NSMenu, perform: @escaping () -> Void) {
-        appendItem(resource.getLocalizedResource(), to: menu, perform: perform)
+    func endGroup(_ menu: NSMenu) {
+        if menu.items.last.map({ !$0.isSeparatorItem }) == true { menu.addItem(.separator()) }
     }
 
-    private func appendItem(_ title: String, to menu: NSMenu, perform: @escaping () -> Void) {
+    /// `icon` is a ThemedIcon key from the toolbar's SF Symbol map.
+    func addMenuItem(_ resource: String, icon: String? = nil, asksForInput: Bool = false, to menu: NSMenu,
+                     perform: @escaping () -> Void) {
+        let item = appendItem(resource.getLocalizedResource() + (asksForInput ? "\u{2026}" : ""), to: menu, perform: perform)
+        item.setVisibleImage(icon.flatMap { ToolbarButton.menuImage(forThemedIcon: $0, appearance: .currentDrawing()) })
+    }
+
+    @discardableResult
+    private func appendItem(_ title: String, to menu: NSMenu, perform: @escaping () -> Void) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: #selector(runMenuItem(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = perform
+        return item
     }
 
     @objc private func runMenuItem(_ sender: NSMenuItem) {
@@ -145,7 +160,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                             title: String? = nil, parameter: Any? = nil) {
         let command = commands[code]
         guard command.isExecutable else { return }
-        appendItem(title?.getLocalizedResource() ?? command.label, to: menu) { [weak self] in
+        let entry = appendItem(title?.getLocalizedResource() ?? command.menuLabel, to: menu) { [weak self] in
             guard let self else { return }
             Task {
                 home.rightClickedItem = item
@@ -154,6 +169,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                 catch { showError(error) }
             }
         }
+        entry.setVisibleImage(command.glyph.menuImage())
     }
 
     private func showProperties(_ url: URL) {

@@ -29,7 +29,7 @@ final class RecentFilesWidgetViewModel: BaseWidgetViewModel {
 
     func itemMenu(_ item: RecentItem) -> NSMenu {
         let menu = buildItemContextMenu(item, isFolder: false)
-        menu.addItem(.separator())
+        endGroup(menu)
         addMenuItem("RecentItemRemoveText", to: menu) { [weak self] in self?.recent.remove(item) }
         addMenuItem("RecentItemClearAllText", to: menu) { [weak self] in self?.recent.clear() }
         return menu

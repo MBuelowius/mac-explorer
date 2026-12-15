@@ -303,10 +303,10 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         var codes: [CommandCodes] = [.openInNewTabFromSidebar, .openInNewWindowFromSidebar, .openInNewPaneFromSidebar, .openInOtherPaneFromSidebar]
         if location is RecycleBinLocationItem {
-            codes += [.emptyRecycleBin]
+            codes += [.none, .emptyRecycleBin]
         } else if location.itemType != .fileTag {
-            codes += [.openTerminalFromSidebar, .copyItemFromSidebar]
-            if location.section == .pinned { codes += [.unpinFolderFromSidebar] }
+            codes += [.none, .openTerminalFromSidebar, .copyItemFromSidebar]
+            if location.section == .pinned { codes += [.none, .unpinFolderFromSidebar] }
         }
         let menu = App.commandMenu(codes, prepare: { [weak self, weak location] in
             self?.sidebarContext.rightClickedItem = location

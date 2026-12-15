@@ -258,7 +258,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         menu.addItem(.separator())
         let fit = menu.addItem(withTitle: "AutoFitColumns".getLocalizedResource(), action: #selector(fitFromMenu), keyEquivalent: "")
         fit.target = self
-        let customize = menu.addItem(withTitle: "CustomizeColumns".getLocalizedResource(), action: #selector(customizeColumns), keyEquivalent: "")
+        // macOS: the item opens the column chooser window, so its title ends in an ellipsis.
+        let customize = menu.addItem(withTitle: "CustomizeColumns".getLocalizedResource() + "\u{2026}", action: #selector(customizeColumns), keyEquivalent: "")
         customize.target = self
         return menu
     }

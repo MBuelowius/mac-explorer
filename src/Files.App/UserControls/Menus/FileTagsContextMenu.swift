@@ -29,8 +29,8 @@ final class FileTagsContextMenu: NSObject {
             item.representedObject = handler
             item.tag = index
             item.state = isCommon(tag, in: selectedItems) ? .on : .off
-            item.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(paletteColors: [tag.displayColor]))
+            item.setVisibleImage(NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [tag.displayColor])))
             return item
         }
     }
