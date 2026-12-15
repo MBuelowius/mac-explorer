@@ -110,7 +110,7 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
         stack.orientation = .vertical
         for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         let host = NSView()
-        host.fill(with: stack, insets: .init(top: 12, left: 32, bottom: 12, right: 32))
+        host.fill(with: stack, insets: .init(top: 4, left: 28, bottom: 4, right: 0))
         return host
     }
 

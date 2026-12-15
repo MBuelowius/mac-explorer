@@ -122,4 +122,20 @@ struct SettingsPageTests {
             #expect(appearance.customToolbarItems?["AlwaysVisible"]?.first?.showIcon == false)
         }
     }
+
+    @Test func themeColoursReachViewsOnlyWhenSetAndNotifyLive() {
+        withHost { host, _ in
+            let appearance = host.getRequiredService(IAppearanceSettingsService.self)
+            let resources = host.getRequiredService(IResourcesService.self)
+            var changes = 0
+            let subscription = resources.resourcesChanged.sink { changes += 1 }
+            #expect(resources.customColor(for: "App.Theme.Sidebar.BackgroundBrush") == nil)
+            appearance.appThemeSidebarBackgroundColor = "#FF112233"
+            #expect(resources.customColor(for: "App.Theme.Sidebar.BackgroundBrush")?.argbHexString == "#FF112233")
+            appearance.appThemeAddressBarBackgroundColor = "#445566"
+            #expect(resources.customColor(for: "TabViewItemHeaderBackgroundSelected")?.argbHexString == "#FF445566")
+            #expect(changes == 2)
+            subscription.cancel()
+        }
+    }
 }

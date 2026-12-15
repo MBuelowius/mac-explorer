@@ -1590,6 +1590,7 @@
 "MacOS.NoAccess" = "No Access";
 "MacOS.OpenClassicProperties" = "Open Finder info";
 "MacOS.OpenClassicPropertiesDescription" = "Open the Finder Get Info window";
+"MacOS.OpenTabInExistingInstance" = "Open folders from other apps in a new tab instead of a new window";
 "MacOS.FullDiskAccessTitle" = "Full Disk Access";
 "MacOS.FullDiskAccessDescription" = "Refiles needs Full Disk Access to show the Trash and every folder on this Mac. Turn on Refiles in System Settings > Privacy & Security > Full Disk Access, then reopen Refiles.";
 "MacOS.FullDiskAccessGranted" = "Refiles can open the Trash and every folder on this Mac.";

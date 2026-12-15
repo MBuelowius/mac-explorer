@@ -37,7 +37,7 @@ final class ActionsPage: NSView {
         let header = NSStackView(views: [listLabel, searchBox])
         header.spacing = 12
         listLabel.setContentHuggingPriority(.init(1), for: .horizontal)
-        header.edgeInsets = .init(top: 12, left: 16, bottom: 12, right: 16)
+        header.edgeInsets = .init(top: 0, left: 28, bottom: 8, right: 0)
         let divider = FillView(brush: "DividerStrokeColorDefaultBrush")
         divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
         validKeyBindingsRepeater.orientation = .vertical
@@ -119,8 +119,8 @@ final class ActionsPage: NSView {
         let row = NSStackView(views: [description, keyboardShortcut, edit, delete])
         row.spacing = 12
         row.setCustomSpacing(4, after: edit)
-        row.edgeInsets = .init(top: 0, left: 16, bottom: 0, right: 16)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        row.edgeInsets = .init(top: 0, left: 28, bottom: 0, right: 0)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         return row
     }
 

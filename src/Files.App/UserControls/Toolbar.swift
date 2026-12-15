@@ -14,14 +14,17 @@ final class Toolbar: NSView {
     private let commands = Ioc.default.getRequiredService(ICommandManager.self)
     private weak var pane: BaseShellPage?
     private var commandChanges: AnyCancellable?
+    private var resourceChanges: AnyCancellable?
 
     init() {
         super.init(frame: .zero)
         // macOS: the command bar keeps its own row but drops upstream's card fill and stroke, which an AppKit window
         // doesn't draw around a toolbar; a toolbar colour the user picked in Settings still fills it. The 32 pt small
         // size replaces WinUI's 40 pt medium row height.
-        if !Ioc.default.getRequiredService(IAppearanceSettingsService.self).appThemeToolbarBackgroundColor.isEmpty {
-            control.backgroundBrush = App.brush("App.Theme.Toolbar.BackgroundBrush")
+        let resources = Ioc.default.getRequiredService(IResourcesService.self)
+        control.backgroundBrush = resources.customColor(for: "App.Theme.Toolbar.BackgroundBrush")
+        resourceChanges = resources.resourcesChanged.sink { [weak self] in
+            self?.control.backgroundBrush = resources.customColor(for: "App.Theme.Toolbar.BackgroundBrush")
         }
         control.toolbarSize = .small
         fill(with: control)

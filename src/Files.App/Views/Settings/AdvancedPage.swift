@@ -44,15 +44,14 @@ final class AdvancedPage: NSView {
         fullDiskAccess.actionIconName = "arrow.up.forward.app"
         fullDiskAccess.onClick = { FullDiskAccessHelper.openSystemSettings() }
 
-        let openOnStartupGroup = SettingsPageLayout.stack([openOnStartupInfoBar, openOnStartup])
-        openOnStartupGroup.spacing = 0
         let showFlattenOptions = "ShowFlattenOptions".getLocalizedResource()
         let page = SettingsPageLayout.stack([
             SettingsPageLayout.title("Advanced".getLocalizedResource()),
             exportSettings,
             importSettings,
             editSettingsFile,
-            openOnStartupGroup,
+            openOnStartupInfoBar,
+            openOnStartup,
             fullDiskAccess,
             SettingsPageLayout.section("ExperimentalFeatureFlags".getLocalizedResource()),
             SettingsCard(header: showFlattenOptions, description: "ShowFlattenOptionsDescription".getLocalizedResource(),
@@ -74,7 +73,8 @@ final class AdvancedPage: NSView {
     }
 }
 
-// macOS: WinUI InfoBar (Severity=Warning, not closable) -> a flat caution row in the card shape.
+// macOS: WinUI InfoBar (Severity=Warning, not closable) -> a caution row of the settings group: the orange symbol
+// carries the severity, as System Settings' inline warnings do, so the row draws no fill of its own.
 @MainActor
 private final class WarningInfoBar: NSView {
     init(message: String) {
@@ -88,17 +88,9 @@ private final class WarningInfoBar: NSView {
         let row = NSStackView(views: [icon, text])
         row.alignment = .firstBaseline
         row.spacing = 12
-        fill(with: row, insets: .init(top: 14, left: 16, bottom: 14, right: 16))
+        fill(with: row, insets: .init(top: 10, left: 10, bottom: 10, right: 10))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-        NSColor.systemOrange.withAlphaComponent(0.12).setFill()
-        path.fill()
-        App.brush("CardStrokeColorDefaultBrush").setStroke()
-        path.stroke()
-    }
 }

@@ -19,6 +19,7 @@ final class MainPage: NSView, NSMenuDelegate {
     private let infoPane = InfoPane()
     private var infoPaneMinimum: NSLayoutConstraint?
     private let infoPaneSettings = Ioc.default.getRequiredService(IInfoPaneSettingsService.self)
+    private let appBackground = NSView()
     private var toolbarHeight: NSLayoutConstraint?
     private var toolbarSpacing: NSLayoutConstraint?
     private let contentContext = Ioc.default.getRequiredService(IMultiPanesContext.self)
@@ -39,7 +40,7 @@ final class MainPage: NSView, NSMenuDelegate {
         self.viewModel = viewModel
         sidebarControl = SidebarView(
             innerContent: innerContent, openPaneLength: viewModel.appearance.sidebarWidth,
-            // macOS: no App.Theme.Sidebar.BackgroundBrush card fill; the pane shows the AppKit sidebar material.
+            // macOS: App.Theme.Sidebar.BackgroundBrush tints the sidebar material only when the user set a colour.
             accessibilityLabel: "Sidebar".getLocalizedResource()
         )
         super.init(frame: .zero)
@@ -54,6 +55,10 @@ final class MainPage: NSView, NSMenuDelegate {
         titlebarMaterial.blendingMode = .behindWindow
         addSubview(titlebarMaterial)
         titlebarMaterial.translatesAutoresizingMaskIntoConstraints = false
+        // macOS: App.Theme.BackgroundBrush under the translucent panes -> a tint over the title-bar material.
+        appBackground.wantsLayer = true
+        addSubview(appBackground)
+        appBackground.translatesAutoresizingMaskIntoConstraints = false
 
         for view in [tabControl, navToolbar, sidebarControl] {
             addSubview(view)
@@ -71,6 +76,10 @@ final class MainPage: NSView, NSMenuDelegate {
             titlebarMaterial.bottomAnchor.constraint(equalTo: tabControl.bottomAnchor),
             titlebarMaterial.leadingAnchor.constraint(equalTo: leadingAnchor),
             titlebarMaterial.trailingAnchor.constraint(equalTo: trailingAnchor),
+            appBackground.topAnchor.constraint(equalTo: topAnchor),
+            appBackground.bottomAnchor.constraint(equalTo: bottomAnchor),
+            appBackground.leadingAnchor.constraint(equalTo: leadingAnchor),
+            appBackground.trailingAnchor.constraint(equalTo: trailingAnchor),
             sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
@@ -109,6 +118,9 @@ final class MainPage: NSView, NSMenuDelegate {
             if key == "currentTabIndex" || key == "items" { self?.displayCurrentTab() }
         }.store(in: &changes)
         sidebarViewModel.changed.sink { [weak self] in self?.reloadSidebar() }.store(in: &changes)
+        let resources = Ioc.default.getRequiredService(IResourcesService.self)
+        resources.resourcesChanged.sink { [weak self] in self?.applyThemeColors(resources) }.store(in: &changes)
+        applyThemeColors(resources)
         viewModel.appearance.propertyChanged.sink { [weak self] key in
             guard let self else { return }
             if key == "SidebarWidth" { sidebarControl.openPaneLength = viewModel.appearance.sidebarWidth }
@@ -155,6 +167,13 @@ final class MainPage: NSView, NSMenuDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    // The app background shows through upstream's transparent sidebar, so the sidebar takes it when it has no colour.
+    private func applyThemeColors(_ resources: any IResourcesService) {
+        let background = resources.customColor(for: "App.Theme.BackgroundBrush")
+        appBackground.layer?.backgroundColor = background?.cgColor
+        sidebarControl.paneBackgroundBrush = resources.customColor(for: "App.Theme.Sidebar.BackgroundBrush") ?? background ?? .clear
+    }
 
     override func layout() {
         super.layout()

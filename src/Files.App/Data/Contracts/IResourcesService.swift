@@ -10,6 +10,7 @@ protocol IResourcesService {
     var contentControlThemeFontFamily: String { get }
     var scrollInertiaEnabled: Bool { get }
     func color(for key: String) -> NSColor?
+    func customColor(for key: String) -> NSColor?
     func applyResources()
     func setAppThemeBackgroundColor(_ color: NSColor)
     func setAppThemeAddressBarBackgroundColor(_ color: NSColor)

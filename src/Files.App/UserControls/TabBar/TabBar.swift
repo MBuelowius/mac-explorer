@@ -90,6 +90,10 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
                 // macOS: the selected tab takes the navigation row's window background, so the two read as one surface.
                 NSColor.windowBackgroundColor.setFill()
                 Self.tabShape(selected, flare: TabBar.flare).fill()
+                if let color = Ioc.default.getRequiredService(IResourcesService.self).customColor(for: "TabViewItemHeaderBackgroundSelected") {
+                    color.setFill()
+                    Self.tabShape(selected, flare: TabBar.flare).fill()
+                }
             }
             // macOS: TabView's insertion gap for a tab from another window -> a 2 pt accent bar at the insertion point.
             if let dropIndex, let last = tabs.last {
@@ -310,6 +314,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             }
         }.store(in: &changes)
         appearanceSettings.propertyChanged.sink { [weak self] _ in self?.updateTabs() }.store(in: &changes)
+        Ioc.default.getRequiredService(IResourcesService.self).resourcesChanged
+            .sink { [weak self] in self?.stack.needsDisplay = true }.store(in: &changes)
         // macOS: the whole bar takes tab drops, so a drop past the last tab appends it. File drags are not registered here.
         registerForDraggedTypes([Self.tabPasteboardType])
         updateTabs()
