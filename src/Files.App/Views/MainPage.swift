@@ -35,10 +35,13 @@ final class MainPage: NSView, NSMenuDelegate {
         self.viewModel = viewModel
         sidebarControl = SidebarView(
             innerContent: innerContent, openPaneLength: viewModel.appearance.sidebarWidth,
-            paneBackgroundBrush: App.brush("App.Theme.Sidebar.BackgroundBrush"),
+            // macOS: no App.Theme.Sidebar.BackgroundBrush card fill; the pane shows the AppKit sidebar material.
             accessibilityLabel: "Sidebar".getLocalizedResource()
         )
         super.init(frame: .zero)
+        // macOS: upstream floats this pane as an inset card; docked, it is a sidebar-material column flush with the
+        // window's left and bottom edges, as AppKit sidebars are.
+        sidebarControl.useFloatingPaneStyle = false
 
         // macOS: WinUI's Mica backdrop under the tab strip and address bar -> the titlebar material, so the
         // translucent tab and address-bar brushes sit on a system surface instead of the flat window colour.

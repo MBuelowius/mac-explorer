@@ -6,6 +6,7 @@ import AppKit
 final class SidebarPane: NSView {
     let scrollViewer = NSScrollView()
     private let overlaySurface = NSGlassEffectView()
+    private let sidebarSurface = NSVisualEffectView()
     private let paneContent = NSView()
     private let contentStack = NSStackView()
     private var top: NSLayoutConstraint!
@@ -18,10 +19,14 @@ final class SidebarPane: NSView {
     init(outline: NSOutlineView) {
         super.init(frame: .zero)
         // macOS: upstream's floating pane is a flat card (CardBackgroundFillColorSecondary, CardStroke, radius 8), so it
-        // stays a flat layer; only the minimal-mode overlay, Acrylic upstream, becomes native Liquid Glass.
+        // stays a flat layer; the docked pane takes the AppKit sidebar material, and the minimal-mode overlay,
+        // Acrylic upstream, Liquid Glass.
+        sidebarSurface.material = .sidebar
+        sidebarSurface.blendingMode = .behindWindow
+        sidebarSurface.state = .followsWindowActiveState
         overlaySurface.cornerRadius = 8
         overlaySurface.isHidden = true
-        for view in [overlaySurface, paneContent] {
+        for view in [sidebarSurface, overlaySurface, paneContent] {
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
             addSubview(view)
@@ -55,6 +60,7 @@ final class SidebarPane: NSView {
 
     func applyChrome(floating: Bool, overlay: Bool, brush: NSColor) {
         overlaySurface.isHidden = !overlay
+        sidebarSurface.isHidden = overlay || floating
         isOverlay = overlay
         self.brush = brush
         top.constant = floating ? 2 : 8

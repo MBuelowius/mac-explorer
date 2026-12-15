@@ -77,14 +77,14 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         // macOS: WinUI focus visuals and tree keys -> native outline selection, disclosure and keyboard handling.
         outline.headerView = nil
-        outline.style = .plain
+        // macOS: WinUI's NavigationView look -> an AppKit source list, which brings the sidebar row height for the
+        // System Settings icon size, native indentation and disclosure, and the sidebar selection. Section headers
+        // stay ordinary rows, not group rows, so they keep upstream's icon and an always-visible disclosure.
+        outline.style = .sourceList
+        outline.rowSizeStyle = .default
         // macOS: no ring around the whole sidebar, as in Finder; the selection's emphasis shows keyboard focus.
         outline.focusRingType = .none
-        outline.intercellSpacing = .zero
         outline.backgroundColor = .clear
-        outline.rowHeight = 32
-        // The cell lays out upstream's indent and chevron column itself; see SidebarItemLayout.
-        outline.indentationPerLevel = 0
         outline.autoresizingMask = [.width]
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.setAccessibilityLabel(accessibilityLabel)
@@ -94,7 +94,6 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         outline.sidebar = self
         outline.target = self
         outline.action = #selector(invokeClickedRow(_:))
-        outline.selectionHighlightStyle = .none
         outline.draggingDestinationFeedbackStyle = .none
         outline.registerForDraggedTypes([.fileURL, Self.reorderPasteboardType])
         outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
@@ -102,6 +101,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         let column = NSTableColumn(identifier: .init("MenuItemsHost"))
         column.minWidth = 0
+        // The default 100 pt width would hold the outline wider than a pane that opens compact; autoresizing widens it.
+        column.width = 0
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
@@ -122,15 +123,14 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     public override func layout() {
         super.layout()
-        let floating = useFloatingPaneStyle
         let width = min(visiblePaneWidth, bounds.width)
         let contentX = displayMode == .minimal || !isPaneOpen ? 8 : width + 2
-        let left: CGFloat = floating ? 8 : 0
-        let bottom: CGFloat = floating ? 8 : 0
+        // The minimal-mode overlay floats even over a docked pane.
+        let inset: CGFloat = useFloatingPaneStyle || displayMode == .minimal ? 8 : 0
         innerContent.frame = NSRect(x: contentX, y: 0, width: max(0, bounds.width - contentX - 8), height: bounds.height)
         pane.frame = NSRect(
-            x: left, y: bottom, width: max(0, width - left - (floating ? 2 : 0)),
-            height: max(0, bounds.height - bottom)
+            x: inset, y: inset, width: max(0, width - inset - (inset > 0 ? 2 : 0)),
+            height: max(0, bounds.height - inset)
         )
         resizer.frame = NSRect(x: width, y: 40, width: 4, height: max(0, bounds.height - 100))
     }
@@ -239,17 +239,7 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? any ISidebarItemModel else { return nil }
-        let showsChevron = supportsExpansion && displayMode != .compact && expandable(item)
-        let cell = SidebarItem(
-            item: item, displayMode: displayMode, depth: outlineView.level(forItem: item),
-            supportsExpansion: supportsExpansion, showsChevron: showsChevron
-        )
-        cell.gapAbove = sectionGap(before: item)
-        cell.isExpanded = outlineView.isItemExpanded(item)
-        cell.toggleExpansion = { [weak self, weak item] in
-            guard let self, let item else { return }
-            if self.outline.isItemExpanded(item) { self.outline.collapseItem(item) } else { self.outline.expandItem(item) }
-        }
+        let cell = SidebarItem(item: item, displayMode: displayMode)
         cell.accessibilityInvoke = { [weak self, weak item] in
             guard let self, let item else { return }
             self.invoke(row: self.outline.row(forItem: item), event: nil)
@@ -257,11 +247,12 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         return cell
     }
 
+    // The system row height for the sidebar icon size, plus upstream's 12 pt gap above a section.
     public func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        32 + sectionGap(before: item)
+        outlineView.rowHeight + sectionGap(before: item)
     }
 
-    private func sectionGap(before item: Any) -> CGFloat {
+    func sectionGap(before item: Any?) -> CGFloat {
         guard displayMode != .compact, let model = item as? any ISidebarItemModel,
               let index = menuItemsSource.firstIndex(where: { $0 === model }), index > 0 else { return 0 }
         let previous = menuItemsSource[index - 1]
@@ -272,35 +263,30 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         guard let index = menuItemsSource.firstIndex(where: { $0 === item }), index + 1 < menuItemsSource.count else {
             return
         }
-        let next = menuItemsSource[index + 1]
-        let row = outline.row(forItem: next)
+        let row = outline.row(forItem: menuItemsSource[index + 1])
         guard row >= 0 else { return }
-        if let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarItem {
-            cell.gapAbove = sectionGap(before: next)
-        }
         outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        // The row view places its disclosure button once; let it move with the new gap.
+        outline.rowView(atRow: row, makeIfNecessary: false)?.needsLayout = true
+    }
+
+    // A click on a section header only toggles it, as upstream; only the keyboard cursor may land there.
+    public func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        (item as? any ISidebarItemModel)?.isGroupHeader != true || NSApp.currentEvent?.type == .keyDown
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let row = SidebarItemRow()
         if let item = item as? any ISidebarItemModel {
             row.setAccessibilityLabel((item as? any ISidebarItemPresentationModel)?.text ?? item.path)
-            row.showsSelection = item === visibleSelection
             if item === dropItem { row.dropPosition = dropPosition }
         }
         return row
     }
 
-    private func updateChevron(of item: any ISidebarItemModel) {
-        let row = outline.row(forItem: item)
-        guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarItem else { return }
-        cell.isExpanded = outline.isItemExpanded(item)
-    }
-
     public func outlineViewItemDidExpand(_ notification: Notification) {
         guard let item = notification.userInfo?["NSObject"] as? any ISidebarItemModel else { return }
         item.isExpanded = true
-        updateChevron(of: item)
         if !restoringExpansion {
             itemExpanded?(item)
             // reloadItem re-expands the item and posts did-expand again; without the flag this handler recurses.
@@ -308,16 +294,16 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             outline.reloadItem(item, reloadChildren: true)
             restoringExpansion = false
             refreshSectionGap(after: item)
-            revealSelection(syncOutline: false)
+            // A keyboard user's cursor on the header stays put; an empty selection gets the shown page back.
+            if outline.selectedRow < 0 { revealSelection() }
         }
     }
 
     public func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !restoringExpansion, let item = notification.userInfo?["NSObject"] as? any ISidebarItemModel else { return }
         item.isExpanded = false
-        updateChevron(of: item)
         refreshSectionGap(after: item)
-        revealSelection(syncOutline: false)
+        if outline.selectedRow < 0 { revealSelection() }
     }
 
     private var visibleSelection: (any ISidebarItemModel)? {
@@ -327,28 +313,21 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         func containsSelection(_ model: any ISidebarItemModel) -> Bool {
             model === selectedItem || model.children?.contains(where: containsSelection) == true
         }
+        // Upstream never selects a section header; only the compact pane, which hides children, marks the section.
         for row in (0..<outline.numberOfRows).reversed() {
-            if let model = outline.item(atRow: row) as? any ISidebarItemModel, containsSelection(model) {
+            if let model = outline.item(atRow: row) as? any ISidebarItemModel,
+               !model.isGroupHeader || displayMode == .compact, containsSelection(model) {
                 return model
             }
         }
         return nil
     }
 
-    private func revealSelection(syncOutline: Bool = true) {
-        let model = visibleSelection
-        if syncOutline {
-            if let model {
-                let row = outline.row(forItem: model)
-                outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            } else {
-                outline.deselectAll(nil)
-            }
-        }
-        for row in 0..<outline.numberOfRows {
-            guard let view = outline.rowView(atRow: row, makeIfNecessary: false) as? SidebarItemRow,
-                  let item = outline.item(atRow: row) as? any ISidebarItemModel else { continue }
-            view.showsSelection = item === model
+    func revealSelection() {
+        if let model = visibleSelection {
+            outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: model)), byExtendingSelection: false)
+        } else {
+            outline.deselectAll(nil)
         }
     }
 
@@ -420,8 +399,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let row = outline.row(at: point)
         guard row >= 0, let model = outline.item(atRow: row) as? any ISidebarItemModel else { return nil }
         let rect = outline.rect(ofRow: row)
-        let height: CGFloat = 32
-        let offset = point.y - rect.maxY + height
+        let height = rect.height
+        let offset = point.y - rect.minY
         let edge = height / 4
         let position: SidebarItemDropPosition = offset < edge ? .top : offset > height - edge ? .bottom : .center
         return .init(dropTarget: model, droppedItem: info.draggingPasteboard, dropPosition: position, rawEvent: info)
@@ -489,25 +468,31 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 private final class SidebarOutlineView: NSOutlineView {
     weak var sidebar: SidebarView?
 
-    // macOS: NSOutlineView's disclosure button sits off upstream's grid; SidebarItem draws the chevron in its own column.
-    // A zero frame hides it. shouldShowOutlineCellForItem false would also hide it, but then collapseItem is refused.
-    override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
-
+    // macOS: the compact pane has no disclosure, so its icon cells take the whole column instead of starting after
+    // the source list's reserved disclosure space, which would push them off centre.
+    // The section gap sits above the cell and its disclosure, which keep the system row height.
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         var frame = super.frameOfCell(atColumn: column, row: row)
+        let gap = sidebar?.sectionGap(before: item(atRow: row)) ?? 0
+        frame.origin.y += gap
+        frame.size.height -= gap
+        guard sidebar?.displayMode == .compact else { return frame }
         let columnFrame = rect(ofColumn: column)
-        frame.origin.x = columnFrame.minX
-        frame.size.width = columnFrame.width
+        return NSRect(x: columnFrame.minX, y: frame.minY, width: columnFrame.width, height: frame.height)
+    }
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        var frame = super.frameOfOutlineCell(atRow: row)
+        frame.origin.y += (sidebar?.sectionGap(before: item(atRow: row)) ?? 0) / 2
         return frame
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        let view = row >= 0 ? rowView(atRow: row, makeIfNecessary: false) as? SidebarItemRow : nil
-        view?.isPressed = true
-        view?.displayIfNeeded()
-        super.mouseDown(with: event)
-        view?.isPressed = false
+    // macOS: arrow keys move the native selection ahead of Return, as upstream's focus visual did; once focus
+    // leaves, the highlight returns to the page that is actually shown.
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { sidebar?.revealSelection() }
+        return resigned
     }
 
     override func keyDown(with event: NSEvent) {
