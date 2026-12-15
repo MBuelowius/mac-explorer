@@ -21,6 +21,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     private let up = ToolbarButton(label: "", themedIcon: "NavUp")
     private let refresh = ToolbarButton(label: "", themedIcon: "Refresh")
     private let shelf = ToolbarButton(label: "", themedIcon: "Shelf")
+    private let statusCenter = ShowStatusCenterButton(viewModel: Ioc.default.getRequiredService(StatusCenterViewModel.self))
     private let more = ToolbarFlyoutButton(label: "MoreOptions".getLocalizedResource(), themedIcon: "More")
     private let labels = NSStackView()
     private var changes: Set<AnyCancellable> = []
@@ -37,8 +38,9 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         let left = NSStackView(views: [sidebarButton, back, more, forward, up, refresh])
         left.spacing = 4
         labels.addArrangedSubview(shelf)
+        labels.addArrangedSubview(statusCenter.button)
         labels.spacing = 4
-        for button in [sidebarButton, back, more, forward, up, refresh, shelf] {
+        for button in [sidebarButton, back, more, forward, up, refresh, shelf, statusCenter.button] {
             button.showsLabel = false
             // AddressToolbarButtonStyle 36x32 with 14 pt glyphs. macOS: 36x36 with 15 pt SF Symbols, Finder's toolbar
             // button metrics on macOS 26.

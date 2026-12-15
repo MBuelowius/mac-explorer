@@ -32,6 +32,9 @@ struct EmptyRecycleBinAction: IAction {
             guard try await dialog.confirmAsync(title: "ConfirmEmptyBinDialogTitle".getLocalizedResource(),
                                                   message: "ConfirmEmptyBinDialogContent".getLocalizedResource()) else { return }
         }
-        try await trash.emptyTrashBin()
+        let trash = trash
+        try await StatusCenterHelper.runOperation(ioc.getRequiredService(StatusCenterViewModel.self), {
+            StatusCenterHelper.addCard_EmptyRecycleBin($0, $1, itemsCount: $2, totalSize: $3, cancel: $4)
+        }) { _ in try await trash.emptyTrashBin() }
     }
 }

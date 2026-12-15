@@ -7,10 +7,13 @@ import AppKit
 @MainActor
 final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, TransferHelpers {
     private let trash: any IStorageTrashBinService
+    private let statusCenter: StatusCenterViewModel
     private let pasteboard: NSPasteboard
 
-    init(trash: any IStorageTrashBinService, pasteboard: NSPasteboard = .general) {
+    init(trash: any IStorageTrashBinService, statusCenter: StatusCenterViewModel = StatusCenterViewModel(),
+         pasteboard: NSPasteboard = .general) {
         self.trash = trash
+        self.statusCenter = statusCenter
         self.pasteboard = pasteboard
     }
 
@@ -28,8 +31,38 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
 
     // macOS: SHFileOperation recycle -> the trash service, which records each item's origin for Restore.
     func deleteItemsAsync(_ paths: [String], permanently: Bool) async throws {
-        guard !permanently else { return try await FilesystemOperations.deleteItemsAsync(paths) }
-        for path in paths { _ = try await trash.trashItemAsync(at: URL(fileURLWithPath: path)) }
+        if permanently {
+            try await StatusCenterHelper.runOperation(statusCenter, {
+                StatusCenterHelper.addCard_Delete($0, $1, source: paths, itemsCount: $2, totalSize: $3, cancel: $4)
+            }) { progress in try await FilesystemOperations.deleteItemsAsync(paths, progress: progress) }
+            return
+        }
+        let trash = trash
+        try await StatusCenterHelper.runOperation(statusCenter, {
+            StatusCenterHelper.addCard_Recycle($0, $1, source: paths, itemsCount: $2, totalSize: $3, cancel: $4)
+        }) { progress in
+            progress.itemsCount = Int64(paths.count)
+            progress.enumerationCompleted = true
+            for path in paths {
+                try Task.checkCancellation()
+                _ = try await trash.trashItemAsync(at: URL(fileURLWithPath: path))
+                progress.fileName = (path as NSString).lastPathComponent
+                progress.addProcessedItemsCount(1)
+                progress.report()
+            }
+        }
+    }
+
+    func copyItemsAsync(_ source: [String], _ destination: [String]) async throws {
+        try await StatusCenterHelper.runOperation(statusCenter, {
+            StatusCenterHelper.addCard_Copy($0, $1, source: source, destination: destination, itemsCount: $2, totalSize: $3, cancel: $4)
+        }) { progress in _ = try await FilesystemOperations.copyItemsAsync(source, destination, progress: progress) }
+    }
+
+    func moveItemsAsync(_ source: [String], _ destination: [String]) async throws {
+        try await StatusCenterHelper.runOperation(statusCenter, {
+            StatusCenterHelper.addCard_Move($0, $1, source: source, destination: destination, itemsCount: $2, totalSize: $3, cancel: $4)
+        }) { progress in _ = try await FilesystemOperations.moveItemsAsync(source, destination, progress: progress) }
     }
 
     func executeTransferAsync(_ paths: [String], in page: any IShellPage, move: Bool) async throws {
@@ -48,10 +81,10 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         let source = urls.map(\.path)
         let targets = source.map { (destination as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) }
         if pasteboard.data(forType: BaseTransferItemAction.cutType) != nil {
-            _ = try await FilesystemOperations.moveItemsAsync(source, targets)
+            try await moveItemsAsync(source, targets)
             pasteboard.clearContents()
         } else {
-            _ = try await FilesystemOperations.copyItemsAsync(source, targets)
+            try await copyItemsAsync(source, targets)
         }
     }
 
@@ -70,8 +103,7 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         let source = try items.map { try $0.getRequiredPath() }
         let folder = try await FilesystemOperations.createAsync(
             (directory as NSString).appendingPathComponent("NewFolder".getLocalizedResource()), .directory)
-        _ = try await FilesystemOperations.moveItemsAsync(
-            source, source.map { (folder as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) })
+        try await moveItemsAsync(source, source.map { (folder as NSString).appendingPathComponent(($0 as NSString).lastPathComponent) })
         await selectNewItem(folder, in: page)
     }
 

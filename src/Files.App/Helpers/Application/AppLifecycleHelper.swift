@@ -1,8 +1,8 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import FilesStorage
-import Foundation
 
 @MainActor
 enum AppLifecycleHelper {
@@ -45,7 +45,10 @@ enum AppLifecycleHelper {
             return HomeFolder { await quickAccess.getPinnedFoldersAsync() }
         })
         ioc.register(IStorageTrashBinService.self, trash)
-        let filesystemHelpers = FilesystemHelpers(trash: trash)
+        // The Dock tile belongs to the running app, not to a test host.
+        let statusCenter = StatusCenterViewModel(dockTile: ioc === Ioc.default ? NSApp?.dockTile : nil)
+        ioc.register(StatusCenterViewModel.self, statusCenter)
+        let filesystemHelpers = FilesystemHelpers(trash: trash, statusCenter: statusCenter)
         ioc.register(IFilesystemHelpers.self, filesystemHelpers)
         ioc.register(UIFilesystemHelpers.self, filesystemHelpers)
         ioc.register(TransferHelpers.self, filesystemHelpers)

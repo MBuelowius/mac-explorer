@@ -225,21 +225,18 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         guard !operation.isEmpty, let target = dropTarget(folder), let shell = associatedInstance else { return false }
         let location = shell.shellViewModel.location
         let sources = dropSources(info)
+        let targets = sources.map { target.appendingPathComponent($0.lastPathComponent).path }
+        // Dropped items go through FilesystemHelpers so they show in the Status Center like a paste.
+        let helpers = Ioc.default.getRequiredService(IFilesystemHelpers.self)
         Task { [weak shell] in
-            let errors = await Task.detached {
-                var errors: [NSError] = []
-                for source in sources {
-                    let destination = target.appendingPathComponent(source.lastPathComponent)
-                    do {
-                        if operation == .move { try FileManager.default.moveItem(at: source, to: destination) }
-                        else { try FileManager.default.copyItem(at: source, to: destination) }
-                    } catch { errors.append(error as NSError) }
-                }
-                return errors
-            }.value
+            var failure: (any Error)?
+            do {
+                if operation == .move { try await helpers.moveItemsAsync(sources.map(\.path), targets) }
+                else { try await helpers.copyItemsAsync(sources.map(\.path), targets) }
+            } catch { failure = error }
             guard let shell else { return }
             if shell.shellViewModel.location == location { await shell.refreshClick() }
-            if let error = errors.first { shell.presentError(error) }
+            if let error = failure as NSError? { shell.presentError(error) }
         }
         return true
     }
