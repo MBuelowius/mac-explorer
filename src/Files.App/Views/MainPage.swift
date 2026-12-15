@@ -40,6 +40,14 @@ final class MainPage: NSView, NSMenuDelegate {
         )
         super.init(frame: .zero)
 
+        // macOS: WinUI's Mica backdrop under the tab strip and address bar -> the titlebar material, so the
+        // translucent tab and address-bar brushes sit on a system surface instead of the flat window colour.
+        let titlebarMaterial = NSVisualEffectView()
+        titlebarMaterial.material = .titlebar
+        titlebarMaterial.blendingMode = .behindWindow
+        addSubview(titlebarMaterial)
+        titlebarMaterial.translatesAutoresizingMaskIntoConstraints = false
+
         for view in [tabControl, navToolbar, sidebarControl] {
             addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -52,6 +60,10 @@ final class MainPage: NSView, NSMenuDelegate {
             tabControl.heightAnchor.constraint(equalToConstant: 30),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
+            titlebarMaterial.topAnchor.constraint(equalTo: topAnchor),
+            titlebarMaterial.bottomAnchor.constraint(equalTo: navToolbar.bottomAnchor),
+            titlebarMaterial.leadingAnchor.constraint(equalTo: leadingAnchor),
+            titlebarMaterial.trailingAnchor.constraint(equalTo: trailingAnchor),
             sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 

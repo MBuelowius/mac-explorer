@@ -15,7 +15,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     public var autoSuggestBoxPadding = NSEdgeInsets() { didSet { needsLayout = true } }
     public private(set) var isFocused = false
     public var clearButtonToolTip: String { didSet { clearButton.label = clearButtonToolTip } }
-    public var backgroundBrush: NSColor? { didSet { needsDisplay = true } }
+    public var backgroundBrush: NSColor? { didSet { needsDisplay = true; needsLayout = true } }
     public var borderBrush: NSColor? { didSet { needsDisplay = true } }
 
     public var querySubmitted: ((OmnibarQuerySubmittedEventArgs) -> Void)?
@@ -26,6 +26,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     public var focusRedirectRequested: (() -> Void)?
 
     private let textBox = OmnibarTextField()
+    private let glass = NSGlassEffectView()
     private let clearButton: ToolbarButton
     private let suggestionTable = OmnibarSuggestionsListView()
     private let suggestionScroll = NSScrollView()
@@ -52,6 +53,9 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel(accessibilityLabel)
+        // macOS: WinUI's translucent fill and 1 px stroke -> a Liquid Glass capsule, as the macOS 26 toolbar search
+        // field draws. A caller's backgroundBrush still replaces it.
+        addSubview(glass)
 
         textBox.delegate = self
         textBox.onFocus = { [weak self] previous in
@@ -61,7 +65,8 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         }
         textBox.isBordered = false
         textBox.drawsBackground = false
-        textBox.font = .systemFont(ofSize: 14)
+        // macOS: 13 pt, the AppKit control text size, instead of WinUI's 14.
+        textBox.font = .systemFont(ofSize: NSFont.systemFontSize)
         textBox.cell?.usesSingleLineMode = true
         textBox.setAccessibilityLabel(accessibilityLabel)
         textBox.setAccessibilityRole(.textField)
@@ -119,7 +124,8 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    public override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 38) }
+    // macOS: 36 pt, the visible height of the macOS 26 toolbar search field, instead of WinUI's 38.
+    public override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 36) }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -132,12 +138,16 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 19, yRadius: 19)
-        let appearance = effectiveAppearance
-        (backgroundBrush ?? appearance.filesColor(0xB3FFFFFF, 0x0FFFFFFF, contrast: .windowBackgroundColor)).setFill()
-        path.fill()
-        (borderBrush ?? appearance.filesColor(0x18000000, 0x26FFFFFF, contrast: .labelColor)).setStroke()
-        path.stroke()
+        let radius = bounds.height / 2
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        if let backgroundBrush {
+            backgroundBrush.setFill()
+            path.fill()
+        }
+        if let borderBrush {
+            borderBrush.setStroke()
+            path.stroke()
+        }
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -146,22 +156,27 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
 
     public override func layout() {
         super.layout()
+        glass.frame = bounds
+        glass.cornerRadius = bounds.height / 2
+        glass.isHidden = backgroundBrush != nil
         let modeWidth: CGFloat = 48
         let separatorWidth: CGFloat = 9
         let normalWidth = modeWidth * CGFloat(modes.count) + separatorWidth * CGFloat(separators.count)
         let extraWidth = max(0, bounds.width - 4 - normalWidth)
-        let y = (bounds.height - 34) / 2
+        let innerHeight = max(0, bounds.height - 4)
+        let y: CGFloat = 2
         var x: CGFloat = 2
         for (index, mode) in modes.enumerated() {
             if index > 0 {
-                separators[index - 1].frame = NSRect(x: x, y: y, width: separatorWidth, height: 34)
+                separators[index - 1].frame = NSRect(x: x, y: y, width: separatorWidth, height: innerHeight)
                 x += separatorWidth
             }
             let active = mode === currentSelectedMode
             let width = modeWidth + (active ? extraWidth : 0)
-            mode.modeButton.frame = NSRect(x: x + 1, y: y, width: 46, height: 34)
+            mode.modeButton.frame = NSRect(x: x + 1, y: y, width: 46, height: innerHeight)
+            mode.modeButton.cornerRadius = innerHeight / 2
             if active {
-                inactiveContent?.frame = NSRect(x: x, y: y, width: width, height: 34)
+                inactiveContent?.frame = NSRect(x: x, y: y, width: width, height: innerHeight)
                 let left = x + modeWidth + autoSuggestBoxPadding.left
                 let right = x + width - 8 - autoSuggestBoxPadding.right
                 let clearWidth: CGFloat = clearButton.isHidden ? 0 : 26
@@ -170,7 +185,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
                     x: left, y: (bounds.height - textHeight) / 2,
                     width: max(0, right - left - clearWidth), height: textHeight
                 )
-                clearButton.frame = NSRect(x: max(left, right - clearWidth), y: y + 3, width: clearWidth, height: 28)
+                clearButton.frame = NSRect(x: max(left, right - clearWidth), y: y + 3, width: clearWidth, height: max(0, innerHeight - 6))
             }
             x += width
         }
@@ -236,6 +251,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             mode.modeButton.label = mode.modeName
             mode.modeButton.themedIcon = active && isFocused ? mode.iconOnActive : mode.iconOnInactive
             mode.modeButton.iconView.isFilled = active && isFocused
+            mode.modeButton.isAccented = active && isFocused
             mode.modeButton.iconView.iconType = .outline
             mode.modeButton.isHidden = active && content != nil
         }
