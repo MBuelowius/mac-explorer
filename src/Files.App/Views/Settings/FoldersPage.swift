@@ -164,8 +164,8 @@ final class FoldersPage: NSView {
         actions.spacing = 4
         let row = NSStackView(views: [name, path, actions])
         row.spacing = 12
-        row.edgeInsets = .init(top: 0, left: 16, bottom: 0, right: 16)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        row.edgeInsets = .init(top: 0, left: 28, bottom: 0, right: 0)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         // Name *, folder 2*, actions Auto.
         path.widthAnchor.constraint(equalTo: name.widthAnchor, multiplier: 2).isActive = true
         actions.setContentHuggingPriority(.required, for: .horizontal)
@@ -221,8 +221,8 @@ final class FoldersPage: NSView {
     private static let openFoldersInNewTabIcon = "m2.5,13c-.83,0-1.5-.67-1.5-1.5V2.5c0-.83.67-1.5,1.5-1.5h2.5v1.5c0,.83.67,1.5,1.5,1.5h6.5v2.21c.35.1.68.23,1,.39V2.5C14,1.12,12.88,0,11.5,0H2.5C1.12,0,0,1.12,0,2.5v9c0,1.38,1.12,2.5,2.5,2.5h4.1c-.16-.32-.29-.65-.39-1h-3.71ZM6,1h5.5c.83,0,1.5.67,1.5,1.5v.5h-6.5c-.28,0-.5-.22-.5-.5v-1.5Zm8.68,7.32c-.84-.84-1.99-1.32-3.18-1.32s-2.34.47-3.18,1.32c-.84.84-1.32,1.99-1.32,3.18s.47,2.34,1.32,3.18c.84.84,1.99,1.32,3.18,1.32s2.34-.47,3.18-1.32c.84-.84,1.32-1.99,1.32-3.18s-.47-2.34-1.32-3.18Zm-.68,4.18c0,.13-.05.26-.15.35-.09.09-.22.15-.35.15s-.26-.05-.35-.15c-.09-.09-.15-.22-.15-.35v-1.74l-2.62,2.62c-.1.1-.24.16-.38.16s-.28-.06-.38-.16c-.1-.1-.16-.24-.16-.38s.06-.28.16-.38l2.62-2.62h-1.74c-.13,0-.26-.05-.35-.15-.09-.09-.15-.22-.15-.35s.05-.26.15-.35c.09-.09.22-.15.35-.15h3c.13,0,.26.05.35.15.09.09.15.22.15.35v3Z"
 }
 
-// macOS: the InfoBar these expanders host -> a flat, borderless message row with the severity icon, as upstream's
-// CornerRadius 0, non-closable InfoBars render inside the expander.
+// macOS: the InfoBar these expanders host -> a borderless message box with the severity icon and fill, inset in the
+// settings group with 6 pt corners like the group's other inset content.
 @MainActor
 private final class InfoBar: NSView {
     enum Severity { case informational, warning }
@@ -241,7 +241,7 @@ private final class InfoBar: NSView {
         let row = NSStackView(views: [icon, text])
         row.alignment = .top
         row.spacing = 12
-        fill(with: row, insets: .init(top: 14, left: 16, bottom: 14, right: 16))
+        fill(with: row, insets: .init(top: 10, left: 12, bottom: 10, right: 12))
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(message)
@@ -260,7 +260,7 @@ private final class InfoBar: NSView {
         case (.informational, true): 0x08FFFFFF
         }
         NSColor(argb: argb).setFill()
-        bounds.fill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
     }
 
     override func viewDidChangeEffectiveAppearance() {

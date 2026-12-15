@@ -138,7 +138,7 @@ final class GeneralPage: NSView, NSPopoverDelegate {
         }
 
         let addRow = NSView()
-        addRow.fill(with: addPage, insets: .init(top: 0, left: 12, bottom: 0, right: 0))
+        addRow.fill(with: addPage, insets: .init(top: 0, left: 28, bottom: 0, right: 0))
         addPage.trailingAnchor.constraint(lessThanOrEqualTo: addRow.trailingAnchor).isActive = true
         let stack = NSStackView(views: [addRow, pagesList])
         stack.orientation = .vertical
@@ -163,8 +163,8 @@ final class GeneralPage: NSView, NSPopoverDelegate {
         let row = NSStackView(views: [text, remove])
         row.distribution = .fill
         text.setContentHuggingPriority(.init(1), for: .horizontal)
-        row.edgeInsets = .init(top: 4, left: 12, bottom: 4, right: 12)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        row.edgeInsets = .init(top: 4, left: 28, bottom: 4, right: 0)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         return row
     }
 

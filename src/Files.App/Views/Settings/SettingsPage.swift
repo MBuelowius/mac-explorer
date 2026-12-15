@@ -3,10 +3,9 @@
 
 import AppKit
 import Combine
-import FilesAppControls
 
 @MainActor
-final class SettingsPage: NSView {
+final class SettingsPage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     // macOS: NavigateToPage's page-type switch -> a registry the navigation and the search index share.
     // A page that is not registered yet shows an empty placeholder.
     static let pages: [SettingsPageKind: () -> NSView] = [
@@ -23,8 +22,7 @@ final class SettingsPage: NSView {
 
     let viewModel = SettingsPageViewModel()
     private weak var appInstance: BaseShellPage?
-    private let settingsSidebar: SidebarView
-    private let pageHeaderTextBlock = NSTextField(labelWithString: "Settings".getLocalizedResource())
+    private let settingsSidebar = NSTableView()
     private let settingsContentScrollViewer = NSScrollView()
     private let settingsContentFrame = NSView()
     private let searchPanel = NSStackView()
@@ -35,32 +33,51 @@ final class SettingsPage: NSView {
 
     init(_ arguments: BaseShellPage.NavigationArguments) {
         appInstance = arguments.associatedTabInstance
-        settingsSidebar = SidebarView(innerContent: settingsContentScrollViewer, openPaneLength: 240,
-                                      accessibilityLabel: "Settings".getLocalizedResource())
         super.init(frame: .zero)
 
-        settingsSidebar.canResizePane = false
-        pageHeaderTextBlock.font = .systemFont(ofSize: 20, weight: .semibold)
-        let header = NSView()
-        header.fill(with: pageHeaderTextBlock, insets: .init(top: 12, left: 16, bottom: 4, right: 0))
-        settingsSidebar.header = header
-        settingsSidebar.menuItemsSource = viewModel.navigationItems
-        settingsSidebar.itemInvoked = { [weak self] args in
-            guard let self, let item = args.item as? SettingsNavigationItem else { return }
-            viewModel.clearSearch()
-            guard viewModel.selectedPage != item.pageKind else { return }
-            viewModel.setSelectedPage(item.pageKind)
-            settingsContentScrollViewer.documentView?.scroll(.zero)
-            navigateToPage(item.pageKind)
+        // macOS: the NavigationView pane with its own "Settings" header -> a plain source list beside the page, as in
+        // System Settings; the tab and the address bar already name the page. Arrow keys move between pages.
+        settingsSidebar.style = .sourceList
+        settingsSidebar.headerView = nil
+        settingsSidebar.backgroundColor = .clear
+        settingsSidebar.rowSizeStyle = .default
+        settingsSidebar.addTableColumn(NSTableColumn(identifier: .init("Page")))
+        settingsSidebar.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        settingsSidebar.setAccessibilityLabel("Settings".getLocalizedResource())
+        settingsSidebar.dataSource = self
+        settingsSidebar.delegate = self
+        let sidebarScroll = NSScrollView()
+        sidebarScroll.documentView = settingsSidebar
+        sidebarScroll.drawsBackground = false
+        sidebarScroll.hasVerticalScroller = true
+        sidebarScroll.autohidesScrollers = true
+        sidebarScroll.contentInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
+        // A straight hairline between the list and the page; a box taller than wide draws a vertical separator.
+        let divider = NSBox(frame: NSRect(x: 0, y: 0, width: 1, height: 10))
+        divider.boxType = .separator
+        divider.setContentHuggingPriority(.init(1), for: .vertical)
+        for view in [sidebarScroll, divider, settingsContentScrollViewer] {
+            addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.topAnchor.constraint(equalTo: topAnchor).isActive = true
+            view.bottomAnchor.constraint(equalTo: bottomAnchor).isActive = true
         }
-        fill(with: settingsSidebar)
+        // ponytail: a fixed 200 pt list instead of upstream's compact icon-only pane below 600 pt; the tab is rarely that narrow.
+        NSLayoutConstraint.activate([
+            sidebarScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sidebarScroll.widthAnchor.constraint(equalToConstant: 200),
+            divider.leadingAnchor.constraint(equalTo: sidebarScroll.trailingAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            settingsContentScrollViewer.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            settingsContentScrollViewer.trailingAnchor.constraint(equalTo: trailingAnchor)
+        ])
 
-        searchHeading.font = .systemFont(ofSize: 20, weight: .semibold)
+        searchHeading.font = .systemFont(ofSize: 15, weight: .semibold)
         searchHeading.lineBreakMode = .byTruncatingTail
-        noSearchResults.textColor = App.brush("TextFillColorSecondaryBrush")
+        noSearchResults.textColor = .secondaryLabelColor
         searchResultsList.orientation = .vertical
         searchResultsList.alignment = .leading
-        searchResultsList.spacing = 4
+        searchResultsList.spacing = 0
         searchPanel.orientation = .vertical
         searchPanel.alignment = .leading
         searchPanel.spacing = 4
@@ -80,7 +97,19 @@ final class SettingsPage: NSView {
         grid.orientation = .vertical
         grid.spacing = 0
         for view in grid.arrangedSubviews { view.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true }
-        document.fill(with: grid, insets: .init(top: 12, left: 24, bottom: 24, right: 24))
+        // System Settings' content column: at most 680 pt wide, centred, with 20 pt margins.
+        document.addSubview(grid)
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let fillWidth = grid.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -40)
+        fillWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            grid.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
+            grid.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            grid.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
+            grid.widthAnchor.constraint(lessThanOrEqualTo: document.widthAnchor, constant: -40),
+            fillWidth
+        ])
         document.widthAnchor.constraint(equalTo: settingsContentScrollViewer.contentView.widthAnchor).isActive = true
 
         subscription = viewModel.propertyChanged.sink { [weak self] _ in self?.updateSearchPanel() }
@@ -98,10 +127,40 @@ final class SettingsPage: NSView {
     }
 
     func navigateTo(_ navParams: SettingsNavigationParams) {
-        guard let item = viewModel.navigationItems.first(where: { $0.pageKind == navParams.pageKind }) else { return }
-        settingsSidebar.selectedItem = item
+        guard let row = viewModel.navigationItems.firstIndex(where: { $0.pageKind == navParams.pageKind }) else { return }
         viewModel.setSelectedPage(navParams.pageKind)
+        settingsSidebar.selectRowIndexes([row], byExtendingSelection: false)
         navigateToPage(navParams.pageKind)
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { viewModel.navigationItems.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = viewModel.navigationItems[row]
+        let cell = NSTableCellView()
+        let icon = NSImageView(image: item.icon ?? NSImage())
+        let text = NSTextField(labelWithString: item.text)
+        text.lineBreakMode = .byTruncatingTail
+        cell.imageView = icon
+        cell.textField = text
+        let stack = NSStackView(views: [icon, text])
+        stack.spacing = 6
+        icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        cell.fill(with: stack, insets: .init(top: 0, left: 4, bottom: 0, right: 4))
+        cell.setAccessibilityIdentifier(item.automationId)
+        return cell
+    }
+
+    // Clicks and arrow keys both change the selection, which opens the page.
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        let row = settingsSidebar.selectedRow
+        guard viewModel.navigationItems.indices.contains(row) else { return }
+        let item = viewModel.navigationItems[row]
+        viewModel.clearSearch()
+        guard viewModel.selectedPage != item.pageKind else { return }
+        viewModel.setSelectedPage(item.pageKind)
+        settingsContentScrollViewer.documentView?.scroll(.zero)
+        navigateToPage(item.pageKind)
     }
 
     private func navigateToPage(_ selectedPage: SettingsPageKind) {
@@ -128,19 +187,16 @@ final class SettingsPage: NSView {
         searchHeading.stringValue = viewModel.searchHeading
         noSearchResults.isHidden = !viewModel.hasNoSearchResults
         searchResultsList.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for result in viewModel.searchResults {
+        let cards = viewModel.searchResults.map { result in
             let card = SettingsCard(header: result.headerText, description: result.displayPath)
             card.onClick = { [weak self] in self?.jumpToSearchResult(result) }
-            searchResultsList.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalTo: searchResultsList.widthAnchor).isActive = true
+            return card
         }
-    }
-
-    override func layout() {
-        super.layout()
-        let expanded = bounds.width >= 600
-        settingsSidebar.displayMode = expanded ? .expanded : .compact
-        pageHeaderTextBlock.isHidden = !expanded
+        if !cards.isEmpty {
+            let group = SettingsGroup(cards)
+            searchResultsList.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: searchResultsList.widthAnchor).isActive = true
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

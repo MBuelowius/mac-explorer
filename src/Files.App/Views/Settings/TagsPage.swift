@@ -94,9 +94,9 @@ final class TagsPage: NSView, NSTextFieldDelegate {
         row.spacing = 12
         row.setCustomSpacing(20, after: newTagTextBox)
         row.arrangedSubviews[3].setContentHuggingPriority(.init(1), for: .horizontal)
-        // macOS: 16pt instead of upstream's 32pt sides, so the row fits the settings column of a 1100pt window.
-        row.edgeInsets = .init(top: 12, left: 16, bottom: 12, right: 16)
-        let host = FillView(brush: "CardBackgroundFillColorDefaultBrush")
+        // macOS: the nested-row insets instead of upstream's 32pt sides, so the row lines up with the header text.
+        row.edgeInsets = .init(top: 4, left: 28, bottom: 12, right: 0)
+        let host = NSView()
         host.fill(with: row)
         let divider = FillView(brush: "ControlElevationBorderBrush")
         host.addSubview(divider)
@@ -265,9 +265,9 @@ private final class TagRow: NSView {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let row = NSStackView(views: [label, editPanel, spacer, actions, editActions])
         row.spacing = 16
-        row.edgeInsets = .init(top: 4, left: 24, bottom: 4, right: 24)
+        row.edgeInsets = .init(top: 4, left: 28, bottom: 4, right: 0)
         fill(with: row)
-        heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         update()
     }
 

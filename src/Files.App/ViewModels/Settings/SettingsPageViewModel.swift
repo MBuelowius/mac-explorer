@@ -3,7 +3,6 @@
 
 import AppKit
 import Combine
-import FilesAppControls
 
 @MainActor
 final class SettingsPageViewModel {
@@ -22,25 +21,21 @@ final class SettingsPageViewModel {
     init(buildIndex: @escaping @MainActor () -> [SettingsSearchResult] = SettingsSearchIndexer.buildIndex) {
         self.buildIndex = buildIndex
         navigationItems = [
-            Self.createNavigationItem(.generalPage, "SettingsItemGeneral", "General", "App.ThemedIcons.Settings.General"),
-            Self.createNavigationItem(.appearancePage, "SettingsItemAppearance", "Appearance", "App.ThemedIcons.Settings.Appearance"),
-            Self.createNavigationItem(.layoutPage, "SettingsItemLayout", "Layout", "App.ThemedIcons.Settings.Layout"),
-            Self.createNavigationItem(.foldersPage, "SettingsItemFolders", "FilesAndFolders", "App.ThemedIcons.Settings.FilesFolders"),
-            Self.createNavigationItem(.actionsPage, "SettingsItemActions", "Actions", "App.ThemedIcons.Settings.KeyboardActions"),
-            Self.createNavigationItem(.tagsPage, "SettingsItemTags", "FileTags", "App.ThemedIcons.Settings.Tags"),
-            Self.createNavigationItem(.devToolsPage, "SettingsItemDevTools", "DevTools", "App.ThemedIcons.Settings.DevTools"),
-            Self.createNavigationItem(.advancedPage, "SettingsItemAdvanced", "Advanced", "App.ThemedIcons.Settings.Advanced"),
-            Self.createNavigationItem(.aboutPage, "SettingsItemAbout", "About", "App.ThemedIcons.Info")
+            Self.createNavigationItem(.generalPage, "SettingsItemGeneral", "General", "gearshape"),
+            Self.createNavigationItem(.appearancePage, "SettingsItemAppearance", "Appearance", "paintbrush"),
+            Self.createNavigationItem(.layoutPage, "SettingsItemLayout", "Layout", "rectangle.split.3x1"),
+            Self.createNavigationItem(.foldersPage, "SettingsItemFolders", "FilesAndFolders", "folder"),
+            Self.createNavigationItem(.actionsPage, "SettingsItemActions", "Actions", "keyboard"),
+            Self.createNavigationItem(.tagsPage, "SettingsItemTags", "FileTags", "tag"),
+            Self.createNavigationItem(.devToolsPage, "SettingsItemDevTools", "DevTools", "hammer"),
+            Self.createNavigationItem(.advancedPage, "SettingsItemAdvanced", "Advanced", "wrench.and.screwdriver"),
+            Self.createNavigationItem(.aboutPage, "SettingsItemAbout", "About", "info.circle")
         ]
         setSelectedPage(.generalPage)
     }
 
     func setSelectedPage(_ pageKind: SettingsPageKind) {
         selectedPage = pageKind
-        for item in navigationItems {
-            item.icon.isFilled = item.pageKind == pageKind
-            item.icon.iconType = .outline
-        }
     }
 
     func updateSearchResults(_ query: String?) {
@@ -59,27 +54,22 @@ final class SettingsPageViewModel {
         searchQuery = ""
     }
 
+    // macOS: the ThemedIcon page icons, filled while selected -> SF Symbols in a source list, which shows the selection.
     private static func createNavigationItem(_ pageKind: SettingsPageKind, _ automationId: String, _ text: String,
-                                             _ iconStyleKey: String) -> SettingsNavigationItem {
-        let iconElement = ThemedIcon(style: iconStyleKey)
-        iconElement.iconType = .outline
-        return SettingsNavigationItem(pageKind: pageKind, automationId: automationId,
-                                      text: text.getLocalizedResource(), icon: iconElement)
+                                             _ symbolName: String) -> SettingsNavigationItem {
+        SettingsNavigationItem(pageKind: pageKind, automationId: automationId, text: text.getLocalizedResource(),
+                               icon: NSImage(systemSymbolName: symbolName, accessibilityDescription: nil))
     }
 }
 
 @MainActor
-final class SettingsNavigationItem: ISidebarItemPresentationModel {
+final class SettingsNavigationItem {
     let pageKind: SettingsPageKind
     let automationId: String
     let text: String
-    let icon: ThemedIcon
-    var isExpanded = false
+    let icon: NSImage?
 
-    var toolTip: String? { nil }
-    var iconElement: NSView? { icon }
-
-    init(pageKind: SettingsPageKind, automationId: String, text: String, icon: ThemedIcon) {
+    init(pageKind: SettingsPageKind, automationId: String, text: String, icon: NSImage?) {
         self.pageKind = pageKind
         self.automationId = automationId
         self.text = text
