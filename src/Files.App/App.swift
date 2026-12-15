@@ -45,8 +45,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
     // on -> Launch Services hands a folder opened from Finder's Open With, the Dock or `open -a` to this delegate, which
     // opens it as a tab of the front window or, with the option off, in a window of its own.
     func application(_ sender: NSApplication, open urls: [URL]) {
-        let tabs = Ioc.default.getRequiredService(IGeneralSettingsService.self).openTabInExistingInstance
-            ? Ioc.default.getRequiredService(IMultitaskingContext.self).control : nil
+        let existing = Ioc.default.getRequiredService(IGeneralSettingsService.self).openTabInExistingInstance
+            ? NSApp.mainWindow as? MainWindow ?? mainWindows.values.first : nil
+        // On a launch with a folder, AppKit restores the windows before this call but binds none until didFinishLaunching.
+        if let existing { bindContext(to: existing) }
+        let tabs = existing.flatMap { _ in Ioc.default.getRequiredService(IMultitaskingContext.self).control }
         for url in urls where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             if let tabs { Task { _ = await tabs.addNewTab(url.path, select: true) } } else { newWindow(path: url.path) }
         }
