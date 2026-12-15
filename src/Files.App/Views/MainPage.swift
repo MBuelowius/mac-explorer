@@ -39,6 +39,9 @@ final class MainPage: NSView, NSMenuDelegate {
             accessibilityLabel: "Sidebar".getLocalizedResource()
         )
         super.init(frame: .zero)
+        // macOS: upstream floats this pane as an inset card; docked, it is a sidebar-material column flush with the
+        // window's left and bottom edges, as AppKit sidebars are.
+        sidebarControl.useFloatingPaneStyle = false
 
         for view in [tabControl, navToolbar, sidebarControl] {
             addSubview(view)

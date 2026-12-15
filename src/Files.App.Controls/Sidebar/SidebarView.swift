@@ -100,6 +100,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         let column = NSTableColumn(identifier: .init("MenuItemsHost"))
         column.minWidth = 0
+        // The default 100 pt width would hold the outline wider than a pane that opens compact; autoresizing widens it.
+        column.width = 0
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
@@ -122,9 +124,8 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         super.layout()
         let width = min(visiblePaneWidth, bounds.width)
         let contentX = displayMode == .minimal || !isPaneOpen ? 8 : width + 2
-        // macOS: the docked pane is a sidebar-material column flush with the window's left and bottom edges, as
-        // AppKit sidebars are, instead of upstream's inset card; only the minimal-mode overlay still floats.
-        let inset: CGFloat = displayMode == .minimal ? 8 : 0
+        // The minimal-mode overlay floats even over a docked pane.
+        let inset: CGFloat = useFloatingPaneStyle || displayMode == .minimal ? 8 : 0
         innerContent.frame = NSRect(x: contentX, y: 0, width: max(0, bounds.width - contentX - 8), height: bounds.height)
         pane.frame = NSRect(
             x: inset, y: inset, width: max(0, width - inset - (inset > 0 ? 2 : 0)),
@@ -446,6 +447,15 @@ public final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
 private final class SidebarOutlineView: NSOutlineView {
     weak var sidebar: SidebarView?
+
+    // macOS: the compact pane has no disclosure, so its icon cells take the whole column instead of starting after
+    // the source list's reserved disclosure space, which would push them off centre.
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        let frame = super.frameOfCell(atColumn: column, row: row)
+        guard sidebar?.displayMode == .compact else { return frame }
+        let columnFrame = rect(ofColumn: column)
+        return NSRect(x: columnFrame.minX, y: frame.minY, width: columnFrame.width, height: frame.height)
+    }
 
     // macOS: arrow keys move the native selection ahead of Return, as upstream's focus visual did; once focus
     // leaves, the highlight returns to the page that is actually shown.
