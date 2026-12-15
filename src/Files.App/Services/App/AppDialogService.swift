@@ -15,7 +15,10 @@ final class DialogService: IDialogService {
         dialogs = Dictionary(uniqueKeysWithValues: [
             entry(ElevateConfirmDialog.init),
             entry(FilesystemOperationDialog.init),
+            entry(AddItemDialog.init),
+            entry(BulkRenameDialog.init),
             entry(CompressSkippedItemsDialog.init),
+            entry(CreateShortcutDialog.init),
             entry(DecompressArchiveDialog.init),
             entry(FileTooLargeDialog.init)
         ])
@@ -35,14 +38,6 @@ final class DialogService: IDialogService {
     func confirmAsync(title: String, message: String) async throws -> Bool {
         await DialogDisplayHelper.showDialogAsync(title, message, primaryText: "Yes".getLocalizedResource(),
                                                   secondaryText: "Cancel".getLocalizedResource())
-    }
-
-    func showAddItemDialog(_ page: any IShellPage) async throws {
-        throw CommandServiceUnavailable(service: "AddItemDialog")
-    }
-
-    func showBulkRenameDialog(_ items: [ListedItem], in page: any IShellPage) async throws {
-        throw CommandServiceUnavailable(service: "BulkRenameDialog")
     }
 
     // The Git worker ports CloneRepoDialog and extends this service with it.

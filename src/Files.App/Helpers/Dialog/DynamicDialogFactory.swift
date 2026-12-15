@@ -49,7 +49,7 @@ enum DynamicDialogFactory {
         inputText.placeholderString = "EnterAnItemName".getLocalizedResource()
         inputText.setAccessibilityIdentifier("CreateItemDialogNameTextBox")
         // macOS: the TeachingTip warning -> a red line under the field.
-        let warning = NSTextField(labelWithString: "InvalidFilename_Text".getLocalizedResource())
+        let warning = NSTextField(labelWithString: "InvalidFilename/Text".getLocalizedResource())
         warning.textColor = .systemRed
         warning.isHidden = true
         let updateDialogState = {

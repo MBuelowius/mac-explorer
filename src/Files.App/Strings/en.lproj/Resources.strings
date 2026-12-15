@@ -1577,3 +1577,5 @@
 "MacOS.ConnectToServerDescription" = "Enter an SMB, AFP, or NFS server address.";
 "MacOS.Connect" = "Connect";
 "MacOS.ShowOpenTerminal" = "Show option to open folders in Terminal";
+"MacOS.AddItemDialogOpenTemplatesFolder" = "Open templates folder";
+"MacOS.CreateSymbolicLink" = "Create a symbolic link instead of an alias";

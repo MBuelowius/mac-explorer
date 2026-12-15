@@ -29,8 +29,7 @@ struct RenameAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         if content.selectedItems.count > 1 {
-            let service = try ioc.getCommandService(IDialogService.self)
-            try await service.showBulkRenameDialog(content.selectedItems, in: page)
+            _ = await (try ioc.getCommandService(IDialogService.self)).showDialogAsync(BulkRenameDialogViewModel())
         } else {
             page.startRename()
         }

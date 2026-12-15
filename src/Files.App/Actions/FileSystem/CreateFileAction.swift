@@ -29,6 +29,6 @@ struct CreateFileAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)
-        try await service.createFileFromDialogResultTypeAsync(.file, in: page)
+        try await service.createFileFromDialogResultTypeAsync(.file, nil, in: page)
     }
 }

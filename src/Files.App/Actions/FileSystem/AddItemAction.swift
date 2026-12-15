@@ -22,11 +22,17 @@ struct AddItemAction: IAction {
         content.canCreateItem
     }
 
-    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) }
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) && ioc.isServiceRegistered(UIFilesystemHelpers.self) }
 
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
-        let service = try ioc.getCommandService(IDialogService.self)
-        try await service.showAddItemDialog(page)
+        let viewModel = AddItemDialogViewModel()
+        _ = await (try ioc.getCommandService(IDialogService.self)).showDialogAsync(viewModel)
+        if viewModel.resultType.itemType == .shortcut {
+            try await ioc.getRequiredService(ICommandManager.self).createShortcutFromDialog.executeAsync(nil)
+        } else if viewModel.resultType.itemType != .cancel {
+            try await ioc.getCommandService(UIFilesystemHelpers.self).createFileFromDialogResultTypeAsync(
+                viewModel.resultType.itemType, viewModel.resultType.itemInfo, in: page)
+        }
     }
 }

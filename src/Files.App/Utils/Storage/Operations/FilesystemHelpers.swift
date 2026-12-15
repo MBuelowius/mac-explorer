@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesShared
 
 // macOS: one shared instance instead of one per shell page; the page is passed per call.
 @MainActor
@@ -200,11 +201,39 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
         await dialogService?.showDialogAsync(ElevateConfirmDialogViewModel()) == .primary
     }
 
-    func createFileFromDialogResultTypeAsync(_ type: AddItemDialogItemType, in page: any IShellPage) async throws {
-        guard let directory = page.workingDirectory, type == .folder || type == .file else { return }
-        let name = (type == .folder ? "NewFolder" : "NewFile").getLocalizedResource()
-        let created = try await FilesystemOperations.createAsync(
-            (directory as NSString).appendingPathComponent(name), type == .folder ? .directory : .file)
+    func createFileFromDialogResultTypeAsync(_ itemType: AddItemDialogItemType, _ itemInfo: ShellNewEntry?,
+                                             in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory, itemType == .folder || itemType == .file else { return }
+        // Skip rename dialog when ShellNewEntry has a Command
+        var userInput: String?
+        if itemType != .file || itemInfo?.command == nil {
+            let dialog = DynamicDialogFactory.getForCreateItemDialog(
+                (itemType == .folder ? "Folder" : "File").getLocalizedResource().lowercased(), itemInfo?.name)
+            _ = await dialog.showAsync()
+            guard dialog.viewModel.dynamicResult == .primary else { return }
+            userInput = (dialog.viewModel.additionalData as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        }
+        let created: String
+        do {
+            if itemType == .folder {
+                created = try await FilesystemOperations.createAsync(
+                    (currentPath as NSString).appendingPathComponent(userInput ?? "NewFolder".getLocalizedResource()), .directory)
+            } else {
+                let name = (userInput ?? itemInfo?.name ?? "NewFile".getLocalizedResource()) + (itemInfo?.extension ?? "")
+                let path = (currentPath as NSString).appendingPathComponent(name)
+                if let template = itemInfo?.template {
+                    created = FilesystemOperations.getIncrementalName(path)
+                    try FileManager.default.copyItem(atPath: template, toPath: created)
+                } else {
+                    created = try await FilesystemOperations.createAsync(path, .file)
+                }
+            }
+        } catch where Self.isAccessDenied(error) {
+            _ = await DialogDisplayHelper.showDialogAsync("AccessDenied".getLocalizedResource(),
+                                                          "AccessDeniedCreateDialogText".getLocalizedResource())
+            return
+        }
+        // macOS: upstream adds the item to Windows recent items; the port's recents come from Spotlight use dates.
         await selectNewItem(created, in: page)
     }
 
@@ -220,5 +249,55 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
     private func selectNewItem(_ path: String, in page: any IShellPage) async {
         await page.refreshClick()
         await page.selectItem(path)
+    }
+}
+
+extension FilesystemHelpers: UIFilesystemShortcutHelpers {
+    func createShortcutAsync(_ items: [ListedItem], in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory else { return }
+        for selectedItem in items {
+            guard let target = selectedItem.itemPath else { continue }
+            await createLink(currentPath, Self.getShortcutNamingPreference(selectedItem.name), target)
+        }
+        await page.refreshClick()
+    }
+
+    func createShortcutFromDialogAsync(in page: any IShellPage) async throws {
+        guard let currentPath = page.workingDirectory, let dialogService else { return }
+        let viewModel = CreateShortcutDialogViewModel(currentPath)
+        guard await dialogService.showDialogAsync(viewModel) == .primary else { return }
+        if !viewModel.shortcutCreatedSuccessfully {
+            _ = await handleShortcutCannotBeCreated(viewModel.shortcutCompleteName, viewModel.fullPath)
+        }
+        await page.refreshClick()
+    }
+
+    func pasteItemAsShortcutAsync(_ path: String, in page: any IShellPage) async throws {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        for url in urls {
+            await createLink(path, Self.getShortcutNamingPreference(url.lastPathComponent), url.path)
+        }
+        await page.refreshClick()
+    }
+
+    // macOS: the Explorer NamingTemplates registry value -> upstream's default template, without ".lnk".
+    static func getShortcutNamingPreference(_ itemName: String?) -> String {
+        "ShortcutCreateNewSuffix".getLocalizedFormatResource(itemName ?? "")
+    }
+
+    private func createLink(_ directory: String, _ fileName: String, _ target: String) async {
+        let filePath = FilesystemOperations.getIncrementalName((directory as NSString).appendingPathComponent(fileName))
+        if !FilesystemOperations.createOrUpdateLink(filePath, target) {
+            _ = await handleShortcutCannotBeCreated(fileName, target)
+        }
+    }
+
+    func handleShortcutCannotBeCreated(_ shortcutName: String, _ destinationPath: String?) async -> Bool {
+        guard await DialogDisplayHelper.showDialogAsync(
+            "CannotCreateShortcutDialogTitle".getLocalizedResource(), "CannotCreateShortcutDialogMessage".getLocalizedResource(),
+            primaryText: "Create".getLocalizedResource(), secondaryText: "Cancel".getLocalizedResource()) else { return false }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].path
+        let shortcutPath = FilesystemOperations.getIncrementalName((desktop as NSString).appendingPathComponent(shortcutName))
+        return FilesystemOperations.createOrUpdateLink(shortcutPath, destinationPath ?? "")
     }
 }

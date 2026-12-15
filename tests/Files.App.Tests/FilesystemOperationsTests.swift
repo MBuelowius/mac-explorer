@@ -191,3 +191,44 @@ struct ConflictResolutionTests {
         #expect(!FileManager.default.fileExists(atPath: path("Folder")))
     }
 }
+
+struct BulkRenameTests {
+    @Test func namesKeepExtensionsAndGetUniqueSuffixes() throws {
+        let root = FileManager.default.temporaryDirectory.appending(component: "mx-bulk-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: root + "/Folder", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for name in ["a.txt", "b.txt", "c.md", "Photo.txt"] { FileManager.default.createFile(atPath: "\(root)/\(name)", contents: nil) }
+        let paths = ["b.txt", "photo.txt", "c.md", "Folder"].map { "\(root)/\($0)" }
+        let names = BulkRenameDialogViewModel.getNewPaths(paths, "Photo").map { ($0 as NSString).lastPathComponent }
+        #expect(names == ["Photo (2).txt", "Photo.txt", "Photo.md", "Photo"])
+    }
+}
+
+@MainActor
+struct ShortcutTests {
+    @Test func linksResolveToTheirTargets() throws {
+        let root = FileManager.default.temporaryDirectory.appending(component: "mx-link-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appending(component: "target.txt")
+        FileManager.default.createFile(atPath: target.path, contents: nil)
+        #expect(FilesystemOperations.createOrUpdateLink(root.appending(component: "alias").path, target.path))
+        #expect(try URL(resolvingAliasFileAt: root.appending(component: "alias")).resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
+        #expect(FilesystemOperations.createOrUpdateLink(root.appending(component: "link").path, target.path, symbolic: true))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.appending(component: "link").path) == target.path)
+        #expect(FilesystemOperations.createOrUpdateLink(root.appending(component: "site.webloc").path, "https://example.com"))
+        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: root.appending(component: "site.webloc")), format: nil)
+        #expect((plist as? [String: String])?["URL"] == "https://example.com")
+    }
+
+    @Test func dialogAcceptsExistingPathsAndURLs() {
+        let viewModel = CreateShortcutDialogViewModel(NSTemporaryDirectory())
+        viewModel.shortcutTarget = "~"
+        #expect(viewModel.isShortcutValid && viewModel.destinationPathExists)
+        #expect(viewModel.shortcutName == (NSHomeDirectory() as NSString).lastPathComponent)
+        viewModel.shortcutTarget = "https://example.com/page"
+        #expect(viewModel.isShortcutValid && !viewModel.destinationPathExists && viewModel.shortcutName == "example.com")
+        viewModel.shortcutTarget = "/no/such/path"
+        #expect(!viewModel.isLocationValid && viewModel.showWarningTip)
+    }
+}

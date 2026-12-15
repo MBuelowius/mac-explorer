@@ -31,6 +31,6 @@ struct CreateFolderAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let page = content.shellPage else { return }
         let service = try ioc.getCommandService(UIFilesystemHelpers.self)
-        try await service.createFileFromDialogResultTypeAsync(.folder, in: page)
+        try await service.createFileFromDialogResultTypeAsync(.folder, nil, in: page)
     }
 }

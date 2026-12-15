@@ -93,6 +93,27 @@ enum FilesystemOperations {
             atPath: source, toPath: ((source as NSString).deletingLastPathComponent as NSString).appendingPathComponent(newName))
     }
 
+    // macOS: FileOperationsHelpers.CreateOrUpdateLinkAsync writes .lnk and .url files -> a Finder alias (bookmark
+    // file) or a symbolic link for a path, and a .webloc for a URL. Aliases carry no arguments.
+    static func createOrUpdateLink(_ linkPath: String, _ targetPath: String, symbolic: Bool = false) -> Bool {
+        do {
+            if targetPath.hasPrefix("/") {
+                if symbolic {
+                    try FileManager.default.createSymbolicLink(atPath: linkPath, withDestinationPath: targetPath)
+                } else {
+                    let bookmark = try URL(fileURLWithPath: targetPath).bookmarkData(options: .suitableForBookmarkFile)
+                    try URL.writeBookmarkData(bookmark, to: URL(fileURLWithPath: linkPath))
+                }
+            } else {
+                try PropertyListSerialization.data(fromPropertyList: ["URL": targetPath], format: .xml, options: 0)
+                    .write(to: URL(fileURLWithPath: linkPath), options: .withoutOverwriting)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     @concurrent static func deleteItemsAsync(_ source: [String]) async throws {
         for path in source { try FileManager.default.removeItem(atPath: path) }
     }
