@@ -258,7 +258,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         let menuBar = NSMenu()
         let applicationMenu = NSMenu(title: applicationName)
         let file = commandMenu([.newWindow, .newTab], title: "File".getLocalizedResource(), ioc: ioc)
-        let edit = NSMenu(title: "Edit".getLocalizedResource())
+        let edit = commandMenu([.undo, .redo], title: "Edit".getLocalizedResource(), ioc: ioc)
         let view = commandMenu([
             .toggleSidebar, .toggleToolbar, .toggleFilterHeader, .toggleShelfPane, .toggleDetailsPane, .togglePreviewPane,
             .toggleInfoPane, .toggleDualPane, .none, .toggleShowHiddenItems, .toggleShowFileExtensions, .toggleDotFilesSetting

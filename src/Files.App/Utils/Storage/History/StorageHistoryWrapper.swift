@@ -20,6 +20,10 @@ final class StorageHistoryWrapper {
         index += 1
     }
 
+    func record(_ operation: FileOperationType, source: [any IStorageItemWithPath], destination: [any IStorageItemWithPath]? = nil) {
+        addHistory(StorageHistory(operation, source: source, destination: destination))
+    }
+
     func removeHistory(_ history: any IStorageHistory) {
         guard let position = histories.firstIndex(where: { $0 === history }) else { return }
         histories.remove(at: position)

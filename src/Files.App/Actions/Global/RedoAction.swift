@@ -16,7 +16,7 @@ struct RedoAction: IAction {
     var hotKey: HotKey { HotKey(.z, .ctrlShift) }
 
     var isExecutable: Bool {
-        content.shellPage?.storageHistoryHelpers != nil && content.pageType != .searchResults
+        content.shellPage?.storageHistoryHelpers?.canRedo() == true && content.pageType != .searchResults
     }
 
     func executeAsync(_ parameter: Any?) async throws {

@@ -15,7 +15,7 @@ struct UndoAction: IAction {
     var hotKey: HotKey { HotKey(.z, .ctrl) }
 
     var isExecutable: Bool {
-        content.shellPage?.storageHistoryHelpers != nil && content.pageType != .searchResults
+        content.shellPage?.storageHistoryHelpers?.canUndo() == true && content.pageType != .searchResults
     }
 
     func executeAsync(_ parameter: Any?) async throws {

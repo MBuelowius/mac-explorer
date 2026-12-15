@@ -12,6 +12,9 @@ final class StorageHistoryHelpers {
         self.historyWrapper = historyWrapper
     }
 
+    func canUndo() -> Bool { historyWrapper.canUndo() }
+    func canRedo() -> Bool { historyWrapper.canRedo() }
+
     func tryUndo() async -> ReturnResult {
         guard !Self.inProgress else { return .inProgress }
         guard let history = historyWrapper.getCurrentHistory() else { return .cancelled }

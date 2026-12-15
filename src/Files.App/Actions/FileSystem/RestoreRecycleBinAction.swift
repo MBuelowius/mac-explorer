@@ -33,6 +33,15 @@ struct RestoreRecycleBinAction: IAction {
         let dialog = try ioc.getCommandService(IDialogService.self)
         guard try await dialog.confirmAsync(title: "ConfirmRestoreSelectionBinDialogTitle".getLocalizedResource(),
                                               message: "ConfirmRestoreSelectionBinDialogContent".getLocalizedFormatResource(paths.count)) else { return }
-        for path in paths { try await trash.restoreTrashAsync(at: path) }
+        for path in paths {
+            let itemType = try await StorageHelpers.getTypeFromPath(path.path)
+            let original = trash.originalPath(for: path)
+            try await trash.restoreTrashAsync(at: path)
+            if let original {
+                ioc.getService(StorageHistoryWrapper.self)?.record(.restore,
+                    source: [StorageHelpers.fromPathAndType(path.path, itemType)],
+                    destination: [StorageHelpers.fromPathAndType(original, itemType)])
+            }
+        }
     }
 }

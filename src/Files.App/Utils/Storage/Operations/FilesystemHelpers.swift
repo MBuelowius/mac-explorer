@@ -9,13 +9,15 @@ import FilesShared
 final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, TransferHelpers {
     private let trash: any IStorageTrashBinService
     private let statusCenter: StatusCenterViewModel
+    private let history: StorageHistoryWrapper?
     private let pasteboard: NSPasteboard
     private let ioc: Ioc
 
     init(trash: any IStorageTrashBinService, statusCenter: StatusCenterViewModel = StatusCenterViewModel(),
-         pasteboard: NSPasteboard = .general, ioc: Ioc = .default) {
+         history: StorageHistoryWrapper? = nil, pasteboard: NSPasteboard = .general, ioc: Ioc = .default) {
         self.trash = trash
         self.statusCenter = statusCenter
+        self.history = history
         self.pasteboard = pasteboard
         self.ioc = ioc
     }
@@ -79,7 +81,10 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
             progress.enumerationCompleted = true
             for path in paths {
                 try Task.checkCancellation()
-                _ = try await trash.trashItemAsync(at: URL(fileURLWithPath: path))
+                let itemType = try await StorageHelpers.getTypeFromPath(path)
+                let result = try await trash.trashItemAsync(at: URL(fileURLWithPath: path))
+                self.history?.record(.recycle, source: [StorageHelpers.fromPathAndType(path, itemType)],
+                                     destination: [StorageHelpers.fromPathAndType(result.path, itemType)])
                 progress.fileName = (path as NSString).lastPathComponent
                 progress.addProcessedItemsCount(1)
                 progress.report()
@@ -112,16 +117,17 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
 
     @discardableResult
     func copyItemsAsync(_ source: [String], _ destination: [String], showDialog: Bool = false) async throws -> ReturnResult {
-        try await transferItemsAsync(.copy, source, destination, showDialog: showDialog)
+        try await transferItemsAsync(.copy, source, destination, showDialog: showDialog, recordHistory: true)
     }
 
     @discardableResult
-    func moveItemsAsync(_ source: [String], _ destination: [String], showDialog: Bool = false) async throws -> ReturnResult {
-        try await transferItemsAsync(.move, source, destination, showDialog: showDialog)
+    func moveItemsAsync(_ source: [String], _ destination: [String], showDialog: Bool = false,
+                        recordHistory: Bool = true) async throws -> ReturnResult {
+        try await transferItemsAsync(.move, source, destination, showDialog: showDialog, recordHistory: recordHistory)
     }
 
     private func transferItemsAsync(_ operationType: FilesystemOperationType, _ source: [String], _ destination: [String],
-                                    showDialog: Bool) async throws -> ReturnResult {
+                                    showDialog: Bool, recordHistory: Bool) async throws -> ReturnResult {
         var collisions = source.map { _ in FileNameConflictResolveOptionType.generateNewName }
         var itemsResult: [any IFileSystemDialogConflictItemViewModel] = []
         if let dialogService, let settings = ioc.getService(IGeneralSettingsService.self) {
@@ -155,9 +161,16 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
                 let sizes = await FilesystemOperations.discover(transferSources, progress)
                 for index in transferSources.indices {
                     do {
-                        _ = try await FilesystemOperations.transferItem(
-                            transferSources[index], transferTargets[index], transferCollisions[index],
-                            move: move, progress: progress, size: sizes[index])
+                        let source = transferSources[index]
+                        let collision = transferCollisions[index]
+                        let written = try await FilesystemOperations.transferItem(
+                            source, transferTargets[index], collision, move: move, progress: progress, size: sizes[index])
+                        // Replacing an item can merge directories or discard the old destination, so it has no safe inverse.
+                        if recordHistory, collision != .replaceExisting, let written, written != source {
+                            self.history?.record(move ? .move : .copy,
+                                                 source: [StorageHelpers.fromPathAndType(source, nil)],
+                                                 destination: [StorageHelpers.fromPathAndType(written, nil)])
+                        }
                     } catch where Self.isAccessDenied(error) {
                         guard await self.requestAdminOperation() else { throw CancellationError() }
                         try Task.checkCancellation()
@@ -275,6 +288,7 @@ final class FilesystemHelpers: IFilesystemHelpers, UIFilesystemHelpers, Transfer
                                                           "AccessDeniedCreateDialogText".getLocalizedResource())
             return
         }
+        history?.record(.createNew, source: [StorageHelpers.fromPathAndType(created, itemType == .folder ? .directory : .file)])
         // macOS: upstream adds the item to Windows recent items; the port's recents come from Spotlight use dates.
         await selectNewItem(created, in: page)
     }

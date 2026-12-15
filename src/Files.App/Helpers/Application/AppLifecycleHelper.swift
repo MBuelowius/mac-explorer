@@ -32,6 +32,7 @@ enum AppLifecycleHelper {
 
         let storage = MacOSStorageService()
         let trash = StorageTrashBinService(directory: directory)
+        let history = StorageHistoryWrapper()
         let removableDrives = RemovableDrivesService()
         let dateFormatters = DateTimeFormatterFactory()
         let sizes = UserSizeProvider(settings: foldersSettings)
@@ -51,7 +52,10 @@ enum AppLifecycleHelper {
             AppToastNotificationHelper.notifyFileOperation(result, elapsed: elapsed)
         }
         ioc.register(StatusCenterViewModel.self, statusCenter)
-        let filesystemHelpers = FilesystemHelpers(trash: trash, statusCenter: statusCenter, ioc: ioc)
+        let historyOperations = StorageHistoryOperations(trash: trash)
+        ioc.register(StorageHistoryWrapper.self, history)
+        ioc.register(StorageHistoryHelpers.self, StorageHistoryHelpers(storageHistoryOperations: historyOperations, historyWrapper: history))
+        let filesystemHelpers = FilesystemHelpers(trash: trash, statusCenter: statusCenter, history: history, ioc: ioc)
         ioc.register(IFilesystemHelpers.self, filesystemHelpers)
         ioc.register(UIFilesystemHelpers.self, filesystemHelpers)
         ioc.register(TransferHelpers.self, filesystemHelpers)

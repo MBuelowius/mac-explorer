@@ -168,6 +168,9 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
             }
             do {
                 try await FilesystemOperations.renameAsync(source.path, destination.lastPathComponent)
+                Ioc.default.getService(StorageHistoryWrapper.self)?.record(.rename,
+                    source: [StorageHelpers.fromPathAndType(source.path, editing.isFolder ? .directory : .file)],
+                    destination: [StorageHelpers.fromPathAndType(destination.path, editing.isFolder ? .directory : .file)])
                 guard let shell, shell.shellViewModel.location == location else { return }
                 await shell.refreshClick()
                 await shell.selectItem(destination.path)
@@ -257,7 +260,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
             var failure: (any Error)?
             do {
                 switch operation {
-                case 1: try await helpers.moveItemsAsync(sources.map(\.path), targets, showDialog: false)
+                case 1: try await helpers.moveItemsAsync(sources.map(\.path), targets, showDialog: false, recordHistory: true)
                 case 2: try await FilesystemOperations.createLinksAsync(sources.map(\.path), targets)
                 default: try await helpers.copyItemsAsync(sources.map(\.path), targets, showDialog: false)
                 }

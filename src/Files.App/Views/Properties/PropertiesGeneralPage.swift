@@ -245,7 +245,15 @@ extension Properties {
             if let raw = item.itemNameRaw, raw != item.name, !(raw as NSString).pathExtension.isEmpty {
                 newName += "." + (raw as NSString).pathExtension
             }
+            let oldName = (itemPath as NSString).lastPathComponent
+            let itemType = try await StorageHelpers.getTypeFromPath(itemPath)
             try await FilesystemOperations.renameAsync(itemPath, newName)
+            if oldName != newName {
+                let destination = ((itemPath as NSString).deletingLastPathComponent as NSString).appendingPathComponent(newName)
+                Ioc.default.getService(StorageHistoryWrapper.self)?.record(.rename,
+                    source: [StorageHelpers.fromPathAndType(itemPath, itemType)],
+                    destination: [StorageHelpers.fromPathAndType(destination, itemType)])
+            }
             vm.originalItemName = vm.itemName
         }
 

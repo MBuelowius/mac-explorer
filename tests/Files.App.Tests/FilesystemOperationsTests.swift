@@ -125,6 +125,45 @@ struct FilesystemOperationsTests {
         #expect(!FileManager.default.fileExists(atPath: path("a.txt")))
         #expect(pasteboard.pasteboardItems?.isEmpty != false)
     }
+
+    @Test func historyUndoRedoMoveUsesResultingPathOnCollision() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try make("source.txt")
+        try make("target", folder: true)
+        let destination = path("target/source.txt")
+        let moved = try await FilesystemOperations.moveItemsAsync([path("source.txt")], [destination])
+        try make("source.txt")
+        let history = StorageHistory(.move, source: [StorageHelpers.fromPathAndType(path("source.txt"), .file)],
+                                     destination: moved.map { StorageHelpers.fromPathAndType($0, .file) })
+        let operations = StorageHistoryOperations(trash: StorageTrashBinService(directory: URL(fileURLWithPath: path("settings"))))
+        #expect(await operations.undo(history) == .success)
+        #expect(try names("target") == [])
+        #expect(try names().subtracting(["settings"]) == ["source.txt", "source (2).txt", "target"])
+        #expect(await operations.redo(history) == .success)
+        #expect(try names("target") == ["source.txt"])
+    }
+
+    @Test func historyTrashUndoRestoresFromResultingTrashURLAndRedoUpdatesIt() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let testRoot = FileManager.default.homeDirectoryForCurrentUser.appending(path: "mx-history-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: testRoot, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: testRoot) }
+        let trash = StorageTrashBinService(directory: testRoot.appending(path: "settings"))
+        let name = "mx-history-\(UUID().uuidString).txt"
+        let original = testRoot.appending(path: name).path
+        try Data(name.utf8).write(to: URL(fileURLWithPath: original))
+        let trashed = try await trash.trashItemAsync(at: URL(fileURLWithPath: original))
+        defer { try? FileManager.default.removeItem(at: trashed) }
+        let history = StorageHistory(.recycle, source: StorageHelpers.fromPathAndType(original, .file),
+                                     destination: StorageHelpers.fromPathAndType(trashed.path, .file))
+        let operations = StorageHistoryOperations(trash: trash)
+        #expect(await operations.undo(history) == .success)
+        #expect(FileManager.default.fileExists(atPath: original))
+        #expect(!FileManager.default.fileExists(atPath: trashed.path))
+        #expect(await operations.redo(history) == .success)
+        #expect(!FileManager.default.fileExists(atPath: original))
+        #expect(history.destination?.first.map { trash.originalPath(for: URL(fileURLWithPath: $0.path)) } == original)
+    }
 }
 
 @MainActor
@@ -139,6 +178,21 @@ struct ConflictResolutionTests {
     }
 
     func read(_ name: String) throws -> String { try String(contentsOfFile: path(name), encoding: .utf8) }
+
+    @Test func temporaryArchiveTransferDoesNotEnterUndoHistory() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try write("Staging/item.txt", "archive content")
+        try FileManager.default.createDirectory(atPath: path("Target"), withIntermediateDirectories: false)
+        let history = StorageHistoryWrapper()
+        let helpers = FilesystemHelpers(
+            trash: StorageTrashBinService(directory: URL(fileURLWithPath: path("settings"))),
+            history: history, ioc: Ioc())
+
+        let result = try await helpers.moveItemsAsync([path("Staging/item.txt")], [path("Target/item.txt")], recordHistory: false)
+        #expect(result == .success)
+        #expect(try read("Target/item.txt") == "archive content")
+        #expect(!history.canUndo())
+    }
 
     @Test func dialogChoicesMapToCollisionsInSourceOrder() async throws {
         defer { try? FileManager.default.removeItem(atPath: root) }

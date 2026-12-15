@@ -125,7 +125,7 @@ final class StorageArchiveService: IStorageArchiveService {
             let items = try FileManager.default.contentsOfDirectory(atPath: stage)
             let moveResult = try await filesystemHelpers.moveItemsAsync(
                 items.map { (stage as NSString).appendingPathComponent($0) },
-                items.map { (destinationFolderPath as NSString).appendingPathComponent($0) }, showDialog: false)
+                items.map { (destinationFolderPath as NSString).appendingPathComponent($0) }, showDialog: false, recordHistory: false)
             if moveResult == .cancelled { progress.cancel() }
             return moveResult == .success
         } catch {
