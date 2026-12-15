@@ -7,7 +7,7 @@ import os
 public struct FileLoggerProvider {
     private let subsystem: String
 
-    public init(subsystem: String = Bundle.main.bundleIdentifier ?? "MacExplorer") {
+    public init(subsystem: String = Bundle.main.bundleIdentifier ?? "Refiles") {
         self.subsystem = subsystem
     }
 

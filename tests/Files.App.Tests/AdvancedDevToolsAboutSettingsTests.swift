@@ -74,7 +74,7 @@ struct AdvancedDevToolsAboutSettingsTests {
         try withHost { host, _ in
             let viewModel = AboutViewModel(generalSettingsService: host.getRequiredService(IGeneralSettingsService.self),
                                            commands: host.getRequiredService(ICommandManager.self))
-            #expect(viewModel.appName == "Mac Explorer")
+            #expect(viewModel.appName == "Refiles")
             #expect(viewModel.getVersionsQueryString().contains(viewModel.getWindowsVersion()))
             #expect(!viewModel.getVersionsQueryString().contains(viewModel.getUserID()))
         }

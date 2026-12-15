@@ -21,7 +21,7 @@ final class ServerSettingsDatabase: IJsonSettingsDatabase {
     // macOS: the packaged app's LocalFolder and Windows settings server -> Application Support with a local JSON store.
     static var settingsDirectory: URL {
         URL.applicationSupportDirectory
-            .appending(path: Bundle.main.bundleIdentifier ?? "MacExplorer", directoryHint: .isDirectory)
+            .appending(path: Bundle.main.bundleIdentifier ?? "Refiles", directoryHint: .isDirectory)
             .appending(path: "settings", directoryHint: .isDirectory)
     }
 

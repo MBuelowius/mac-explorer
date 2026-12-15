@@ -5,9 +5,9 @@ import AppKit
 
 @MainActor
 final class AboutViewModel {
-    // macOS: Mac Explorer's own repository takes the GitHub, feature request and bug report links; upstream Files
+    // macOS: Refiles' own repository takes the GitHub, feature request and bug report links; upstream Files
     // stays as the credit in Third party libraries and its documentation stays as the Documentation link.
-    static let gitHubRepoUrl = "https://github.com/MBuelowius/mac-explorer"
+    static let gitHubRepoUrl = "https://github.com/MBuelowius/refiles"
     static let documentationUrl = "https://files.community/docs"
     static let upstreamRepoUrl = "https://github.com/files-community/Files"
 

@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "MacExplorer",
+    name: "Refiles",
     defaultLocalization: "en",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "MacExplorer", targets: ["FilesApp"])],
+    products: [.executable(name: "Refiles", targets: ["FilesApp"])],
     targets: [
         .executableTarget(
             name: "FilesApp",

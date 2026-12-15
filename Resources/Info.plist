@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>MacExplorer</string>
+<key>CFBundleExecutable</key><string>Refiles</string>
 <key>CFBundleIdentifier</key><string>local.mac-explorer.app</string>
-<key>CFBundleName</key><string>Mac Explorer</string>
-<key>CFBundleDisplayName</key><string>Mac Explorer</string>
+<key>CFBundleName</key><string>Refiles</string>
+<key>CFBundleDisplayName</key><string>Refiles</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>

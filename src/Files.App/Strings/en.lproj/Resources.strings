@@ -1551,10 +1551,10 @@
 "Other" = "Other";
 "MacOS.AboutApplication" = "About %@";
 "MacOS.AboutCredits" = "Based on Files by Files Community, licensed under MIT and MPL-2.0";
-"MacOS.SettingsOpenInLogin" = "Open Mac Explorer at login";
-"MacOS.OpenOnStartupDisabled" = "The option to open Mac Explorer at login is not available because it was turned off in System Settings. To re-enable, open General > Login Items & Extensions in System Settings.";
+"MacOS.SettingsOpenInLogin" = "Open Refiles at login";
+"MacOS.OpenOnStartupDisabled" = "The option to open Refiles at login is not available because it was turned off in System Settings. To re-enable, open General > Login Items & Extensions in System Settings.";
 "MacOS.MacOSVersion" = "macOS version";
-"MacOS.ApplicationName" = "Mac Explorer";
+"MacOS.ApplicationName" = "Refiles";
 "MacOS.BringAllToFront" = "Bring All to Front";
 "MacOS.Minimize" = "Minimize";
 "MacOS.QuitApplication" = "Quit %@";

@@ -5,20 +5,20 @@
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:t3-6d72e58e}",
-            "name": "Debug MacExplorer",
-            "target": "MacExplorer",
+            "name": "Debug Refiles",
+            "target": "Refiles",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug MacExplorer"
+            "preLaunchTask": "swift: Build Debug Refiles"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:t3-6d72e58e}",
-            "name": "Release MacExplorer",
-            "target": "MacExplorer",
+            "name": "Release Refiles",
+            "target": "Refiles",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release MacExplorer"
+            "preLaunchTask": "swift: Build Release Refiles"
         }
     ]
 }

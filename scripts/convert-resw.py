@@ -13,7 +13,7 @@ SCRIPT_LOCALIZATIONS = {"sr-Cyrl", "zh-Hans", "zh-Hant"}
 MACOS_STRINGS = {
     "MacOS.AboutApplication": "About %@",
     "MacOS.AboutCredits": "Based on Files by Files Community, licensed under MIT and MPL-2.0",
-    "MacOS.ApplicationName": "Mac Explorer",
+    "MacOS.ApplicationName": "Refiles",
     "MacOS.BringAllToFront": "Bring All to Front",
     "MacOS.Minimize": "Minimize",
     "MacOS.QuitApplication": "Quit %@",
