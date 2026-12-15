@@ -103,22 +103,35 @@ enum FilesystemOperations {
     // prompt. The script text is fixed; every path reaches it as an AppleScript-quoted positional argument.
     // Each item is [path] for delete, or [source, target, "1" to replace an existing target] for copy and move.
     // ponytail: a replaced folder is swapped as a whole here, where the unprivileged path merges it.
+    // A failed step keeps the staged items in a hidden .refiles.* folder beside the target rather than delete them.
     @concurrent static func runElevatedAsync(_ operation: ElevatedOperation, _ items: [[String]]) async throws {
         let script = """
             op="$1"; shift
+            ex() { [ -e "$1" ] || [ -L "$1" ]; }
             while [ $# -gt 0 ]; do
               if [ "$op" = delete ]; then /bin/rm -rf -- "$1"; shift; continue; fi
               src="$1"; dest="$2"; replace="$3"; shift 3
-              if [ "$replace" = 1 ] && { [ -e "$dest" ] || [ -L "$dest" ]; }; then
-                aside="$(/usr/bin/mktemp -d -- "$(/usr/bin/dirname -- "$dest")/.refiles.XXXXXX")" || exit 1
-                /bin/mv -n -- "$dest" "$aside/" || exit 1
-                if [ "$op" = copy ]; then /bin/cp -RPp -- "$src" "$dest"; else /bin/mv -n -- "$src" "$dest"; fi || {
-                  /bin/mv -n -- "$aside/$(/usr/bin/basename -- "$dest")" "$dest"; exit 1; }
-                /bin/rm -rf -- "$aside"
-              else
-                { [ -e "$dest" ] || [ -L "$dest" ]; } && exit 1
-                if [ "$op" = copy ]; then /bin/cp -RPp -- "$src" "$dest"; else /bin/mv -n -- "$src" "$dest"; fi || exit 1
+              # Stage the new item next to the target, then rename it in; mv -n exits 0 even when it does nothing,
+              # so each step is checked and the staging folder is only removed once the item is in place.
+              [ "$replace" = 1 ] || ! ex "$dest" || exit 1
+              stage="$(/usr/bin/mktemp -d -- "$(/usr/bin/dirname -- "$dest")/.refiles.XXXXXX")" || exit 1
+              item="$stage/item"
+              if [ "$op" = copy ]; then /bin/cp -RPp -- "$src" "$item"; else /bin/mv -n -- "$src" "$item"; fi
+              ex "$item" || { /bin/rm -rf -- "$stage"; exit 1; }
+              if ex "$dest"; then
+                if [ "$replace" != 1 ]; then
+                  if [ "$op" = copy ]; then /bin/rm -rf -- "$stage"; else /bin/mv -n -- "$item" "$src" && /bin/rmdir -- "$stage"; fi
+                  exit 1
+                fi
+                /bin/mv -n -h -- "$dest" "$stage/old"
+                ex "$stage/old" && ! ex "$dest" || exit 1
               fi
+              /bin/mv -n -h -- "$item" "$dest"
+              if ex "$item"; then
+                ex "$stage/old" && /bin/mv -n -h -- "$stage/old" "$dest"
+                exit 1
+              fi
+              /bin/rm -rf -- "$stage"
             done
             """
         let appleScript = """
