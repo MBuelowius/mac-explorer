@@ -248,7 +248,9 @@ final class InfoPaneViewModel {
             selectedItem.fileDetails = nil
             do {
                 previewPaneState = .loadingPreview
-                if selectedTab == .preview || selectedItem.isFolder {
+                // macOS: upstream types browsable zips as folders, so their archive details load on the Details tab too;
+                // this port lists them as files.
+                if selectedTab == .preview || selectedItem.isFolder || selectedItem.isArchive {
                     try await loadPreviewControlAsync(downloadItem)
                 } else {
                     await loadBasicPreviewAsync()
@@ -258,7 +260,7 @@ final class InfoPaneViewModel {
                 guard !Task.isCancelled else { return }
                 // If initial loading fails, attempt to load a basic preview (thumbnail and details only)
                 // If that fails, revert to no preview/details available as long as the item is not a shortcut or folder
-                if !selectedItem.isShortcut && !selectedItem.isFolder {
+                if !selectedItem.isShortcut && !selectedItem.isFolder && !selectedItem.isArchive {
                     await loadBasicPreviewAsync()
                     return
                 }
