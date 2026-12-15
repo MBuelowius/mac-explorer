@@ -3,6 +3,7 @@
 
 import Foundation
 import FilesAppControls
+import FilesStorage
 
 @MainActor
 final class NavigationToolbarViewModel {
@@ -19,6 +20,14 @@ final class NavigationToolbarViewModel {
 
     // macOS: WinUI drive-letter path components -> POSIX roots and incremental file URL paths.
     static func pathBoxItems(for path: String) -> [PathBoxItem] {
+        if var address = FTPAddress(path) {
+            var items = [PathBoxItem(title: address.name, path: address.path)]
+            while let parent = address.parent {
+                items.append(.init(title: parent.name, path: parent.path))
+                address = parent
+            }
+            return items.reversed()
+        }
         guard path.hasPrefix("/") else {
             return [PathBoxItem(title: path.getLocalizedResource(), path: path)]
         }
@@ -60,6 +69,16 @@ final class NavigationToolbarViewModel {
                 query.isEmpty || $0.name.localizedStandardContains(query)
             }.map { "@" + $0.name }
         }
+        if FTPAddress.matches(text) {
+            guard let page = shellPage, let address = FTPAddress(text), address.credentials == nil else { return [] }
+            let completeFolder = text.hasSuffix("/")
+            let parent = completeFolder ? address : address.parent
+            guard parent?.path == page.shellViewModel.location.path else { return [] }
+            let prefix = address.name
+            return Array(page.listedItems.lazy.filter {
+                $0.isFolder && (completeFolder || $0.itemNameRaw?.localizedStandardContains(prefix) == true)
+            }.compactMap(\.itemPath).prefix(100))
+        }
         guard !text.isEmpty, let url = URL.navigationURL(text, relativeTo: shellPage?.workingDirectory) else { return [] }
         let hasTrailingSlash = text.hasSuffix("/")
         let parent = hasTrailingSlash ? url : url.deletingLastPathComponent()
@@ -97,6 +116,16 @@ final class NavigationToolbarViewModel {
         }
         if ["Home", "Home".getLocalizedResource(), "Network", "Settings", "ReleaseNotes"].contains(input) {
             page.navigateToPath(input)
+        } else if FTPAddress.matches(input) {
+            guard let address = FTPAddress(input) else {
+                _ = page.window?.presentError(CocoaError(.fileReadInvalidFileName))
+                return
+            }
+            let destination = (page as? ColumnShellPage)?.parentShellPageInstance ?? page
+            destination.shellViewModel.navigateToFTP(address)
+            destination.owner?.focusActivePane()
+            await destination.requestFTPCredentialsIfNeeded()
+            return
         } else if let url = URL(string: input), ["smb", "afp", "nfs"].contains(url.scheme?.lowercased() ?? "") {
             // macOS: UNC network path entry -> NSWorkspace's mount and authentication flow for network URLs.
             do { try OpenItemAction.openFile(input) }

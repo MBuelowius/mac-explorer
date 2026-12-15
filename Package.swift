@@ -15,7 +15,8 @@ let package = Package(
         ),
         .target(name: "FilesAppControls", path: "src/Files.App.Controls"),
         .target(name: "FilesShared", path: "src/Files.Shared"),
-        .target(name: "FilesStorage", path: "src/Files.Storage"),
+        .target(name: "FilesStorage", dependencies: ["FilesFTP"], path: "src/Files.Storage"),
+        .target(name: "FilesFTP", path: "src/Files.FTP", linkerSettings: [.linkedLibrary("curl")]),
         .testTarget(
             name: "FilesAppTests",
             dependencies: ["FilesApp"],

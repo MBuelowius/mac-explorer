@@ -42,14 +42,18 @@ final class ShellViewModel {
     private var gitSettingsChanges: AnyCancellable?
     private(set) var gitDirectory: String?
     private(set) var isValidGitDirectory = false
+    private static var ftpCredentials: [String: FTPAddress.Credentials] = [:]
     private let thumbnails = NSCache<NSString, NSImage>()
 
     var location: Location { history.current }
     var workingDirectory: String? { location.path.hasPrefix("/") ? location.path : nil }
-    var canRefresh: Bool { workingDirectory != nil || location.path.hasPrefix("tag:") }
+    var canRefresh: Bool { workingDirectory != nil || location.type == .ftp || location.path.hasPrefix("tag:") }
     var canNavigateBackward: Bool { !history.backStack.isEmpty }
     var canNavigateForward: Bool { !history.forwardStack.isEmpty }
-    var canNavigateToParent: Bool { workingDirectory != nil || [.searchResults, .recycleBin].contains(location.type) }
+    var canNavigateToParent: Bool {
+        if location.type == .ftp { return FTPAddress(location.path)?.parent != nil }
+        return workingDirectory != nil || [.searchResults, .recycleBin].contains(location.type)
+    }
     var sortOption: SortOption = .name { didSet { applyFilesAndFoldersChanges() } }
     var sortDirection: SortDirection = .ascending { didSet { applyFilesAndFoldersChanges() } }
     var groupOption: GroupOption = .none { didSet { applyFilesAndFoldersChanges() } }
@@ -97,6 +101,7 @@ final class ShellViewModel {
         case "Network": return .init(path: input, type: .folder)
         default: break
         }
+        if FTPAddress.matches(input) { return FTPAddress(input).map { .init(path: $0.path, type: .ftp) } }
         if input.hasPrefix("tag:") { return .init(path: input, type: .folder) }
         guard let url = URL.navigationURL(input, relativeTo: directory) else { return nil }
         let trash = Ioc.default.getRequiredService(IStorageTrashBinService.self)
@@ -110,6 +115,19 @@ final class ShellViewModel {
         guard location != next else { return }
         history.navigate(to: next)
         locationChanged()
+    }
+
+    func navigateToFTP(_ address: FTPAddress) {
+        if let credentials = address.credentials { Self.ftpCredentials[address.endpoint] = credentials }
+        let next = Location(path: address.path, type: .ftp)
+        if location == next { refreshItems() }
+        else { navigate(to: next) }
+    }
+
+    func retryFTP(with credentials: FTPAddress.Credentials) {
+        guard location.type == .ftp, let address = FTPAddress(location.path) else { return }
+        Self.ftpCredentials[address.endpoint] = credentials
+        refreshItems()
     }
 
     func backClick() {
@@ -126,7 +144,9 @@ final class ShellViewModel {
 
     func upClick() {
         guard canNavigateToParent else { return }
-        if location.type == .searchResults, let path = workingDirectory, let destination = Self.location(for: path) {
+        if location.type == .ftp, let parent = FTPAddress(location.path)?.parent {
+            navigate(to: .init(path: parent.path, type: .ftp))
+        } else if location.type == .searchResults, let path = workingDirectory, let destination = Self.location(for: path) {
             navigate(to: destination)
         } else if location.type != .recycleBin, let path = workingDirectory,
                   let parent = URL(fileURLWithPath: path).navigationParent,
@@ -206,7 +226,7 @@ final class ShellViewModel {
     }
 
     func refreshIfNoWatcherExistsAsync() async {
-        if watcher == nil, !isLoading { refreshItems() }
+        if watcher == nil, !isLoading, location.type != .ftp { refreshItems() }
         await loadTask?.value
     }
 
@@ -226,7 +246,30 @@ final class ShellViewModel {
                 let entries: [ListedItem]
                 var gitDirectory: String?
                 var isValidGitDirectory = false
-                if location.path.hasPrefix("tag:") {
+                if location.type == .ftp, let address = FTPAddress(location.path) {
+                    folder = nil
+                    let listing = try await FTPDirectory.entries(at: address, credentials: Self.ftpCredentials[address.endpoint])
+                    try Task.checkCancellation()
+                    let settings = Ioc.default.getRequiredService(IFoldersSettingsService.self)
+                    entries = listing.compactMap { entry in
+                        let hidden = entry.address.name.hasPrefix(".")
+                        guard !hidden || (settings.showHiddenItems && settings.showDotFiles) else { return nil }
+                        let item = ListedItem()
+                        item.itemPath = entry.address.path
+                        item.itemNameRaw = entry.address.name
+                        item.primaryItemAttribute = entry.isFolder ? .folder : .file
+                        item.itemType = (entry.isFolder ? "Folder" : "File").getLocalizedResource()
+                        item.isHiddenItem = hidden
+                        item.opacity = hidden ? 0.4 : 1
+                        item.fileExtension = entry.isFolder ? nil : (entry.address.name as NSString).pathExtension
+                        item.itemDateModifiedReal = entry.modified
+                        if !entry.isFolder, let size = entry.size {
+                            item.isSizeKnown = true
+                            item.fileSizeBytes = size
+                        }
+                        return item
+                    }
+                } else if location.path.hasPrefix("tag:") {
                     folder = nil
                     let tags = Ioc.default.getRequiredService(IFileTagsService.self)
                     let matches = try await tags.getItemsForTagAsync(String(location.path.dropFirst(4)))
@@ -392,6 +435,10 @@ final class ShellViewModel {
     // macOS: Windows Shell icon and thumbnail extraction -> NSWorkspace and Quick Look representations.
     func icon(for item: ListedItem) -> NSImage {
         if let image = item.customIcon ?? item.fileImage { return image }
+        if location.type == .ftp {
+            let type = item.fileExtension.flatMap { UTType(filenameExtension: $0) }
+            return NSWorkspace.shared.icon(for: item.isFolder ? .folder : type ?? .item)
+        }
         if let path = item.itemPath {
             let image = NSWorkspace.shared.icon(forFile: path)
             item.fileImage = image

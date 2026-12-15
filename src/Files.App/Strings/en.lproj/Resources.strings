@@ -1617,3 +1617,5 @@
 "MacOS.FileOperationFinished" = "File operation finished";
 "MacOS.FileOperationFailed" = "File operation failed";
 "MacOS.OpenStatusCenterForDetails" = "Open the Status Center in Refiles for details.";
+"MacOS.FTPFolderUnavailable" = "Cannot open FTP folder";
+"MacOS.FTPUnreadableListing" = "Refiles could not read the folder listing from the server.";

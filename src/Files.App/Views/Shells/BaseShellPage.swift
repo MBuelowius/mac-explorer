@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import FilesStorage
 
 @MainActor
 class BaseShellPage: NSView, IShellPage {
@@ -34,6 +35,7 @@ class BaseShellPage: NSView, IShellPage {
     let contentChanged = PassthroughSubject<Void, Never>()
     weak var owner: ShellPanesPage?
     var paneHolder: (any IShellPanesPage)? { owner }
+    private var isRequestingFTPCredentials = false
     private var changes: Set<AnyCancellable> = []
     private var layoutByPath: [String: LayoutTypes] = [:]
     var isRenamingItem = false { didSet { propertyChanged.send("isRenamingItem") } }
@@ -174,8 +176,45 @@ class BaseShellPage: NSView, IShellPage {
             return
         }
         shellViewModel.refreshItems()
+        await requestFTPCredentialsIfNeeded()
+    }
+
+    func requestFTPCredentialsIfNeeded() async {
+        let location = shellViewModel.location
+        await shellViewModel.loadTask?.value
+        guard shellViewModel.location == location, location.type == .ftp,
+              shellViewModel.loadError as? FTPDirectory.Failure == .authenticationRequired,
+              !isRequestingFTPCredentials, isCurrentPane, let window, window.attachedSheet == nil else { return }
+
+        let user = NSTextField(frame: .zero)
+        user.placeholderString = "CredentialDialogUserName.PlaceholderText".getLocalizedResource()
+        user.setAccessibilityLabel(user.placeholderString)
+        let password = NSSecureTextField(frame: .zero)
+        password.placeholderString = "Password".getLocalizedResource()
+        password.setAccessibilityLabel(password.placeholderString)
+        let fields = NSStackView(views: [user, password])
+        fields.orientation = .vertical
+        fields.alignment = .leading
+        for field in [user, password] { field.widthAnchor.constraint(equalToConstant: 240).isActive = true }
+        let alert = NSAlert()
+        alert.messageText = "AskCredentialDialog.Title".getLocalizedResource()
+        alert.informativeText = FTPAddress(location.path)?.endpoint ?? ""
+        alert.accessoryView = fields
+        alert.addButton(withTitle: "MacOS.Connect".getLocalizedResource())
+        alert.addButton(withTitle: "Cancel".getLocalizedResource())
+        alert.window.initialFirstResponder = user
+
+        isRequestingFTPCredentials = true
+        defer { isRequestingFTPCredentials = false }
+        let response = await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+        }
+        guard response == .alertFirstButtonReturn, shellViewModel.location == location,
+              let credentials = FTPAddress.Credentials(user: user.stringValue, password: password.stringValue) else { return }
+        shellViewModel.retryFTP(with: credentials)
         await shellViewModel.loadTask?.value
     }
+
     func backClick() { shellViewModel.backClick() }
     func forwardClick() { shellViewModel.forwardClick() }
     func upClick() {

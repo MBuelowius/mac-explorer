@@ -23,7 +23,22 @@ final class ActionCommand: IRichCommand {
     var isToggle: Bool { action is any IToggleAction }
     var isOn: Bool { (action as? any IToggleAction)?.isOn == true }
     var isServiceAvailable: Bool { action.isServiceAvailable }
-    var isExecutable: Bool { isServiceAvailable && action.isExecutable }
+    var isExecutable: Bool { isServiceAvailable && isAvailableOnCurrentPage && action.isExecutable }
+
+    private var isAvailableOnCurrentPage: Bool {
+        guard Ioc.default.getService(IContentPageContext.self)?.pageType == .ftp else { return true }
+        switch code {
+        case .refreshItems, .copyItemPath, .copyItemPathWithQuotes, .undo, .redo:
+            return true
+        case .copyItemFromHome, .copyItemFromSidebar, .copyItemFromShelf, .cutItemFromShelf, .deleteItemFromShelf:
+            return true
+        case .openItemWithApplicationPicker, .openProperties, .openClassicProperties, .editInNotepad,
+             .launchPreviewPopup, .playAll, .search:
+            return false
+        default:
+            return ![.archive, .create, .fileSystem, .git, .image, .install, .run].contains(category)
+        }
+    }
     var isAccessibleGlobally: Bool { action.isAccessibleGlobally }
 
     init(_ code: CommandCodes, _ action: any IAction) {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import AppKit
+import FilesStorage
 
 @MainActor
 final class LocationUnavailableIndicator: NSStackView {
@@ -25,6 +26,24 @@ final class LocationUnavailableIndicator: NSStackView {
     }
 
     func update(_ error: Error) {
+        if let failure = error as? FTPDirectory.Failure {
+            let needsCredentials = failure == .authenticationRequired
+            title.stringValue = (needsCredentials ? "PasswordRequired" : "MacOS.FTPFolderUnavailable").getLocalizedResource()
+            switch failure {
+            case .authenticationRequired:
+                message.stringValue = "PasswordRequiredMessage".getLocalizedResource()
+            case .listingTooLarge:
+                message.stringValue = CocoaError(.fileReadTooLarge).localizedDescription
+            case .unreadableListing:
+                message.stringValue = "MacOS.FTPUnreadableListing".getLocalizedResource()
+            case .unavailable:
+                message.stringValue = "FolderNotFoundDialogText".getLocalizedResource()
+            case .connectionFailed:
+                message.stringValue = URLError(.cannotConnectToHost).localizedDescription
+            }
+            icon.image = NSImage(systemSymbolName: needsCredentials ? "lock" : "exclamationmark.triangle", accessibilityDescription: nil)
+            return
+        }
         let nsError = error as NSError
         let denied = nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError
         let key = denied ? "AccessDenied" : "FolderNotFoundDialogTitle"

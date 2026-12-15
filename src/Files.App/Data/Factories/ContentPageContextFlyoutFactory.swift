@@ -12,6 +12,16 @@ enum ContentPageContextFlyoutFactory {
             codes.map { .command(commands[$0]) }
         }
 
+        if hasSelection, page.pageType == .ftp {
+            var codes: [CommandCodes] = [.openItem]
+            if settings.showOpenInNewTab { codes.append(.openInNewTab) }
+            if settings.showOpenInNewWindow { codes.append(.openInNewWindow) }
+            if settings.showOpenInNewPane { codes += [.openInNewPane, .openInOtherPane] }
+            codes.append(.copyItemPath)
+            if extended { codes.append(.copyItemPathWithQuotes) }
+            return entries(codes)
+        }
+
         if hasSelection {
             var open: [CommandCodes] = [.openItem, .openItemWithApplicationPicker, .openParentFolder]
             if settings.showOpenInNewTab { open.append(.openInNewTab) }

@@ -4,6 +4,7 @@
 import AppKit
 import Combine
 import FilesAppControls
+import FilesStorage
 
 @MainActor
 final class NavigationToolbar: NSView, NSMenuDelegate {
@@ -235,6 +236,9 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     private func submit(_ args: OmnibarQuerySubmittedEventArgs) {
         if args.mode === pathMode {
             let input = args.item as? String ?? args.text
+            if FTPAddress.matches(input.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                pathMode.text = viewModel.pathControlDisplayText
+            }
             Task { [weak self] in await self?.viewModel.submitPath(input) }
         } else if args.mode === commandMode {
             let match = (args.item as? NavigationToolbarViewModel.OmnibarCommandPaletteModeSuggestionModel)

@@ -3,6 +3,7 @@
 
 import Combine
 import Foundation
+import FilesStorage
 
 @MainActor
 final class TabBarItem {
@@ -44,6 +45,9 @@ final class TabBarItem {
         case .recycleBin:
             header = "MacOS.Trash".getLocalizedResource()
             themedIcon = "App.ThemedIcons.RecycleBin"
+        case .ftp:
+            header = FTPAddress(location.path)?.name
+            themedIcon = "App.ThemedIcons.Network"
         case .searchResults:
             header = location.query
             themedIcon = "App.ThemedIcons.Search"

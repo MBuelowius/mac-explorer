@@ -96,7 +96,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
     // macOS: WinUI inline TextBox and F2 -> an AppKit field editor on Return.
     func beginRename(_ item: ListedItem, replacing label: NSTextField) {
         guard editing == nil, let path = item.itemPath, let window, let shell = associatedInstance,
-              ![.recycleBin, .zipFolder].contains(shell.pageType) else { return }
+              ![.recycleBin, .zipFolder, .ftp].contains(shell.pageType) else { return }
         let url = URL(fileURLWithPath: path)
         let hiddenExtension = !item.isFolder && !commandsViewModel.folders.showFileExtensions ? url.pathExtension : ""
         let original = url.lastPathComponent

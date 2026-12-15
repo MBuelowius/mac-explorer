@@ -24,6 +24,7 @@ struct OpenItemAction: IAction {
 
     var isExecutable: Bool {
         content.shellPage != nil && content.hasSelection
+            && (content.pageType != .ftp || content.selectedItems.allSatisfy(\.isFolder))
     }
 
     static func openFile(_ path: String) throws {
