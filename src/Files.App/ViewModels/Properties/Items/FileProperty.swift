@@ -11,7 +11,6 @@ import UniformTypeIdentifiers
 // main actor. The pane formats valueText each time it draws, which keeps dates current as upstream's refresh timer does.
 struct FileProperty: Sendable {
     var nameResource: String?
-    var localizedName: String?
     var property: String?
     var id: String?
     var displayFunctionName: String?
@@ -21,7 +20,7 @@ struct FileProperty: Sendable {
     var isReadOnly = true
     var modified = false
 
-    var name: String { localizedName ?? (nameResource ?? "").getLocalizedResource() }
+    var name: String { (nameResource ?? "").getLocalizedResource() }
 
     @MainActor
     var valueText: String? {
@@ -271,6 +270,10 @@ struct FileProperty: Sendable {
         var values: [String: any Sendable] = [:]
         for (property, attribute) in spotlightAttributes {
             values[property] = MDItemCopyAttribute(item, attribute as CFString).flatMap(sendableValue)
+        }
+        // Spotlight fills title and headline with the file name for archives and plain text; Windows leaves them empty.
+        for property in ["System.Title", "System.Subject"] where values[property] as? String == url.lastPathComponent {
+            values[property] = nil
         }
         if let width = MDItemCopyAttribute(item, kMDItemPixelWidth) as? Int, let height = MDItemCopyAttribute(item, kMDItemPixelHeight) as? Int {
             values["System.Image.Dimensions"] = "\(width) x \(height)"

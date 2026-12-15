@@ -1557,6 +1557,8 @@
 "MacOS.ApplicationName" = "Refiles";
 "MacOS.BringAllToFront" = "Bring All to Front";
 "MacOS.Minimize" = "Minimize";
+"MacOS.CloseWindow" = "Close Window";
+"MacOS.ApplicationHelp" = "%@ Help";
 "MacOS.QuitApplication" = "Quit %@";
 "MacOS.Zoom" = "Zoom";
 "MacOS.Trash" = "Trash";
@@ -1588,3 +1590,8 @@
 "MacOS.NoAccess" = "No Access";
 "MacOS.OpenClassicProperties" = "Open Finder info";
 "MacOS.OpenClassicPropertiesDescription" = "Open the Finder Get Info window";
+"MacOS.FullDiskAccessTitle" = "Full Disk Access";
+"MacOS.FullDiskAccessDescription" = "Refiles needs Full Disk Access to show the Trash and every folder on this Mac. Turn on Refiles in System Settings > Privacy & Security > Full Disk Access, then reopen Refiles.";
+"MacOS.FullDiskAccessGranted" = "Refiles can open the Trash and every folder on this Mac.";
+"MacOS.OpenSystemSettings" = "Open System Settings";
+"MacOS.NotNow" = "Not Now";

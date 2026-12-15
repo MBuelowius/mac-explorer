@@ -22,12 +22,29 @@ final class MainWindow: NSWindow {
         titlebarAppearsTransparent = true
         tabbingMode = .disallowed
         minSize = NSSize(width: 416, height: 316)
-        backgroundColor = App.brush("SolidBackgroundFillColorBaseBrush")
+        // macOS: SolidBackgroundFillColorBase -> the semantic window background, which follows Increase Contrast.
+        backgroundColor = .windowBackgroundColor
+        // macOS: upstream's 40 px title-bar row -> an empty unified-compact toolbar, which makes the title bar 40 pt
+        // tall and centres the traffic lights on the tab strip in it.
+        let toolbar = NSToolbar(identifier: "MainWindow")
+        toolbar.allowsDisplayModeCustomization = false
+        self.toolbar = toolbar
+        toolbarStyle = .unifiedCompact
+        titlebarSeparatorStyle = .none
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(fullScreenWillChange(_:)), name: name, object: self)
+        }
         isReleasedWhenClosed = false
         contentView = mainPage
         center()
         identifier = NSUserInterfaceItemIdentifier("MainWindow")
         restorationClass = App.self
+    }
+
+    // macOS: full screen pins the toolbar as an opaque bar over the tab strip; hidden there, the strip stays at the top
+    // and the traffic lights reveal with the menu bar, as without a toolbar.
+    @objc private func fullScreenWillChange(_ notification: Notification) {
+        toolbar?.isVisible = notification.name == NSWindow.willExitFullScreenNotification
     }
 
     override func encodeRestorableState(with coder: NSCoder) {
@@ -45,6 +62,8 @@ final class MainWindow: NSWindow {
            mainPage.selectNumberedTab(number) {
             return true
         }
+        // Ctrl+Space toggles media playback in the info pane, as upstream's shell page handles it before the list.
+        if modifiers == .control, event.charactersIgnoringModifiers == " ", mainPage.toggleMediaPlayback() { return true }
         return executeHotKey(event)
     }
 

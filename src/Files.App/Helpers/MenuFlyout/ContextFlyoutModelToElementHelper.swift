@@ -33,13 +33,16 @@ enum ContextFlyoutModelToElementHelper {
                     }
                 }
             case .fileTags:
-                FileTagsContextMenu.items(target.selectedItems, page: target.associatedInstance).forEach(menu.addItem)
+                let tags = FileTagsContextMenu.items(target.selectedItems, page: target.associatedInstance)
+                if needsSeparator && !tags.isEmpty { menu.addItem(.separator()); needsSeparator = false }
+                tags.forEach(menu.addItem)
                 continue
-            case let .submenu(title, items):
+            case let .submenu(title, items, glyph):
                 let submenu = self.menu(items, target: target)
                 guard submenu.numberOfItems > 0 else { continue }
                 item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = submenu
+                item.setVisibleImage(glyph.menuImage(appearance: target.effectiveAppearance))
             }
             if needsSeparator { menu.addItem(.separator()); needsSeparator = false }
             menu.addItem(item)
@@ -49,26 +52,12 @@ enum ContextFlyoutModelToElementHelper {
 
     private static func commandItem(_ command: any IRichCommand, target: BaseLayoutPage) -> NSMenuItem {
         let equivalent = command.menuKeyEquivalent
-        let item = NSMenuItem(title: command.label, action: #selector(BaseLayoutPage.executeMenuCommand(_:)), keyEquivalent: equivalent.key)
+        let item = NSMenuItem(title: command.menuLabel, action: #selector(BaseLayoutPage.executeMenuCommand(_:)), keyEquivalent: equivalent.key)
         item.keyEquivalentModifierMask = equivalent.modifierMask
         item.target = target
         item.representedObject = command
         item.state = command.isToggle && command.isOn ? .on : .off
-        if !command.glyph.themedIconStyle.isEmpty {
-            item.image = image(style: command.glyph.themedIconStyle, appearance: target.effectiveAppearance)
-        }
+        item.setVisibleImage(command.glyph.menuImage(appearance: target.effectiveAppearance))
         return item
-    }
-
-    private static func image(style: String, appearance: NSAppearance) -> NSImage? {
-        let icon = ThemedIcon(style: style)
-        icon.appearance = appearance
-        icon.frame.size = NSSize(width: 16, height: 16)
-        icon.layoutSubtreeIfNeeded()
-        guard let bitmap = icon.bitmapImageRepForCachingDisplay(in: icon.bounds) else { return nil }
-        icon.cacheDisplay(in: icon.bounds, to: bitmap)
-        let image = NSImage(size: icon.bounds.size)
-        image.addRepresentation(bitmap)
-        return image
     }
 }

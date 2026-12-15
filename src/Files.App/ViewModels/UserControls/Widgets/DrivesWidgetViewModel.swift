@@ -32,15 +32,16 @@ final class DrivesWidgetViewModel: BaseWidgetViewModel {
 
     func itemMenu(_ item: WidgetDriveCardItem) -> NSMenu {
         let menu = buildItemContextMenu(item, isFolder: true, allowsTerminal: true)
+        endGroup(menu)
         if item.drive.isRemovable {
-            addMenuItem("Eject", to: menu) { [weak self] in
+            addMenuItem("Eject", icon: "Actions.Eject", to: menu) { [weak self] in
                 // macOS: Win32 device ejection -> NSWorkspace volume ejection.
                 do { try NSWorkspace.shared.unmountAndEjectDevice(at: URL(fileURLWithPath: item.drive.id)) }
                 catch { self?.showError(error) }
             }
         }
         if item.showStorageSettings {
-            addMenuItem("MacOS.OpenStorageSettings", to: menu) { [weak self] in self?.openStorageSettings() }
+            addMenuItem("MacOS.OpenStorageSettings", icon: "Settings", to: menu) { [weak self] in self?.openStorageSettings() }
         }
         return menu
     }

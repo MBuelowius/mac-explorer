@@ -117,9 +117,11 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     // A flat fill, not glass, so this row and the selected tab above it render as one surface in every window state.
+    // macOS: LayerOnMicaBaseAltFillColorDefault over Mica -> the window background, which the command bar and the
+    // file area's surroundings below share.
     override func draw(_ dirtyRect: NSRect) {
-        App.brush("App.Theme.AddressBar.BackgroundBrush").setFill()
-        bounds.fill(using: .sourceOver)
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
     }
 
     override func viewDidChangeEffectiveAppearance() {

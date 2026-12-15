@@ -30,6 +30,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     private let clearButton: ToolbarButton
     private let suggestionTable = OmnibarSuggestionsListView()
     private let suggestionScroll = NSScrollView()
+    private let suggestionMaterial = NSVisualEffectView()
     private let suggestionPanel = NSPanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true
     )
@@ -92,9 +93,17 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         suggestionPanel.backgroundColor = .clear
         suggestionPanel.isReleasedWhenClosed = false
         suggestionPanel.hidesOnDeactivate = true
-        suggestionScroll.wantsLayer = true
-        suggestionScroll.layer?.cornerRadius = 8
-        suggestionScroll.layer?.masksToBounds = true
+        // macOS: the suggestion Popup's flat FAFAFA/2C2C2C fill -> the menu material, as AppKit pop-up lists draw. Always active:
+        // the panel never becomes key, and it only shows while the app is.
+        suggestionMaterial.material = .menu
+        suggestionMaterial.state = .active
+        suggestionMaterial.wantsLayer = true
+        suggestionMaterial.layer?.cornerRadius = 8
+        suggestionMaterial.layer?.masksToBounds = true
+        suggestionScroll.drawsBackground = false
+        suggestionScroll.frame = suggestionMaterial.bounds
+        suggestionScroll.autoresizingMask = [.width, .height]
+        suggestionMaterial.addSubview(suggestionScroll)
         suggestionScroll.hasVerticalScroller = true
         suggestionScroll.autohidesScrollers = true
         suggestionScroll.borderType = .noBorder
@@ -117,7 +126,7 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         suggestionTable.target = self
         suggestionTable.action = #selector(submitClickedSuggestion(_:))
         suggestionScroll.documentView = suggestionTable
-        suggestionPanel.contentView = suggestionScroll
+        suggestionPanel.contentView = suggestionMaterial
         modePresentationChanged()
     }
 
@@ -481,7 +490,6 @@ public final class Omnibar: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         let x = min(max(target.minX, visible.minX), visible.maxX - width)
         let y = opensBelow ? target.minY - height - 1 : target.maxY + 1
         suggestionPanel.appearance = effectiveAppearance
-        suggestionScroll.backgroundColor = effectiveAppearance.filesColor(0xFFFAFAFA, 0xFF2C2C2C, contrast: .windowBackgroundColor)
         suggestionPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
 }

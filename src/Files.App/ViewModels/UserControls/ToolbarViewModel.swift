@@ -91,6 +91,8 @@ final class ToolbarViewModel {
         if page?.pageType != .home {
             trailing += [flyout("Selection", icon: "SelectMode", codes: Self.selections), sort, flyout("Layout", icon: layoutIcon, codes: Self.layouts)]
         }
+        // Upstream shows this button while ShouldPreviewPaneBeDisplayed, which rules out Home, Settings and Release Notes.
+        if let page, ![.home, .settings, .releaseNotes].contains(page.pageType) { trailing.append(make(.toggleInfoPane)) }
         for item in trailing {
             item.isTrailingAligned = true
             item.overflowBehavior = .never

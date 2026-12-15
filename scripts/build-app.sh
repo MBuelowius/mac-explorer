@@ -17,5 +17,9 @@ cp Resources/Info.plist "$application/Contents/Info.plist"
 # macOS: Icon Composer document -> Assets.car with the light, dark, tinted and clear renditions, plus an AppIcon.icns fallback.
 xcrun actool Resources/AppIcon.icon --compile "$application/Contents/Resources" --platform macosx \
     --minimum-deployment-target 26.0 --app-icon AppIcon --output-partial-info-plist build/AppIcon.plist >/dev/null
-codesign --force --sign - "$application"
+# A certificate keeps the designated requirement stable across builds, so Full Disk Access survives updates;
+# an ad-hoc signature changes with every build and macOS forgets the grant.
+identity=-
+security find-identity -v -p codesigning | grep -q '"Apple Development' && identity="Apple Development"
+codesign --force --sign "$identity" "$application"
 print -r -- "$PWD/$application"

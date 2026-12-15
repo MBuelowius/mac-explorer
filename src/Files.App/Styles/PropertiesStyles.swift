@@ -79,6 +79,6 @@ enum PropertiesStyles {
     }
 }
 
-final class FlippedView: NSView {
+private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }

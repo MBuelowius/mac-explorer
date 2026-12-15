@@ -15,6 +15,10 @@ final class MainPage: NSView, NSMenuDelegate {
     private let pageContent = NSView()
     private let sidebarControl: SidebarView
     private let innerContent = NSView()
+    private let infoPaneSplitView = InfoPaneSplitView()
+    private let infoPane = InfoPane()
+    private var infoPaneMinimum: NSLayoutConstraint?
+    private let infoPaneSettings = Ioc.default.getRequiredService(IInfoPaneSettingsService.self)
     private var toolbarHeight: NSLayoutConstraint?
     private var toolbarSpacing: NSLayoutConstraint?
     private let contentContext = Ioc.default.getRequiredService(IMultiPanesContext.self)
@@ -43,8 +47,8 @@ final class MainPage: NSView, NSMenuDelegate {
         // window's left and bottom edges, as AppKit sidebars are.
         sidebarControl.useFloatingPaneStyle = false
 
-        // macOS: WinUI's Mica backdrop under the tab strip and address bar -> the titlebar material, so the
-        // translucent tab and address-bar brushes sit on a system surface instead of the flat window colour.
+        // macOS: WinUI's Mica backdrop under the tab strip -> the titlebar material, dimmed with the window as AppKit
+        // title bars are; the navigation row below and the selected tab are the opaque window background.
         let titlebarMaterial = NSVisualEffectView()
         titlebarMaterial.material = .titlebar
         titlebarMaterial.blendingMode = .behindWindow
@@ -60,32 +64,46 @@ final class MainPage: NSView, NSMenuDelegate {
         NSLayoutConstraint.activate([
             tabControl.topAnchor.constraint(equalTo: topAnchor),
             // The selected tab meets the address bar below it.
-            tabControl.heightAnchor.constraint(equalToConstant: 30),
+            tabControl.heightAnchor.constraint(equalToConstant: TabBar.height),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
             titlebarMaterial.topAnchor.constraint(equalTo: topAnchor),
-            titlebarMaterial.bottomAnchor.constraint(equalTo: navToolbar.bottomAnchor),
+            titlebarMaterial.bottomAnchor.constraint(equalTo: tabControl.bottomAnchor),
             titlebarMaterial.leadingAnchor.constraint(equalTo: leadingAnchor),
             titlebarMaterial.trailingAnchor.constraint(equalTo: trailingAnchor),
             sidebarControl.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        for view in [toolbar, pageContent] {
+        for view in [toolbar, infoPaneSplitView] {
             innerContent.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
             view.leadingAnchor.constraint(equalTo: innerContent.leadingAnchor).isActive = true
             view.trailingAnchor.constraint(equalTo: innerContent.trailingAnchor).isActive = true
         }
         let toolbarHeight = toolbar.heightAnchor.constraint(equalToConstant: toolbar.intrinsicContentSize.height)
-        let toolbarSpacing = pageContent.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 4)
+        let toolbarSpacing = infoPaneSplitView.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 4)
         self.toolbarHeight = toolbarHeight
         self.toolbarSpacing = toolbarSpacing
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: innerContent.topAnchor), toolbarHeight, toolbarSpacing,
-            pageContent.bottomAnchor.constraint(equalTo: innerContent.bottomAnchor, constant: -8),
+            infoPaneSplitView.bottomAnchor.constraint(equalTo: innerContent.bottomAnchor, constant: -8),
             pageContent.widthAnchor.constraint(greaterThanOrEqualToConstant: 208),
             pageContent.heightAnchor.constraint(greaterThanOrEqualToConstant: 100)
         ])
+
+        // macOS: upstream's Grid columns with a GridSplitter -> a split view whose divider is the gap between the cards.
+        infoPaneSplitView.addArrangedSubview(pageContent)
+        infoPaneSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: infoPaneSplitView)
+            .sink { [weak self] _ in
+                // Only a divider drag stores the size, as upstream saves it when the splitter manipulation completes.
+                guard let self, infoPaneSplitView.isDraggingDivider, infoPane.superview != nil else { return }
+                if infoPane.position == .right { infoPaneSettings.verticalSizePx = infoPane.frame.width } else { infoPaneSettings.horizontalSizePx = infoPane.frame.height }
+            }
+            .store(in: &changes)
+        infoPaneSettings.propertyChanged.sink { [weak self] key in
+            if key == "IsInfoPaneEnabled" { self?.loadPaneChanged() }
+        }.store(in: &changes)
 
         tabControl.propertyChanged.sink { [weak self] key in
             if key == "currentTabIndex" || key == "items" { self?.displayCurrentTab() }
@@ -107,6 +125,7 @@ final class MainPage: NSView, NSMenuDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 navToolbar.alignAddressBar(to: innerContent.convert(NSPoint.zero, to: navToolbar).x)
+                loadPaneChanged()
             }
             .store(in: &changes)
         sidebarControl.onLightDismiss = { [weak self] in self?.setMinimalSidebarOpen(false) }
@@ -200,10 +219,12 @@ final class MainPage: NSView, NSMenuDelegate {
         let pane = displayedTab?.activePaneOrColumn as? BaseShellPage
         navToolbar.bind(pane)
         toolbar.bind(pane)
+        infoPane.viewModel.bind(pane)
         pageChanges.removeAll()
         pane?.contentChanged.sink { [weak self] in
             self?.updateSidebarSelection()
             self?.updateToolbarVisibility()
+            self?.loadPaneChanged()
         }.store(in: &pageChanges)
         pane?.propertyChanged.sink { [weak self] key in
             if key == "selectedItems" || key == "listedItems" { self?.updateTagsContext() }
@@ -211,6 +232,43 @@ final class MainPage: NSView, NSMenuDelegate {
         updateSidebarSelection()
         updateToolbarVisibility()
         updateTagsContext()
+        loadPaneChanged()
+    }
+
+    func toggleMediaPlayback() -> Bool { infoPane.viewModel.toggleMediaPlayback() }
+
+    private func loadPaneChanged() {
+        let page = displayedTab?.activePaneOrColumn?.pageType ?? ContentPageTypes.none
+        let isMultiPane = displayedTab?.isMultiPaneActive == true
+        let windowSize = window?.frame.size ?? .zero
+        let isBigEnough = windowSize.width > 450 && windowSize.height > 450 || innerContent.bounds.width > 700 && windowSize.height > 360
+        let shouldPreviewPaneBeDisplayed = (![ContentPageTypes.home, .releaseNotes, .settings, .none].contains(page) || isMultiPane) && isBigEnough
+        infoPane.viewModel.shouldPreviewPaneBeActive = infoPaneSettings.isInfoPaneEnabled && shouldPreviewPaneBeDisplayed
+        updatePositioning()
+    }
+
+    private func updatePositioning() {
+        guard infoPane.viewModel.shouldPreviewPaneBeActive else {
+            if infoPane.superview != nil { infoPaneSplitView.removeArrangedSubview(infoPane); infoPane.removeFromSuperview() }
+            return
+        }
+        let previous = infoPane.superview == nil ? PreviewPanePositions.none : infoPane.position
+        infoPane.updatePosition(innerContent.bounds.width)
+        guard infoPane.position != previous else { return }
+        let isRight = infoPane.position == .right
+        infoPaneSplitView.isVertical = isRight
+        if infoPane.superview == nil {
+            infoPaneSplitView.addArrangedSubview(infoPane)
+            infoPaneSplitView.setHoldingPriority(.init(260), forSubviewAt: 1)
+        }
+        infoPaneMinimum?.isActive = false
+        infoPaneMinimum = isRight ? infoPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
+            : infoPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 140)
+        infoPaneMinimum?.isActive = true
+        infoPaneSplitView.layoutSubtreeIfNeeded()
+        let length = isRight ? infoPaneSplitView.bounds.width : infoPaneSplitView.bounds.height
+        let size = isRight ? infoPaneSettings.verticalSizePx : infoPaneSettings.horizontalSizePx
+        infoPaneSplitView.setPosition(length - size - infoPaneSplitView.dividerThickness, ofDividerAt: 0)
     }
 
     private func updateTagsContext() {
@@ -284,10 +342,10 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         var codes: [CommandCodes] = [.openInNewTabFromSidebar, .openInNewWindowFromSidebar, .openInNewPaneFromSidebar, .openInOtherPaneFromSidebar]
         if location is RecycleBinLocationItem {
-            codes += [.emptyRecycleBin]
+            codes += [.none, .emptyRecycleBin]
         } else if location.itemType != .fileTag {
-            codes += [.openTerminalFromSidebar, .copyItemFromSidebar]
-            if location.section == .pinned { codes += [.unpinFolderFromSidebar] }
+            codes += [.none, .openTerminalFromSidebar, .copyItemFromSidebar]
+            if location.section == .pinned { codes += [.none, .unpinFolderFromSidebar] }
         }
         let menu = App.commandMenu(codes, prepare: { [weak self, weak location] in
             self?.sidebarContext.rightClickedItem = location
@@ -311,5 +369,21 @@ final class MainPage: NSView, NSMenuDelegate {
             self.rightClickedSidebarItem = nil
             if self.ownsContexts { self.sidebarContext.rightClickedItem = nil }
         }
+    }
+}
+
+// macOS: upstream's GridSplitter is transparent and sits in the 8 pt gap between the file area and the pane card.
+private final class InfoPaneSplitView: NSSplitView {
+    // Layout and window resizes move the divider too and post the same notification with a divider index.
+    private(set) var isDraggingDivider = false
+
+    override var dividerThickness: CGFloat { 8 }
+    override func drawDivider(in rect: NSRect) {}
+
+    // NSSplitView tracks the divider drag inside mouseDown and returns on mouse up.
+    override func mouseDown(with event: NSEvent) {
+        isDraggingDivider = true
+        defer { isDraggingDivider = false }
+        super.mouseDown(with: event)
     }
 }
