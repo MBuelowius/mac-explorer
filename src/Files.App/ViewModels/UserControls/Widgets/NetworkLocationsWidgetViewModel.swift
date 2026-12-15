@@ -33,7 +33,8 @@ final class NetworkLocationsWidgetViewModel: BaseWidgetViewModel {
 
     func itemMenu(_ item: WidgetDriveCardItem) -> NSMenu {
         let menu = buildItemContextMenu(item, isFolder: true)
-        addMenuItem("Eject", to: menu) { [weak self] in
+        endGroup(menu)
+        addMenuItem("Eject", icon: "Actions.Eject", to: menu) { [weak self] in
             guard let self else { return }
             do { try network.disconnectNetworkDrive(item.drive) }
             catch { showError(error) }

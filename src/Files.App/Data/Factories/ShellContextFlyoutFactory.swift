@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesAppControls
 
 @MainActor
 enum ShellContextFlyoutFactory {
@@ -26,7 +27,7 @@ enum ShellContextFlyoutFactory {
                     catch { _ = NSApp.presentError(error) }
                 }
             }
-            item.image = workspace.icon(forFile: application.path)
+            item.setVisibleImage(workspace.icon(forFile: application.path))
             item.image?.size = NSSize(width: 16, height: 16)
             menu.addItem(item)
         }

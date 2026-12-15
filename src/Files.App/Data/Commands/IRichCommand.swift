@@ -40,6 +40,20 @@ extension IRichCommand {
         hotKeys.lazy.filter(\.isVisible).compactMap(\.menuKeyEquivalent).first ?? ("", [])
     }
 
+    // macOS: WinUI menu items carry no ellipsis -> AppKit titles end in one when the command asks for more input first,
+    // and Help is named after the app, as in every Mac Help menu.
+    var menuLabel: String {
+        let asksForInput: Set<CommandCodes> = [
+            .openSettings, .customizeColumns, .customizeToolbar, .createFolder, .createFile, .createShortcutFromDialog,
+            .createFolderWithSelection, .compressIntoArchive, .decompressArchive, .emptyRecycleBin, .deleteItemPermanently,
+            .shareItem, .gitClone
+        ]
+        if code == .openHelp {
+            return String(format: "MacOS.ApplicationHelp".getLocalizedResource(), "MacOS.ApplicationName".getLocalizedResource())
+        }
+        return asksForInput.contains(code) && !label.hasSuffix("\u{2026}") ? label + "\u{2026}" : label
+    }
+
     func executeAsync() async throws { try await executeAsync(nil) }
 
     func setIsOn(_ isOn: Bool) async throws {

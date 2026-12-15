@@ -1557,6 +1557,8 @@
 "MacOS.ApplicationName" = "Refiles";
 "MacOS.BringAllToFront" = "Bring All to Front";
 "MacOS.Minimize" = "Minimize";
+"MacOS.CloseWindow" = "Close Window";
+"MacOS.ApplicationHelp" = "%@ Help";
 "MacOS.QuitApplication" = "Quit %@";
 "MacOS.Zoom" = "Zoom";
 "MacOS.Trash" = "Trash";
