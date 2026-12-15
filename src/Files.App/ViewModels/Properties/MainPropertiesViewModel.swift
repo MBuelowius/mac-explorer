@@ -33,6 +33,8 @@ final class MainPropertiesViewModel {
         case .hashes: Properties.HashesPage(parameter)
         case .customization: Properties.CustomizationPage(parameter)
         case .shortcut: Properties.ShortcutPage(parameter)
+        case .security: Properties.SecurityPage(parameter)
+        case .signatures: Properties.SignaturesPage(parameter)
         default: Properties.GeneralPage(parameter)
         }
         pages.forEach { $0.dispose() }

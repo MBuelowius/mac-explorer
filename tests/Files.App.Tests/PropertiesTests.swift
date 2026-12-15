@@ -80,4 +80,47 @@ struct PropertiesTests {
         #expect(settings.generalSettingsService.showHashesDictionary?["MD5"] == true)
         viewModel.dispose()
     }
+
+    @Test func extendedAclEntriesRoundTripAndPosixEntriesFollow() throws {
+        let file = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data().write(to: file)
+        chmod(file.path, 0o640)
+        let service = StorageSecurityService()
+        let everyone = try #require(AccessControlPrincipal(gid: 12).sid)
+
+        #expect(service.addAce(file.path, false, everyone) == 0)
+        let (error, acl) = service.getAcl(file.path, false)
+        #expect(error == 0 && acl.isValid)
+        #expect(acl.accessControlEntries.map(\.posixClass) == [nil, .owner, .group, .everyone])
+        let added = acl.accessControlEntries[0]
+        #expect(added.principal.sid == everyone && added.accessControlType == .allow)
+        #expect(added.accessMaskFlags == .readAndExecute)
+        #expect(acl.accessControlEntries[1].accessMaskFlags == AccessMaskFlags(posix: 6))
+        #expect(acl.accessControlEntries[3].accessMaskFlags == .null)
+
+        #expect(service.setPosixPermissions(file.path, .everyone, 4) == 0)
+        #expect(service.deleteAce(file.path, 0) == 0)
+        let after = service.getAcl(file.path, false).acl.accessControlEntries
+        #expect(after.map(\.posixClass) == [.owner, .group, .everyone])
+        #expect(after[2].accessMaskFlags == .read)
+    }
+
+    @Test func advancedPermissionNamesFitFilesAndFolders() {
+        let entry = AccessControlEntry.getDefault(true, "")
+        let folder = SecurityAdvancedAccessControlItemFactory.initialize(entry, true, true).map(\.accessMaskName)
+        let file = SecurityAdvancedAccessControlItemFactory.initialize(entry, true, false).map(\.accessMaskName)
+        #expect(folder.contains("SecurityTraverseLabelText".getLocalizedResource()))
+        #expect(!folder.contains("SecurityExecuteFileLabelText".getLocalizedResource()))
+        #expect(file.contains("SecurityExecuteFileLabelText".getLocalizedResource()))
+        #expect(entry.accessMaskFlagsHumanized == "SecurityReadAndExecuteLabel.Text".getLocalizedResource())
+    }
+
+    @Test func signedSystemBinaryReportsAVerifiedAppleChain() async {
+        let signatures = await DigitalSignaturesUtil.loadItemSignatures("/bin/ls")
+        #expect(signatures.count == 1)
+        #expect(signatures.first?.verified == true)
+        #expect(signatures.first?.signChain.last?.issuedTo.contains("Apple") == true)
+        #expect(await DigitalSignaturesUtil.loadItemSignatures(FileManager.default.temporaryDirectory.path).isEmpty)
+    }
 }
