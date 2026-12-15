@@ -57,7 +57,7 @@ final class GitStatusCenterOperation: Sendable {
         guard !isCompleted else { return }
         isCompleted = true
         statusCenterViewModel.removeItem(statusItem)
-        StatusCenterHelper.addCard_GitOperation(
+        _ = StatusCenterHelper.addCard_GitOperation(
             statusCenterViewModel, operationKind, repositoryPath: repositoryPath, result, operationTarget: operationTarget,
             itemsCount: totalItemsCount.withLock { $0 })
     }

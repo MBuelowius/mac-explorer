@@ -89,8 +89,10 @@ class BaseShellPage: NSView, IShellPage {
     }
 
     func updateGitHead() async {
-        let head = await Ioc.default.getService(IVersionControlService.self)?.getRepositoryHead(gitRepositoryPath)
-        gitHead = gitRepositoryPath == nil ? nil : head
+        let repository = gitRepositoryPath
+        let head = await Ioc.default.getService(IVersionControlService.self)?.getRepositoryHead(repository)
+        guard gitRepositoryPath == repository else { return }
+        gitHead = head
         gitBranchName = gitHead?.name
         propertyChanged.send("gitBranchName")
     }
