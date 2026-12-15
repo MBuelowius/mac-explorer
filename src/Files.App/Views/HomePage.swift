@@ -134,6 +134,7 @@ final class HomePage: NSView, NSMenuDelegate {
         menu.addItem(withTitle: "Widgets".getLocalizedResource(), action: nil, keyEquivalent: "").submenu = widgets
         let commands = Ioc.default.getRequiredService(ICommandManager.self)
         let split = [CommandCodes.splitPaneVertically, .splitPaneHorizontally].filter { commands[$0].isExecutable }
+        if !split.isEmpty || commands.closeActivePane.isExecutable { menu.addItem(.separator()) }
         if !split.isEmpty {
             let title = "SplitPane".getLocalizedResource()
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = App.commandMenu(split, title: title)

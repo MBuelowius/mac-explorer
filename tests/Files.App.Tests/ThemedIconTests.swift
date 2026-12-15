@@ -44,8 +44,10 @@ import Testing
 // A misspelt symbol would only show up as a blank toolbar button.
 @Test @MainActor func toolbarSystemSymbolsExistAndReplaceKnownThemedIcons() {
     for (key, symbol) in ToolbarButton.systemSymbolNames {
-        #expect(ThemedIconStyle.named(key) != nil, Comment(rawValue: key))
+        // One-scalar keys are Segoe Fluent Icons code points, which have no ThemedIcon style.
+        if key.unicodeScalars.count > 1 { #expect(ThemedIconStyle.named(key) != nil, Comment(rawValue: key)) }
         #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, Comment(rawValue: symbol))
+        #expect(ToolbarButton.menuImage(forThemedIcon: key, appearance: NSAppearance(named: .aqua)!)?.isTemplate == true)
     }
     #expect(ToolbarButton.systemSymbolName(forThemedIcon: "App.ThemedIcons.Cut") == "scissors")
 }

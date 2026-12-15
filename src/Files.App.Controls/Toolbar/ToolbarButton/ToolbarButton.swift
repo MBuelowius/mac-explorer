@@ -34,11 +34,39 @@ public class ToolbarButton: NSButton {
         "SelectNone": "checklist.unchecked",
         "IconLayout.Details": "list.bullet", "IconLayout.List": "list.dash", "IconLayout.Cards": "rectangle.grid.1x2",
         "IconLayout.Grid": "square.grid.2x2", "IconLayout.Columns": "rectangle.split.3x1",
-        "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass"
+        "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass",
+        // Command and menu glyphs.
+        "New.Window": "macwindow.badge.plus", "OpenFile": "arrow.up.right.square", "OpenWith": "arrow.up.forward.app",
+        "OpenInTab": "plus.square.on.square", "OpenInWindow": "macwindow.badge.plus", "Folder": "folder",
+        "CopyAsPath": "character.textbox", "Shortcut": "arrowshape.turn.up.right", "URL": "link",
+        "FavoritePin": "pin", "FavoritePinRemove": "pin.slash", "TagEdit": "tag", "Zip": "archivebox",
+        "RestoreDeleted": "arrow.uturn.backward", "Settings": "gearshape", "SetWallpaper.16": "photo",
+        "ImageRotate.ACW": "rotate.left", "ImageRotate.CW": "rotate.right", "Actions.FontInstall": "textformat",
+        "PanelRight": "sidebar.right", "PanelLeftClose": "xmark.rectangle",
+        "Panes.Vertical": "rectangle.split.2x1", "Panes.Horizontal": "rectangle.split.1x2",
+        "CompactOverlay": "pip.enter", "CompactOverlayExit": "pip.exit", "IconLayout.Auto": "aspectratio",
+        "Git": "arrow.triangle.branch", "AppUpdatedBox": "newspaper", "Actions.Eject": "eject",
+        // macOS: commands upstream draws from the Segoe Fluent Icons font, keyed by code point; the font is not on the Mac.
+        "\u{E72B}": "chevron.backward", "\u{E72A}": "chevron.forward", "\u{E74A}": "arrow.up", "\u{E74B}": "arrow.down",
+        "\u{E72C}": "arrow.clockwise", "\u{E80F}": "house", "\u{E768}": "play", "\u{E91B}": "photo",
+        "\u{EB95}": "checkmark.seal", "\u{E71D}": "square.grid.2x2", "\u{E71B}": "link", "\u{E7C3}": "doc.badge.plus",
+        "\u{E197}": "folder", "\u{E8B7}": "folder.badge.plus", "\u{E8DA}": "folder", "\u{E790}": "circle.lefthalf.filled",
+        "\u{E756}": "terminal", "\u{E70F}": "square.and.pencil", "\u{EDAB}": "arrow.triangle.2.circlepath"
     ]
 
     public static func systemSymbolName(forThemedIcon key: String) -> String? {
         systemSymbolNames[key.hasPrefix("App.ThemedIcons.") ? String(key.dropFirst("App.ThemedIcons.".count)) : key]
+    }
+
+    // macOS: WinUI MenuFlyoutItem icons -> the SF Symbol as a template image, as macOS 26 menus show them;
+    // the rasterised Fluent glyph stays for keys without a symbol.
+    public static func menuImage(forThemedIcon key: String, appearance: NSAppearance) -> NSImage? {
+        if let symbol = systemSymbolName(forThemedIcon: key) {
+            return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
+        let icon = ThemedIcon(style: key)
+        icon.appearance = appearance
+        return icon.makeImage()
     }
 
     override public var isEnabled: Bool {

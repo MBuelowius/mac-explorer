@@ -56,7 +56,7 @@ final class NetworkLocationsWidget: NSView {
         button.invoke = { [weak button, weak viewModel] in
             guard let button, let viewModel else { return }
             let menu = NSMenu()
-            viewModel.addMenuItem("MacOS.ConnectToServer", to: menu) { [weak viewModel] in viewModel?.connectToServer() }
+            viewModel.addMenuItem("MacOS.ConnectToServer", asksForInput: true, to: menu) { [weak viewModel] in viewModel?.connectToServer() }
             button.showMenu(menu)
         }
         return button

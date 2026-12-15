@@ -20,7 +20,7 @@ enum ContentPageContextFlyoutFactory {
             var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection, .copyItemPath, .rename, .shareItem, .deleteItem]
             if settings.showCreateFolderWithSelection { edit.insert(.createFolderWithSelection, at: 4) }
             if extended { edit += [.copyItemPathWithQuotes, .deleteItemPermanently] }
-            let tags: ContextMenuFlyoutItemViewModel = .submenu("EditTags".getLocalizedResource(), [.fileTags, .separator] + entries([.removeTags]))
+            let tags: ContextMenuFlyoutItemViewModel = .submenu("EditTags".getLocalizedResource(), [.fileTags, .separator] + entries([.removeTags]), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.TagEdit"))
             return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other) + [.separator, tags]
         }
 
@@ -41,12 +41,15 @@ enum ContentPageContextFlyoutFactory {
             group += [.submenu("DateDeleted".getLocalizedResource(), entries([.groupByDateDeletedDay, .groupByDateDeletedMonth, .groupByDateDeletedYear]))]
         }
         var result: [ContextMenuFlyoutItemViewModel] = [
-            .submenu("Layout".getLocalizedResource(), entries(layouts)),
-            .submenu("SortBy".getLocalizedResource(), entries(sort) + [.separator] + entries([.sortAscending, .sortDescending])),
-            .submenu("GroupBy".getLocalizedResource(), group + [.separator] + entries([.groupAscending, .groupDescending])),
+            .submenu("Layout".getLocalizedResource(), entries(layouts), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.IconLayout.Grid")),
+            .submenu("SortBy".getLocalizedResource(), entries(sort) + [.separator] + entries([.sortAscending, .sortDescending]),
+                     glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.Sorting")),
+            .submenu("GroupBy".getLocalizedResource(), group + [.separator] + entries([.groupAscending, .groupDescending]),
+                     glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.Grouping")),
             .command(commands[.refreshItems]),
             .separator,
-            .submenu("BaseLayoutContextFlyoutNew/Label".getLocalizedResource(), entries([.createFolder, .createFile, .createShortcutFromDialog]))
+            .submenu("BaseLayoutContextFlyoutNew/Label".getLocalizedResource(), entries([.createFolder, .createFile, .createShortcutFromDialog]),
+                     glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.New.Item"))
         ]
         result += entries([.pasteItem, .pasteItemAsShortcut, .selectAll, .autoFitColumns, .customizeColumns])
         if settings.showOpenTerminal { result += entries([.openTerminal]) }
