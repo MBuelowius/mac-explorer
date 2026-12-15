@@ -78,6 +78,7 @@ enum AppLifecycleHelper {
             HomePageContext(homeFolder: ioc.getRequiredService(IHomeFolder.self))
         })
         ioc.register(IShelfContext.self, ShelfContext())
+        ioc.register(ShelfViewModel.self, ShelfViewModel())
         ioc.register(ISidebarContext.self, factory: { [unowned ioc] in
             SidebarContext(quickAccess: ioc.getRequiredService(IQuickAccessService.self))
         })

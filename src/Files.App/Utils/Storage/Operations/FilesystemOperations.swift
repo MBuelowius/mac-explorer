@@ -76,6 +76,14 @@ enum FilesystemOperations {
         return moved
     }
 
+    // macOS: Windows .lnk shortcuts -> Finder alias files, which follow their target when it moves.
+    @concurrent static func createLinksAsync(_ source: [String], _ destination: [String]) async throws {
+        for (source, destination) in zip(source, destination) {
+            let bookmark = try URL(fileURLWithPath: source).bookmarkData(options: .suitableForBookmarkFile)
+            try URL.writeBookmarkData(bookmark, to: URL(fileURLWithPath: getIncrementalName(destination)))
+        }
+    }
+
     // Upstream renames with NameCollisionOption.FailIfExists; moveItem already throws when the name is taken,
     // and still allows a case-only rename on a case-insensitive volume.
     @concurrent static func renameAsync(_ source: String, _ newName: String) async throws {
