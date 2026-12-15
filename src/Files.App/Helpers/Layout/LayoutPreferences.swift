@@ -60,6 +60,7 @@ final class LayoutPreferencesManager {
 
     func resetAll() {
         settings.folderLayoutPreferences = [:]
+        settings.folderViewPreferences = [:]
     }
 
     private func applyAsDefaults(_ preferences: FolderLayoutPreferences) {

@@ -46,14 +46,14 @@ struct LayoutTests {
         settings.columnOrder = [ids.icon, ids.name, ids.size, ids.dateModified, ids.size, "Unsupported"]
         settings.showDateColumn = false
         settings.showDateCreatedColumn = true
-        let visible = DetailsLayoutPage.columnDefinitions(settings: settings, pageType: .folder).map(\.id)
+        let visible = DetailsLayoutPage.columnDefinitions(columns: FolderViewSettings(settings: settings, path: nil).columns, pageType: .folder).map(\.id)
         #expect(visible.first == ids.icon)
         #expect(visible.contains(ids.name))
         #expect(visible.filter { $0 == ids.size }.count == 1)
         #expect(visible.contains(ids.dateCreated))
         #expect(!visible.contains(ids.dateModified))
         #expect(!visible.contains(ids.path))
-        #expect(DetailsLayoutPage.columnDefinitions(settings: settings, pageType: .searchResults).contains { $0.id == ids.path })
+        #expect(DetailsLayoutPage.columnDefinitions(columns: FolderViewSettings(settings: settings, path: nil).columns, pageType: .searchResults).contains { $0.id == ids.path })
     }
 
     @MainActor

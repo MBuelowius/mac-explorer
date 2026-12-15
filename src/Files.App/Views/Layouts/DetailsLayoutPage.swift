@@ -12,14 +12,16 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var settingsChanges: AnyCancellable?
     private var isConfiguringColumns = false
     private var configuredForGit = false
+    private var zoomSize = DetailsViewSizeKind.small.rawValue
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.detailsViewSize.rawValue) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(zoomSize) }
     // Details shows sync status in its own column, as upstream does.
     override var showsSyncStatusBadge: Bool { false }
-    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, settings: settings) }
+    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.details, size: zoomSize) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
         super.init(arguments)
+        zoomSize = folderViewSettings.size(.details)
         // macOS: the table's own 28 pt header height in place of WinUI's 40 pt DataGrid header.
         let header = DataGridHeader(frame: table.headerView?.frame ?? .zero)
         header.page = self
@@ -29,41 +31,14 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         scrollView.hasHorizontalScroller = true
         installTable(header: header)
         configureColumns()
-        settingsChanges = settings.propertyChanged.sink { [weak self] key in
-            guard let self, !isConfiguringColumns else { return }
-            if key == "DetailsViewSize" || key == "ColumnOrder" || key.hasPrefix("Show") || key.hasSuffix("ColumnWidth") {
-                configureColumns()
+        settingsChanges = folderViewSettings.changes(matching: DetailsPresentation.usesSetting, read: \.detailsPresentation)
+            .sink { [weak self] presentation in
+                guard let self, !isConfiguringColumns else { return }
+                zoomSize = presentation.zoom
+                configureColumns(presentation.columns)
                 reloadItems()
             }
-        }
         reloadItems()
-    }
-
-
-    private static let columnSettings: [String: (
-        visibility: ReferenceWritableKeyPath<any ILayoutSettingsService, Bool>?,
-        width: ReferenceWritableKeyPath<any ILayoutSettingsService, Double>
-    )] = [
-        IDs.name: (nil, \ILayoutSettingsService.nameColumnWidth),
-        IDs.tag: (\ILayoutSettingsService.showFileTagColumn, \ILayoutSettingsService.tagColumnWidth),
-        IDs.path: (\ILayoutSettingsService.showPathColumn, \ILayoutSettingsService.pathColumnWidth),
-        IDs.originalPath: (\ILayoutSettingsService.showOriginalPathColumn, \ILayoutSettingsService.originalPathColumnWidth),
-        IDs.dateDeleted: (\ILayoutSettingsService.showDateDeletedColumn, \ILayoutSettingsService.dateDeletedColumnWidth),
-        IDs.dateModified: (\ILayoutSettingsService.showDateColumn, \ILayoutSettingsService.dateModifiedColumnWidth),
-        IDs.dateCreated: (\ILayoutSettingsService.showDateCreatedColumn, \ILayoutSettingsService.dateCreatedColumnWidth),
-        IDs.itemType: (\ILayoutSettingsService.showTypeColumn, \ILayoutSettingsService.typeColumnWidth),
-        IDs.size: (\ILayoutSettingsService.showSizeColumn, \ILayoutSettingsService.sizeColumnWidth),
-        IDs.status: (\ILayoutSettingsService.showSyncStatusColumn, \ILayoutSettingsService.syncStatusColumnWidth),
-        IDs.gitStatus: (\ILayoutSettingsService.showGitStatusColumn, \ILayoutSettingsService.gitStatusColumnWidth),
-        IDs.gitLastCommitDate: (\ILayoutSettingsService.showGitLastCommitDateColumn, \ILayoutSettingsService.gitLastCommitDateColumnWidth),
-        IDs.gitLastCommitMessage: (\ILayoutSettingsService.showGitLastCommitMessageColumn, \ILayoutSettingsService.gitLastCommitMessageColumnWidth),
-        IDs.gitCommitAuthor: (\ILayoutSettingsService.showGitCommitAuthorColumn, \ILayoutSettingsService.gitCommitAuthorColumnWidth),
-        IDs.gitLastCommitSha: (\ILayoutSettingsService.showGitLastCommitShaColumn, \ILayoutSettingsService.gitLastCommitShaColumnWidth)
-    ]
-
-    private static func isVisible(_ definition: DetailsLayoutColumnDefinition, settings: any ILayoutSettingsService) -> Bool {
-        guard let key = columnSettings[definition.id]?.visibility else { return definition.isVisibleByDefault }
-        return settings[keyPath: key]
     }
 
     private static func applies(_ definition: DetailsLayoutColumnDefinition, pageType: ContentPageTypes, isGit: Bool) -> Bool {
@@ -77,26 +52,27 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     }
 
     static func columnDefinitions(
-        settings: any ILayoutSettingsService, pageType: ContentPageTypes, isGit: Bool = false
+        columns: FolderColumnPreferences, pageType: ContentPageTypes, isGit: Bool = false
     ) -> [DetailsLayoutColumnDefinition] {
-        let order = DetailsLayoutColumnOrder(savedOrder: settings.columnOrder ?? [], propertyColumnIds: [])
+        let order = DetailsLayoutColumnOrder(savedOrder: columns.order ?? [], propertyColumnIds: [])
         return order.ids.compactMap(DetailsLayoutColumnDefinitions.get).filter {
             applies($0, pageType: pageType, isGit: isGit) &&
-                isVisible($0, settings: settings)
+                columns.isVisible($0)
         }
     }
 
-    private func configureColumns() {
+    private func configureColumns(_ columns: FolderColumnPreferences? = nil) {
         guard let shell = associatedInstance else { return }
+        let columns = columns ?? folderViewSettings.columns
         isConfiguringColumns = true
         defer { isConfiguringColumns = false }
         table.tableColumns.forEach(table.removeTableColumn)
         configuredForGit = shell.isGitRepository
-        for definition in Self.columnDefinitions(settings: settings, pageType: shell.pageType, isGit: shell.isGitRepository) {
+        for definition in Self.columnDefinitions(columns: columns, pageType: shell.pageType, isGit: shell.isGitRepository) {
             let id = definition.id
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = DataGridHeaderCell(textCell: DetailsLayoutColumnDefinitions.getHeader(id))
-            let savedWidth = Self.columnSettings[id].map { settings[keyPath: $0.width] }
+            let savedWidth = columns.widths[id]
             let width = id == IDs.icon ? itemIconSize + 4 : savedWidth ?? definition.defaultWidth
             column.minWidth = definition.isResizable ? definition.minWidth : width
             column.maxWidth = definition.isResizable ? definition.maxWidth : width
@@ -107,15 +83,11 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         updateSortIndicator()
     }
 
-    private func saveWidth(_ column: NSTableColumn) {
-        guard !isConfiguringColumns, let key = Self.columnSettings[column.identifier.rawValue]?.width else { return }
+    private func saveWidths(_ widths: [String: Double]) {
+        guard !isConfiguringColumns, !widths.isEmpty else { return }
         isConfiguringColumns = true
-        settings[keyPath: key] = column.width
-        isConfiguringColumns = false
-    }
-
-    private func setVisible(_ visible: Bool, id: String) {
-        if let key = Self.columnSettings[id]?.visibility { settings[keyPath: key] = visible }
+        defer { isConfiguringColumns = false }
+        folderViewSettings.setColumns(.init(widths: widths))
     }
 
     private var availableColumns: [DetailsLayoutColumnDefinition] {
@@ -217,7 +189,9 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     }
 
     @objc func tableViewColumnDidResize(_ notification: Notification) {
-        if let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn { saveWidth(column) }
+        guard let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+              column.resizingMask.contains(.userResizingMask) else { return }
+        saveWidths([column.identifier.rawValue: column.width])
     }
 
     @objc func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool {
@@ -227,37 +201,49 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     @objc func tableViewColumnDidMove(_ notification: Notification) {
         guard !isConfiguringColumns else { return }
         isConfiguringColumns = true
+        defer { isConfiguringColumns = false }
         let visible = table.tableColumns.map { $0.identifier.rawValue }
-        let prior = DetailsLayoutColumnOrder(savedOrder: settings.columnOrder ?? [], propertyColumnIds: []).ids
-        var reordered = visible.makeIterator()
-        settings.columnOrder = prior.map { id in visible.contains(id) ? reordered.next() ?? id : id }
-        isConfiguringColumns = false
+        folderViewSettings.setColumns(.init(order: folderViewSettings.columns.reordering(visible)))
     }
 
-    func autoFitColumn(_ column: NSTableColumn, persist: Bool = true) {
+    private func fittedWidth(_ column: NSTableColumn) -> CGFloat? {
         guard column.resizingMask.contains(.userResizingMask),
-              let definition = DetailsLayoutColumnDefinitions.get(column.identifier.rawValue) else { return }
+              let definition = DetailsLayoutColumnDefinitions.get(column.identifier.rawValue) else { return nil }
         let attributes: [NSAttributedString.Key: Any] = [.font: fileFont(.systemFont(ofSize: NSFont.systemFontSize))]
         let width = (associatedInstance?.listedItems ?? []).reduce((column.title as NSString).size(withAttributes: attributes).width + 34) { width, item in
             max(width, (cellText(definition, item: item) as NSString).size(withAttributes: attributes).width + 22)
         }
-        isConfiguringColumns = true
-        column.width = min(max(ceil(width), column.minWidth), column.maxWidth)
-        isConfiguringColumns = false
-        if persist { saveWidth(column) }
+        return min(max(ceil(width), column.minWidth), column.maxWidth)
+    }
+
+    func autoFitColumn(_ column: NSTableColumn) {
+        fitColumns([column], persist: true)
     }
 
     func autoFitColumns() {
-        for column in table.tableColumns { autoFitColumn(column, persist: !settings.autoSizeColumnsInDetailsLayout) }
+        fitColumns(table.tableColumns, persist: !settings.autoSizeColumnsInDetailsLayout)
+    }
+
+    private func fitColumns(_ columns: [NSTableColumn], persist: Bool) {
+        var widths: [String: Double] = [:]
+        isConfiguringColumns = true
+        for column in columns {
+            guard let width = fittedWidth(column) else { continue }
+            column.width = width
+            widths[column.identifier.rawValue] = width
+        }
+        isConfiguringColumns = false
+        if persist { saveWidths(widths) }
     }
 
     func columnMenu() -> NSMenu {
         let menu = NSMenu()
+        let columns = folderViewSettings.columns
         for definition in availableColumns {
             let item = menu.addItem(withTitle: DetailsLayoutColumnDefinitions.getHeader(definition.id), action: #selector(toggleColumn(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = definition.id
-            item.state = Self.isVisible(definition, settings: settings) ? .on : .off
+            item.state = columns.isVisible(definition) ? .on : .off
         }
         menu.addItem(.separator())
         let fit = menu.addItem(withTitle: "AutoFitColumns".getLocalizedResource(), action: #selector(fitFromMenu), keyEquivalent: "")
@@ -269,7 +255,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     }
 
     @objc private func toggleColumn(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String { setVisible(sender.state != .on, id: id) }
+        guard let id = sender.representedObject as? String, let definition = DetailsLayoutColumnDefinitions.get(id) else { return }
+        folderViewSettings.setColumns(.init(visibility: [id: !folderViewSettings.columns.isVisible(definition)]))
     }
 
     @objc private func fitFromMenu() { autoFitColumns() }
@@ -291,23 +278,20 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         ColumnCustomizationWindow.show(viewModel)
     }
 
-    // macOS: upstream's per-folder ApplyToFolder -> the global column visibility and order settings, and the
-    // pane's sort.
     private func applyCustomization(_ result: ColumnCustomizationResult) {
-        guard let shell = associatedInstance else { return }
-        isConfiguringColumns = true
-        for definition in availableColumns { setVisible(result.columns.contains(definition.id), id: definition.id) }
-        // Hidden columns keep their slots, as a header drag leaves them.
-        let prior = DetailsLayoutColumnOrder(savedOrder: settings.columnOrder ?? [], propertyColumnIds: []).ids
-        var reordered = result.columns.makeIterator()
-        settings.columnOrder = prior.map { result.columns.contains($0) ? reordered.next() ?? $0 : $0 }
-        isConfiguringColumns = false
+        guard let shell = associatedInstance, shell.itemDisplayFrame.subviews.first === self else { return }
+        let columns = folderViewSettings.columns
+        let visibility = Dictionary(uniqueKeysWithValues: availableColumns.compactMap { definition -> (String, Bool)? in
+            let visible = result.columns.contains(definition.id)
+            return visible != columns.isVisible(definition) ? (definition.id, visible) : nil
+        })
+        let prior = DetailsLayoutColumnOrder(savedOrder: columns.order ?? [], propertyColumnIds: []).ids
+        let reordered = columns.reordering(result.columns)
+        folderViewSettings.setColumns(.init(order: reordered != prior ? reordered : nil, visibility: visibility))
         if let id = result.sortColumnId, let option = DetailsLayoutColumnDefinitions.get(id)?.sortOption {
             shell.sortOption = option
             shell.sortDirection = result.sortDirection
         }
-        configureColumns()
-        reloadItems()
     }
 }
 

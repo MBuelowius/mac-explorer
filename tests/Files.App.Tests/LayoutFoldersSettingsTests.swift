@@ -91,6 +91,112 @@ struct LayoutFoldersSettingsTests {
         #expect(reloadedSettings.gridViewSize == globalGridSize)
     }
 
+    @Test func folderViewEditsOnlyRefreshPanesShowingThatFolder() {
+        withHost { ioc in
+            let settings = ioc.getRequiredService(ILayoutSettingsService.self)
+            let ids = DetailsLayoutColumnIds.self
+            let first = FolderViewSettings(settings: settings, path: "/tmp/folder-a")
+            let peer = FolderViewSettings(settings: settings, path: "/tmp/folder-a/../folder-a")
+            let second = FolderViewSettings(settings: settings, path: "/tmp/folder-b")
+            var peerDetails: [DetailsPresentation] = []
+            var secondDetails: [DetailsPresentation] = []
+            var peerZoom: [Int] = []
+            let observations = [
+                peer.changes(matching: DetailsPresentation.usesSetting, read: \.detailsPresentation)
+                    .sink { peerDetails.append($0) },
+                second.changes(matching: DetailsPresentation.usesSetting, read: \.detailsPresentation)
+                    .sink { secondDetails.append($0) },
+                peer.changes(matching: { $0 == LayoutZoom.grid.rawValue }, read: { $0.size(.grid) })
+                    .sink { peerZoom.append($0) }
+            ]
+            defer { observations.forEach { $0.cancel() } }
+
+            let reordered = first.columns.reordering([ids.icon, ids.size, ids.name, ids.dateModified, ids.itemType])
+            first.setColumns(.init(order: reordered, visibility: [ids.tag: false], widths: [ids.name: 333]))
+            first.setSize(GridViewSizeKind.extraLarge.rawValue, for: .grid)
+            let columns = DetailsLayoutPage.columnDefinitions(columns: peer.columns, pageType: .folder).map(\.id)
+            #expect(columns == [ids.icon, ids.size, ids.name, ids.dateModified, ids.itemType])
+            #expect(peerDetails.map { $0.columns.widths[ids.name] } == [333])
+            #expect(peerZoom == [GridViewSizeKind.extraLarge.rawValue])
+            #expect(secondDetails.isEmpty)
+            #expect(second.columns.visibility[ids.tag] == true)
+            #expect(second.columns.order == nil)
+            #expect(second.columns.widths[ids.name] == 240)
+            #expect(second.size(.grid) == GridViewSizeKind.large.rawValue)
+
+            settings.nameColumnWidth = 415
+            settings.showFileTagColumn = false
+            settings.columnOrder = [ids.name, ids.tag]
+            settings.gridViewSize = .small
+            #expect(peerDetails.count == 1)
+            #expect(peerZoom.count == 1)
+            #expect(secondDetails.count == 3)
+            #expect(second.columns.widths[ids.name] == 415)
+            #expect(second.columns.visibility[ids.tag] == false)
+            #expect(second.columns.order == [ids.name, ids.tag])
+            #expect(second.size(.grid) == GridViewSizeKind.small.rawValue)
+
+            settings.showDateCreatedColumn = true
+            #expect(peer.columns.visibility[ids.dateCreated] == true)
+            #expect(peerDetails.count == 2)
+            #expect(settings.folderLayoutPreferences.isEmpty)
+        }
+    }
+
+    @Test func folderViewPreferencesReopenAndResetWithoutTouchingDefaults() {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstIoc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        let settings = firstIoc.getRequiredService(ILayoutSettingsService.self)
+        let ids = DetailsLayoutColumnIds.self
+        let firstPath = directory.appending(path: "Photos").path
+        let secondPath = directory.appending(path: "Documents").path
+        let first = FolderViewSettings(settings: settings, path: firstPath)
+        let second = FolderViewSettings(settings: settings, path: secondPath)
+        LayoutPreferencesManager(settings: settings).update(for: firstPath) { $0.layoutMode = .gridView }
+
+        first.setColumns(.init(order: [ids.size, ids.name], visibility: [ids.tag: false], widths: [ids.name: 355]))
+        first.setColumns(.init(widths: [ids.size: 140]))
+        for zoom in LayoutZoom.allCases { first.setSize(zoom.sizes.upperBound, for: zoom) }
+        second.setColumns(.init(visibility: [ids.dateCreated: true]))
+        second.setSize(ColumnsViewSizeKind.compact.rawValue, for: .columns)
+
+        let reopenedIoc = AppLifecycleHelper.configureHost(ioc: Ioc(), directory: directory)
+        let reopenedSettings = reopenedIoc.getRequiredService(ILayoutSettingsService.self)
+        let reopenedFirst = FolderViewSettings(settings: reopenedSettings, path: firstPath)
+        let reopenedSecond = FolderViewSettings(settings: reopenedSettings, path: secondPath)
+        let defaults = FolderViewSettings(settings: reopenedSettings, path: nil)
+        #expect(reopenedFirst.columns == first.columns)
+        #expect(reopenedSecond.columns == second.columns)
+        #expect(reopenedFirst.columns.widths[ids.size] == 140)
+        for zoom in LayoutZoom.allCases { #expect(reopenedFirst.size(zoom) == zoom.sizes.upperBound) }
+        #expect(reopenedSecond.size(.columns) == ColumnsViewSizeKind.compact.rawValue)
+        #expect(defaults.columns.order == nil)
+        #expect(defaults.columns.visibility[ids.tag] == true)
+        #expect(defaults.columns.widths[ids.name] == 240)
+        #expect(defaults.size(.grid) == GridViewSizeKind.large.rawValue)
+        #expect(LayoutPreferencesManager(settings: reopenedSettings).preferences(for: firstPath).layoutMode == .gridView)
+
+        let viewModel = LayoutViewModel(userSettingsService: reopenedIoc.getRequiredService(IUserSettingsService.self))
+        viewModel.resetLayoutPreferences()
+        #expect(reopenedSettings.folderViewPreferences.isEmpty)
+        #expect(reopenedFirst.columns == defaults.columns)
+        #expect(reopenedFirst.size(.grid) == defaults.size(.grid))
+        #expect(reopenedSecond.size(.columns) == defaults.size(.columns))
+
+        reopenedFirst.setSize(ColumnsViewSizeKind.compact.rawValue, for: .columns)
+        viewModel.syncFolderPreferencesAcrossDirectories = true
+        #expect(reopenedSettings.folderViewPreferences.isEmpty)
+        reopenedFirst.setColumns(.init(visibility: [ids.tag: false], widths: [ids.name: 335]))
+        reopenedFirst.setSize(GridViewSizeKind.extraLarge.rawValue, for: .grid)
+        #expect(reopenedFirst.columns == reopenedSecond.columns)
+        #expect(reopenedSettings.showFileTagColumn == false)
+        #expect(reopenedSettings.nameColumnWidth == 335)
+        #expect(reopenedSecond.size(.grid) == GridViewSizeKind.extraLarge.rawValue)
+        #expect(reopenedSettings.gridViewSize == .extraLarge)
+        #expect(reopenedSettings.folderViewPreferences.isEmpty)
+    }
+
     @Test func aliasNamesAreCaseInsensitiveAndIgnoreTheEditedAlias() {
         withHost { ioc in
             let viewModel = FolderAliasesViewModel(foldersSettingsService: ioc.getRequiredService(IFoldersSettingsService.self))

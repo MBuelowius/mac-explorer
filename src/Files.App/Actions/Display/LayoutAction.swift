@@ -134,7 +134,7 @@ struct LayoutIncreaseSizeAction: IAction {
     }
 
     func executeAsync(_ parameter: Any?) async throws {
-        LayoutCycler.cycle(display, settings: layout, skipColumns: [.recycleBin, .searchResults].contains(content.pageType), forward: true)
+        LayoutCycler.cycle(display, settings: layout, shell: content.shellPage as? BaseShellPage, forward: true)
     }
 }
 
@@ -162,59 +162,30 @@ struct LayoutDecreaseSizeAction: IAction {
     }
 
     func executeAsync(_ parameter: Any?) async throws {
-        LayoutCycler.cycle(display, settings: layout, skipColumns: [.recycleBin, .searchResults].contains(content.pageType), forward: false)
+        LayoutCycler.cycle(display, settings: layout, shell: content.shellPage as? BaseShellPage, forward: false)
     }
 }
 
 @MainActor
 enum LayoutCycler {
-    private static let order: [LayoutTypes] = [.details, .list, .cards, .grid, .columns]
-
-    static func cycle(_ display: any IDisplayPageContext, settings: any ILayoutSettingsService, skipColumns: Bool, forward: Bool) {
-        let current = display.displayedLayoutType
-        let available = skipColumns ? order.filter { $0 != .columns } : order
+    static func cycle(_ display: any IDisplayPageContext, settings: any ILayoutSettingsService, shell: BaseShellPage?, forward: Bool) {
+        guard let current = LayoutZoom(layout: display.displayedLayoutType) else { return }
+        let available = [ContentPageTypes.recycleBin, .searchResults].contains(shell?.pageType)
+            ? LayoutZoom.allCases.filter { $0 != .columns } : LayoutZoom.allCases
         guard let index = available.firstIndex(of: current) else { return }
+        let scope = FolderViewSettings(settings: settings, path: shell?.activeFolderPath)
         let step = forward ? 1 : -1
-        switch current {
-        case .details:
-            if let size = DetailsViewSizeKind(rawValue: settings.detailsViewSize.rawValue + step) {
-                settings.detailsViewSize = size
-                return
-            }
-        case .list:
-            if let size = ListViewSizeKind(rawValue: settings.listViewSize.rawValue + step) {
-                settings.listViewSize = size
-                return
-            }
-        case .cards:
-            if let size = CardsViewSizeKind(rawValue: settings.cardsViewSize.rawValue + step) {
-                settings.cardsViewSize = size
-                return
-            }
-        case .grid:
-            if let size = GridViewSizeKind(rawValue: settings.gridViewSize.rawValue + step) {
-                settings.gridViewSize = size
-                return
-            }
-        case .columns:
-            if let size = ColumnsViewSizeKind(rawValue: settings.columnsViewSize.rawValue + step) {
-                settings.columnsViewSize = size
-                return
-            }
-        case .none, .adaptive:
+        let size = scope.size(current) + step
+        if current.sizes.contains(size) {
+            scope.setSize(size, for: current)
             return
         }
 
         let next = available[(index + step + available.count) % available.count]
-        switch next {
-        case .details: settings.detailsViewSize = forward ? .compact : .extraLarge
-        case .list: settings.listViewSize = forward ? .compact : .extraLarge
-        case .cards: settings.cardsViewSize = forward ? .small : .extraLarge
-        case .grid: settings.gridViewSize = forward ? .small : .extraLarge
-        case .columns: settings.columnsViewSize = forward ? .compact : .extraLarge
-        case .none, .adaptive: return
-        }
-        display.layoutType = next
+        let destination = (shell as? ColumnShellPage)?.parentShellPageInstance ?? shell
+        let destinationScope = FolderViewSettings(settings: settings, path: destination?.activeFolderPath)
+        destinationScope.setSize(forward ? next.sizes.lowerBound : next.sizes.upperBound, for: next)
+        display.layoutType = next.layout
         display.updateOpenTabsPreferences()
     }
 }

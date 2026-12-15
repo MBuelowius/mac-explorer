@@ -9,6 +9,7 @@ protocol ILayoutSettingsService: IBaseSettingsService, Observable {
     var propertyChanged: PassthroughSubject<String, Never> { get }
     var syncFolderPreferencesAcrossDirectories: Bool { get set }
     var folderLayoutPreferences: [String: FolderLayoutPreferences] { get set }
+    var folderViewPreferences: [String: FolderViewPreferences] { get set }
     var defaultLayoutMode: FolderLayoutModes { get set }
     var defaultSortOption: SortOption { get set }
     var defaultSortColumnId: String { get set }

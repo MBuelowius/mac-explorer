@@ -218,7 +218,7 @@ class BaseShellPage: NSView, IShellPage {
         }
     }
 
-    private var activeFolderPath: String? {
+    var activeFolderPath: String? {
         switch pageType {
         case .folder, .cloudDrive: shellViewModel.workingDirectory
         default: nil

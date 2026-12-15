@@ -19,6 +19,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
     private weak var shell: BaseShellPage?
     var associatedInstance: BaseShellPage? { shell }
     let commandsViewModel: BaseLayoutViewModel
+    let folderViewSettings: FolderViewSettings
     let scrollView = LayoutScrollView()
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private let emptyIndicator = FolderEmptyIndicator(labelWithString: "")
@@ -33,6 +34,7 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         let shell = arguments.associatedTabInstance
         self.shell = shell
         commandsViewModel = BaseLayoutViewModel(associatedInstance: shell)
+        folderViewSettings = FolderViewSettings(settings: commandsViewModel.layoutSettings, path: shell.activeFolderPath)
         super.init(frame: .zero)
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true

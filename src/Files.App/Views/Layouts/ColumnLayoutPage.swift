@@ -13,20 +13,24 @@ final class ColumnLayoutPage: BaseGroupableLayoutPage {
         didSet { if oldValue != openedFolder { reloadItems() } }
     }
 
-    private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.columnsViewSize.rawValue) }
-    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.columns, settings: settings) }
+    private var zoomSize = ColumnsViewSizeKind.small.rawValue
+
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(zoomSize) }
+    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(.columns, size: zoomSize) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
         super.init(arguments)
+        zoomSize = folderViewSettings.size(.columns)
         let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Name"))
         name.resizingMask = .autoresizingMask
         table.addTableColumn(name)
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         installTable()
-        changes = settings.propertyChanged.sink { [weak self] key in
-            if key == "ColumnsViewSize" { self?.reloadItems() }
-        }
+        changes = folderViewSettings.changes(matching: { $0 == LayoutZoom.columns.rawValue }, read: { $0.size(.columns) })
+            .sink { [weak self] size in
+                self?.zoomSize = size
+                self?.reloadItems()
+            }
         reloadItems()
     }
 

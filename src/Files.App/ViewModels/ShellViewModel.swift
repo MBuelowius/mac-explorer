@@ -82,9 +82,11 @@ final class ShellViewModel {
                 self?.applyFilesAndFoldersChanges()
             }
         }
-        gitSettingsChanges = layout.propertyChanged.sink { [weak self] key in
-            if key.hasPrefix("ShowGit") { self?.loadGitPropertiesAsync() }
-        }
+        gitSettingsChanges = layout.propertyChanged
+            .filter { $0.hasPrefix("ShowGit") || $0 == "FolderViewPreferences" || $0 == "SyncFolderPreferencesAcrossDirectories" }
+            .compactMap { [weak self] _ in self?.visibleGitMetadata }
+            .removeDuplicates(by: ==)
+            .sink { [weak self] _ in self?.loadGitPropertiesAsync() }
         locationChanged()
     }
 
@@ -366,12 +368,17 @@ final class ShellViewModel {
     }
 
     // Upstream loads git properties per realized item for the visible columns; here one pass covers the folder.
+    private var visibleGitMetadata: (status: Bool, commit: Bool) {
+        let layout = Ioc.default.getRequiredService(ILayoutSettingsService.self)
+        let columns = FolderViewSettings(settings: layout, path: workingDirectory).columns.visibility
+        let commitColumns = [DetailsLayoutColumnIds.gitLastCommitDate, DetailsLayoutColumnIds.gitLastCommitMessage,
+                             DetailsLayoutColumnIds.gitCommitAuthor, DetailsLayoutColumnIds.gitLastCommitSha]
+        return (columns[DetailsLayoutColumnIds.gitStatus] == true, commitColumns.contains { columns[$0] == true })
+    }
+
     func loadGitPropertiesAsync() {
         gitPropertiesTask?.cancel()
-        let layout = Ioc.default.getRequiredService(ILayoutSettingsService.self)
-        let getStatus = layout.showGitStatusColumn
-        let getCommit = layout.showGitLastCommitDateColumn || layout.showGitLastCommitMessageColumn
-            || layout.showGitCommitAuthorColumn || layout.showGitLastCommitShaColumn
+        let (getStatus, getCommit) = visibleGitMetadata
         let items = entries.compactMap { $0 as? GitItem }.filter {
             (getStatus && !$0.statusPropertiesInitialized) || (getCommit && !$0.commitPropertiesInitialized)
         }

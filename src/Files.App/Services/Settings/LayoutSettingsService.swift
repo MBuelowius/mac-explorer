@@ -14,6 +14,11 @@ final class LayoutSettingsService: BaseObservableJsonSettings, ILayoutSettingsSe
         set { set(newValue, key: "FolderLayoutPreferences") }
     }
 
+    var folderViewPreferences: [String: FolderViewPreferences] {
+        get { get([:], key: "FolderViewPreferences") }
+        set { set(newValue, key: "FolderViewPreferences") }
+    }
+
     var defaultLayoutMode: FolderLayoutModes {
         get { get(.adaptive, key: "DefaultLayoutMode") }
         set { set(newValue, key: "DefaultLayoutMode") }

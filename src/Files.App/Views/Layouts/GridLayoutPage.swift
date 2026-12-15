@@ -148,16 +148,20 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     private static let tile = NSUserInterfaceItemIdentifier("GridLayoutItem")
     private static let group = NSUserInterfaceItemIdentifier("GridLayoutGroup")
     private let collection = CollectionView()
-    private let mode: LayoutTypes
+    private let zoom: LayoutZoom
+    private var mode: LayoutTypes { zoom.layout }
     private var settingsChanges: AnyCancellable?
-    private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
+    private var zoomSize = 1
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.listViewSize.rawValue) }
-    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(mode, settings: settings) }
+    override var rowHeight: CGFloat {
+        mode == .list ? LayoutSizeKindHelper.rowHeight(zoomSize) : super.rowHeight
+    }
+    override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(zoom, size: zoomSize) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
-        mode = arguments.associatedTabInstance.displayedLayoutType
+        zoom = LayoutZoom(layout: arguments.associatedTabInstance.displayedLayoutType)!
         super.init(arguments)
+        zoomSize = folderViewSettings.size(zoom)
         if mode == .list {
             // macOS: WinUI List tile template -> an NSTableView with a file name column.
             let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Name"))
@@ -191,9 +195,11 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             collection.delegate = self
             scrollView.documentView = collection
         }
-        settingsChanges = settings.propertyChanged.sink { [weak self] key in
-            if ["ListViewSize", "CardsViewSize", "GridViewSize"].contains(key) { self?.reloadItems() }
-        }
+        settingsChanges = folderViewSettings.changes(matching: { [zoom] in $0 == zoom.rawValue }, read: { [zoom] in $0.size(zoom) })
+            .sink { [weak self] size in
+                self?.zoomSize = size
+                self?.reloadItems()
+            }
         reloadItems()
     }
 
@@ -320,11 +326,13 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     }
 
     private func gridItemMetrics(available: CGFloat) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
-        Self.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize), iconSize: itemIconSize, available: available)
+        Self.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(GridViewSizeKind(rawValue: zoomSize)!), iconSize: itemIconSize, available: available)
     }
 
+    private var cardsSize: CardsViewSizeKind { CardsViewSizeKind(rawValue: zoomSize)! }
+
     private var cardDimensions: (image: NSSize, details: NSSize) {
-        switch settings.cardsViewSize {
+        switch cardsSize {
         case .small: (NSSize(width: 104, height: 104), NSSize(width: 196, height: 104))
         case .medium: (NSSize(width: 240, height: 96), NSSize(width: 240, height: 144))
         case .large: (NSSize(width: 280, height: 128), NSSize(width: 280, height: 144))
@@ -342,7 +350,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             return NSSize(width: metrics.width, height: metrics.height)
         }
         let card = cardDimensions
-        return settings.cardsViewSize == .small
+        return cardsSize == .small
             ? NSSize(width: min(available, card.image.width + card.details.width), height: card.details.height)
             : NSSize(width: min(available, card.details.width), height: card.image.height + card.details.height)
     }
@@ -390,11 +398,11 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             return tile
         }
         let dimensions = cardDimensions
-        let horizontal = settings.cardsViewSize == .small
+        let horizontal = cardsSize == .small
         let preview = iconBox(item, size: itemIconSize)
         surface.iconBox = preview
         label.font = fileFont(.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold))
-        label.maximumNumberOfLines = settings.cardsViewSize == .extraLarge ? 1 : 2
+        label.maximumNumberOfLines = cardsSize == .extraLarge ? 1 : 2
         label.cell?.wraps = label.maximumNumberOfLines > 1
         label.preferredMaxLayoutWidth = dimensions.details.width - 24
         let contextual = horizontal ? nil : item.contextualProperty ?? item.itemDateModified
