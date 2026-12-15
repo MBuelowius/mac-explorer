@@ -48,17 +48,15 @@ final class ResourcesService: IResourcesService {
     var scrollInertiaEnabled: Bool { scrollInertia ?? general.enableSmoothScrolling }
 
     // macOS: mutable XAML resources -> AppKit color overrides with change notifications for consumers.
-    func color(for key: String) -> NSColor? {
+    func color(for key: String) -> NSColor? { customColor(for: key) ?? App.themeResources[key] }
+
+    // macOS: the native surfaces replace upstream's default brushes, so views paint an App.Theme colour only when the
+    // user set one, over their material; nil keeps the native surface.
+    func customColor(for key: String) -> NSColor? {
         let resource = key == "TabViewItemHeaderBackgroundSelected" ? "App.Theme.AddressBar.BackgroundBrush" : key
         if let color = colors[resource] { return color }
-        if let keyPath = Self.backgroundResources.first(where: { $0.1 == resource })?.2 {
-            let value = appearance[keyPath: keyPath]
-            let hex = value.dropFirst()
-            if value.hasPrefix("#"), [6, 8].contains(hex.count), let argb = UInt32(hex, radix: 16) {
-                return NSColor(argb: hex.count == 6 ? argb | 0xFF000000 : argb)
-            }
-        }
-        return App.themeResources[key]
+        guard let keyPath = Self.backgroundResources.first(where: { $0.1 == resource })?.2 else { return nil }
+        return NSColor(argbHexString: appearance[keyPath: keyPath])
     }
 
     func applyResources() { resourcesChanged.send(()) }

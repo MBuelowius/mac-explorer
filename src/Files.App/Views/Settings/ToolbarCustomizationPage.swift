@@ -119,7 +119,7 @@ final class ToolbarCustomizationPage: NSView, NSOutlineViewDataSource, NSOutline
         actions.setCustomSpacing(12, after: reset)
 
         // The toolbar control draws its own card, so the preview needs no border of its own.
-        previewCommandBar.backgroundBrush = App.brush("App.Theme.Toolbar.BackgroundBrush")
+        previewCommandBar.backgroundBrush = Ioc.default.getRequiredService(IResourcesService.self).customColor(for: "App.Theme.Toolbar.BackgroundBrush")
         previewCommandBar.borderBrush = App.brush("CardStrokeColorDefaultBrush")
         let grid = NSStackView(views: [title, contextPickerPanel, lists, previewCommandBar, actions])
         grid.orientation = .vertical

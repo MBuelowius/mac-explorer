@@ -148,6 +148,7 @@ final class SettingsPage: NSView, NSTableViewDataSource, NSTableViewDelegate {
         icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
         cell.fill(with: stack, insets: .init(top: 0, left: 4, bottom: 0, right: 4))
         cell.setAccessibilityIdentifier(item.automationId)
+        cell.setAccessibilityLabel(item.text)
         return cell
     }
 

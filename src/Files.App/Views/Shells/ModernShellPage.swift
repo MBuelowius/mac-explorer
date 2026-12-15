@@ -8,6 +8,7 @@ import Combine
 final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private let general = Ioc.default.getRequiredService(IGeneralSettingsService.self)
+    private let resources = Ioc.default.getRequiredService(IResourcesService.self)
     private let statusBar = StatusBar()
     private let searchHeader = NSTextField(labelWithString: "")
     private let filterTextBox = NSTextField()
@@ -54,6 +55,7 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
         }.store(in: &changes)
         appearanceSettings.propertyChanged.sink { [weak self] _ in self?.updateStatusBar() }.store(in: &changes)
         general.propertyChanged.sink { [weak self] _ in self?.updateStatusBar() }.store(in: &changes)
+        resources.resourcesChanged.sink { [weak self] in self?.needsDisplay = true }.store(in: &changes)
         searchRow.isHidden = pageType != .searchResults
         searchHeader.stringValue = shellViewModel.location.query.map("SearchResultsFor".getLocalizedFormatResource) ?? ""
         updateStatusBar()
@@ -65,6 +67,12 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
         NSColor.controlBackgroundColor.setFill()
         bounds.fill()
         let active = owner?.isMultiPaneActive == true && owner?.activePane === self
+        // File area colours from the settings file tint the content background: the secondary one marks the inactive pane.
+        let inactive = owner?.isMultiPaneActive == true && !active
+        if let color = resources.customColor(for: inactive ? "App.Theme.FileArea.SecondaryBackgroundBrush" : "App.Theme.FileArea.BackgroundBrush") {
+            color.setFill()
+            bounds.fill(using: .sourceOver)
+        }
         let width = active ? 1 : 1 / (window?.backingScaleFactor ?? 1)
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: width / 2, dy: width / 2), xRadius: 8, yRadius: 8)
         path.lineWidth = width

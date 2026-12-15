@@ -10,6 +10,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     private let viewModel = NavigationToolbarViewModel()
     private let commands = Ioc.default.getRequiredService(ICommandManager.self)
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
+    private let resources = Ioc.default.getRequiredService(IResourcesService.self)
     private let omnibar = Omnibar(accessibilityLabel: "Path".getLocalizedResource(), clearButtonToolTip: "Clear".getLocalizedResource())
     private let breadcrumbBar = BreadcrumbBar(accessibilityLabel: "Path".getLocalizedResource())
     private let pathMode = OmnibarMode(modeName: "Path", placeholderText: "OmnibarPathModeTextPlaceholder".getLocalizedResource(), isDefault: true, iconOnActive: "Omnibar.Path", iconOnInactive: "Omnibar.Path")
@@ -109,6 +110,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         omnibar.focusRedirectRequested = { [weak self] in self?.viewModel.shellPage?.owner?.focusActivePane() }
         commands.propertyChanged.sink { [weak self] in self?.updateButtons() }.store(in: &changes)
         appearanceSettings.propertyChanged.sink { [weak self] _ in self?.updateButtons() }.store(in: &changes)
+        resources.resourcesChanged.sink { [weak self] in self?.needsDisplay = true }.store(in: &changes)
         updatePath()
         updateButtons()
     }
@@ -122,6 +124,11 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         bounds.fill()
+        // An address bar colour from the settings file tints the row, as App.Theme.AddressBar.BackgroundBrush does.
+        if let color = resources.customColor(for: "App.Theme.AddressBar.BackgroundBrush") {
+            color.setFill()
+            bounds.fill(using: .sourceOver)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
