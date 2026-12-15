@@ -83,6 +83,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         weak var title: NSTextField? { didSet { needsDisplay = true } }
         var selected = false { didSet { needsDisplay = true } }
         var highlighted = false { didSet { needsDisplay = true } }
+        weak var page: GridLayoutPage?
+        var item: ListedItem?
         private var hovered = false
         private var keyObservers: [any NSObjectProtocol] = []
 
@@ -113,8 +115,12 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         }
 
-        override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
-        override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+        override func mouseEntered(with event: NSEvent) {
+            hovered = true
+            if let item { page?.itemEntered(item, modifiers: event.modifierFlags.intersection([.command, .shift, .control, .option])) }
+            needsDisplay = true
+        }
+        override func mouseExited(with event: NSEvent) { hovered = false; page?.itemExited(); needsDisplay = true }
 
         override func updateLayer() {
             guard let layer else { return }
@@ -354,6 +360,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         label.wantsLayer = true
         label.layer?.cornerRadius = 4
         let surface = tile.surface
+        surface.page = self
+        surface.item = item
         surface.title = label
         if mode == .grid {
             let metrics = gridItemMetrics(available: max(1, collection.bounds.width - 16))

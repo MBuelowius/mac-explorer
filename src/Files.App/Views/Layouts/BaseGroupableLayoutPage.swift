@@ -66,6 +66,8 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
 
     private final class ItemRowView: NSTableRowView {
         private var hovered = false
+        weak var page: BaseGroupableLayoutPage?
+        var item: ListedItem?
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -73,8 +75,12 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         }
 
-        override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
-        override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+        override func mouseEntered(with event: NSEvent) {
+            hovered = true
+            if let item { page?.itemEntered(item, modifiers: event.modifierFlags.intersection([.command, .shift, .control, .option])) }
+            needsDisplay = true
+        }
+        override func mouseExited(with event: NSEvent) { hovered = false; page?.itemExited(); needsDisplay = true }
 
         override func drawBackground(in dirtyRect: NSRect) {
             super.drawBackground(in: dirtyRect)
@@ -165,7 +171,11 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        item(at: row) == nil ? nil : ItemRowView()
+        guard let item = item(at: row) else { return nil }
+        let view = ItemRowView()
+        view.page = self
+        view.item = item
+        return view
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {

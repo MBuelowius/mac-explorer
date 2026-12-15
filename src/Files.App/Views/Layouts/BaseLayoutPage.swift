@@ -6,15 +6,26 @@ import Combine
 
 @MainActor
 class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
+    final class LayoutScrollView: NSScrollView {
+        override func scrollWheel(with event: NSEvent) {
+            let general = Ioc.default.getRequiredService(IGeneralSettingsService.self)
+            if !general.enableSmoothScrolling, !event.momentumPhase.intersection([.began, .changed]).isEmpty {
+                return
+            }
+            super.scrollWheel(with: event)
+        }
+    }
+
     private weak var shell: BaseShellPage?
     var associatedInstance: BaseShellPage? { shell }
     let commandsViewModel: BaseLayoutViewModel
-    let scrollView = NSScrollView()
+    let scrollView = LayoutScrollView()
     private let appearanceSettings = Ioc.default.getRequiredService(IAppearanceSettingsService.self)
     private let emptyIndicator = FolderEmptyIndicator(labelWithString: "")
     private let unavailableIndicator = LocationUnavailableIndicator()
     private let progress = NSProgressIndicator()
     private var changes: Set<AnyCancellable> = []
+    private var hoverSelection: DispatchWorkItem?
     private var editing: (field: NSTextField, label: NSTextField, url: URL, hiddenExtension: String, isFolder: Bool)?
     private(set) var isDraggingSelection = false
 
@@ -79,6 +90,34 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
             weight: NSFontManager.shared.weight(of: baseFont),
             size: baseFont.pointSize
         ) ?? baseFont
+    }
+
+    func itemEntered(_ item: ListedItem, modifiers: NSEvent.ModifierFlags) {
+        itemExited()
+        guard commandsViewModel.folders.selectFilesOnHover else { return }
+        let work = DispatchWorkItem { [weak self, weak item] in
+            guard let self, let item, let shell, window?.isKeyWindow == true, !isRenamingItem, !isDraggingSelection,
+                  commandsViewModel.folders.selectFilesOnHover,
+                  let target = shell.listedItems.firstIndex(where: { $0 === item }) else { return }
+            if modifiers == .command {
+                if !selectedItems.contains(where: { $0 === item }) {
+                    commandsViewModel.setSelection(selectedItems + [item])
+                }
+            } else if modifiers == .shift, let last = selectedItems.last,
+                      let anchor = shell.listedItems.firstIndex(where: { $0 === last }) {
+                let range = min(anchor, target)...max(anchor, target)
+                commandsViewModel.setSelection(selectedItems + Array(shell.listedItems[range]))
+            } else if selectedItems.count <= 1 {
+                commandsViewModel.setSelection([item])
+            }
+        }
+        hoverSelection = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    func itemExited() {
+        hoverSelection?.cancel()
+        hoverSelection = nil
     }
 
     func focusItems() {
