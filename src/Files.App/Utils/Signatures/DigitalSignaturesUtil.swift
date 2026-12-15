@@ -19,7 +19,12 @@ enum DigitalSignaturesUtil {
         let chain = certificates.enumerated().map { index, certificate in
             certNode(certificate, issuer: certificates[min(index + 1, certificates.count - 1)])
         }
-        let verified = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess
+        // Verified as WinVerifyTrust means it: the code is intact and its chain ends at a trusted anchor, so a
+        // self-signed certificate with a convincing name does not pass.
+        var requirement: SecRequirement?
+        SecRequirementCreateWithString("anchor trusted" as CFString, [], &requirement)
+        let verified = SecStaticCodeCheckValidity(
+            code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), requirement) == errSecSuccess
         let signingTime = (info[kSecCodeInfoTimestamp as String] ?? info[kSecCodeInfoTime as String]) as? Date
         let leaf = chain[0]
         return [SignatureInfoItem(
