@@ -23,6 +23,6 @@ struct GitPullAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.shellPage?.gitRepositoryPath else { return }
         let service = try ioc.getCommandService(GitHelpers.self)
-        try await service.pullOriginAsync(path)
+        await service.pullOriginAsync(path)
     }
 }

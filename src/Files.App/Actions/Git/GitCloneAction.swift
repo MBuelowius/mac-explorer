@@ -18,11 +18,13 @@ struct GitCloneAction: IAction {
         content.canCreateItem && !content.isGitRepository
     }
 
-    var isServiceAvailable: Bool { ioc.isServiceRegistered(IDialogService.self) }
+    var isServiceAvailable: Bool { ioc.isServiceRegistered(GitHelpers.self) }
 
+    // macOS: IDialogService has no implementation yet, so the action shows the clone dialog itself.
     func executeAsync(_ parameter: Any?) async throws {
-        guard let page = content.shellPage else { return }
-        let service = try ioc.getCommandService(IDialogService.self)
-        try await service.showCloneRepoDialog(parameter.map { String(describing: $0) } ?? "", in: page)
+        guard let directory = content.shellPage?.workingDirectory else { return }
+        let service = try ioc.getCommandService(GitHelpers.self)
+        let viewModel = CloneRepoDialogViewModel(parameter.map { String(describing: $0) } ?? "", directory, service: service)
+        await CloneRepoDialog(viewModel).showAsync()
     }
 }

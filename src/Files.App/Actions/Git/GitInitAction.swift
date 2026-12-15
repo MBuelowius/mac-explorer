@@ -21,6 +21,6 @@ struct GitInitAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.folder?.itemPath else { return }
         let service = try ioc.getCommandService(GitHelpers.self)
-        try await service.initializeRepositoryAsync(path)
+        await service.initializeRepositoryAsync(path)
     }
 }

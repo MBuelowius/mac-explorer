@@ -23,6 +23,6 @@ struct GitSyncAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.shellPage?.gitRepositoryPath else { return }
         let service = try ioc.getCommandService(GitHelpers.self)
-        try await service.syncOriginAsync(path, branch: content.shellPage?.gitBranchName)
+        await service.syncOriginAsync(path, content.shellPage?.gitBranchName)
     }
 }

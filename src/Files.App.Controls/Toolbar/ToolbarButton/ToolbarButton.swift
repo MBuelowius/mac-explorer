@@ -25,7 +25,7 @@ public class ToolbarButton: NSButton {
     // Keys missing here keep upstream's ThemedIcon.
     public static let systemSymbolNames: [String: String] = [
         "NavBack": "chevron.backward", "NavForward": "chevron.forward", "NavUp": "arrow.up", "Refresh": "arrow.clockwise",
-        "PanelLeft": "sidebar.left", "Shelf": "tray.2", "StatusCenter": "list.bullet.clipboard", "More": "ellipsis",
+        "PanelLeft": "sidebar.left", "Shelf": "tray.2", "StatusCenter": "list.bullet.clipboard", "Git.Branch": "arrow.triangle.branch", "More": "ellipsis",
         "New.Item": "plus.circle", "New.Folder": "folder.badge.plus", "New.File": "doc.badge.plus",
         "Cut": "scissors", "Copy": "doc.on.doc", "Paste": "doc.on.clipboard", "Rename": "pencil",
         "Share": "square.and.arrow.up", "Delete": "trash", "Properties": "info.circle",

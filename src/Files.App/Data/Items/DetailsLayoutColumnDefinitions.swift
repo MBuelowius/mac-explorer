@@ -24,7 +24,9 @@ enum DetailsLayoutColumnDefinitions {
     static let builtIn: [DetailsLayoutColumnDefinition] = [
         .init(id: IDs.icon, headerResourceKey: "", defaultWidth: 24, isVisibleByDefault: true, isResizable: false),
         .init(id: IDs.name, headerResourceKey: "Name", defaultWidth: 240, isVisibleByDefault: true, sortOption: .name, maxWidth: 1000),
-        .init(id: IDs.gitStatus, headerResourceKey: "GitStatus", isGitColumn: true, defaultWidth: 80, isVisibleByDefault: false),
+        // macOS: the themed status icon with its name as tooltip -> the name as text.
+        .init(id: IDs.gitStatus, headerResourceKey: "GitStatus", isGitColumn: true, defaultWidth: 80, isVisibleByDefault: false,
+              getText: { $0.asGitItem?.unmergedGitStatusName }, textProperties: ["unmergedGitStatusName"]),
         .init(id: IDs.gitLastCommitDate, headerResourceKey: "DateCommitted", isGitColumn: true, defaultWidth: 140,
               isVisibleByDefault: false, getText: { $0.asGitItem?.gitLastCommitDateHumanized }, textProperties: ["gitLastCommitDateHumanized"]),
         .init(id: IDs.gitLastCommitMessage, headerResourceKey: "CommitMessage", isGitColumn: true, defaultWidth: 140,

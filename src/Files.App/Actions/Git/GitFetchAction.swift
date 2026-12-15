@@ -21,6 +21,6 @@ struct GitFetchAction: IAction {
     func executeAsync(_ parameter: Any?) async throws {
         guard let path = content.shellPage?.gitRepositoryPath else { return }
         let service = try ioc.getCommandService(GitHelpers.self)
-        try await service.fetchOriginAsync(path, reportProgress: true)
+        await service.fetchOriginAsync(path, reportProgress: true)
     }
 }

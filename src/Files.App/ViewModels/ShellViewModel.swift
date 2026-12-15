@@ -38,6 +38,10 @@ final class ShellViewModel {
     private var settingsChanges: AnyCancellable?
     private var refreshPending = false
     private var syncStatusTask: Task<Void, Never>?
+    private var gitPropertiesTask: Task<Void, Never>?
+    private var gitSettingsChanges: AnyCancellable?
+    private(set) var gitDirectory: String?
+    private(set) var isValidGitDirectory = false
     private let thumbnails = NSCache<NSString, NSImage>()
 
     var location: Location { history.current }
@@ -73,11 +77,15 @@ final class ShellViewModel {
                 self?.applyFilesAndFoldersChanges()
             }
         }
+        gitSettingsChanges = layout.propertyChanged.sink { [weak self] key in
+            if key.hasPrefix("ShowGit") { self?.loadGitPropertiesAsync() }
+        }
         locationChanged()
     }
 
     isolated deinit {
         loadTask?.cancel()
+        gitPropertiesTask?.cancel()
         syncStatusTask?.cancel()
     }
 
@@ -216,6 +224,8 @@ final class ShellViewModel {
             do {
                 let folder: (any BaseStorageFolder)?
                 let entries: [ListedItem]
+                var gitDirectory: String?
+                var isValidGitDirectory = false
                 if location.path.hasPrefix("tag:") {
                     folder = nil
                     let tags = Ioc.default.getRequiredService(IFileTagsService.self)
@@ -249,17 +259,27 @@ final class ShellViewModel {
                 } else if location.path.hasPrefix("/") {
                     let directory = try await SystemStorageFolder.fromPathAsync(URL(fileURLWithPath: location.path).realPath)
                     folder = directory
-                    entries = try await UniversalStorageEnumerator.listEntries(directory)
+                    // Upstream treats a repository without a HEAD commit as no repository.
+                    let git = Ioc.default.getService(IVersionControlService.self)
+                    gitDirectory = git?.getGitRepositoryPath(directory.path, root: "/")
+                    if let git, let gitDirectory { isValidGitDirectory = await git.getRepositoryHeadName(gitDirectory) != nil }
+                    entries = try await UniversalStorageEnumerator.listEntries(directory, isGitRepo: isValidGitDirectory)
                 } else {
                     throw CocoaError(.fileNoSuchFile)
                 }
                 try Task.checkCancellation()
                 guard let self else { return }
-                self.folder = folder.map(UniversalStorageEnumerator.addFolderAsync)
+                self.folder = folder.map { UniversalStorageEnumerator.addFolderAsync($0) }
                 self.propertyChanged.send("folder")
                 self.entries = entries
+                if self.gitDirectory != gitDirectory || self.isValidGitDirectory != isValidGitDirectory {
+                    self.gitDirectory = gitDirectory
+                    self.isValidGitDirectory = isValidGitDirectory
+                    self.propertyChanged.send("gitDirectory")
+                }
                 self.startWatcher()
                 self.applyFilesAndFoldersChanges()
+                self.loadGitPropertiesAsync()
                 let layout = AdaptiveLayoutHelpers.layout(for: entries)
                 if self.adaptiveLayout != layout {
                     self.adaptiveLayout = layout
@@ -277,6 +297,44 @@ final class ShellViewModel {
                 self.applyFilesAndFoldersChanges()
                 self.finishLoading()
             }
+        }
+    }
+
+    // Upstream loads git properties per realized item for the visible columns; here one pass covers the folder.
+    func loadGitPropertiesAsync() {
+        gitPropertiesTask?.cancel()
+        let layout = Ioc.default.getRequiredService(ILayoutSettingsService.self)
+        let getStatus = layout.showGitStatusColumn
+        let getCommit = layout.showGitLastCommitDateColumn || layout.showGitLastCommitMessageColumn
+            || layout.showGitCommitAuthorColumn || layout.showGitLastCommitShaColumn
+        let items = entries.compactMap { $0 as? GitItem }.filter {
+            (getStatus && !$0.statusPropertiesInitialized) || (getCommit && !$0.commitPropertiesInitialized)
+        }
+        guard isValidGitDirectory, let gitDirectory, !items.isEmpty,
+              let git = Ioc.default.getService(IVersionControlService.self) else { return }
+        gitPropertiesTask = Task { [weak self] in
+            let models = await git.getGitInformationForItems(gitDirectory, items.compactMap(\.itemPath),
+                                                             getStatus: getStatus, getCommit: getCommit)
+            guard !Task.isCancelled, let self else { return }
+            for item in items {
+                if let path = item.itemPath, let model = models[path] { Self.applyGitProperties(item, model, getStatus, getCommit) }
+            }
+            applyFilesAndFoldersChanges()
+        }
+    }
+
+    private static func applyGitProperties(_ gitItem: GitItem, _ gitItemModel: GitItemModel, _ getStatus: Bool, _ getCommit: Bool) {
+        if getStatus {
+            gitItem.statusPropertiesInitialized = true
+            gitItem.unmergedGitStatusName = gitItemModel.statusHumanized
+        }
+        if getCommit {
+            gitItem.commitPropertiesInitialized = true
+            gitItem.gitLastCommitDate = gitItemModel.lastCommitDate
+            gitItem.gitLastCommitMessage = gitItemModel.lastCommitMessage
+            gitItem.gitLastCommitAuthor = gitItemModel.lastCommitAuthor
+            gitItem.gitLastCommitSha = gitItemModel.lastCommitSha.map { String($0.prefix(7)) }
+            gitItem.gitLastCommitFullSha = gitItemModel.lastCommitSha
         }
     }
 

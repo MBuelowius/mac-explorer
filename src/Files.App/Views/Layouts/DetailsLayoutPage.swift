@@ -11,6 +11,7 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
     private var settingsChanges: AnyCancellable?
     private var isConfiguringColumns = false
+    private var configuredForGit = false
 
     override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.detailsViewSize.rawValue) }
     // Details shows sync status in its own column, as upstream does.
@@ -90,6 +91,7 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         isConfiguringColumns = true
         defer { isConfiguringColumns = false }
         table.tableColumns.forEach(table.removeTableColumn)
+        configuredForGit = shell.isGitRepository
         for definition in Self.columnDefinitions(settings: settings, pageType: shell.pageType, isGit: shell.isGitRepository) {
             let id = definition.id
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -186,6 +188,8 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
     }
 
     override func reloadItems() {
+        // Whether the git columns apply is known only once the listing has found the repository.
+        if let shell = associatedInstance, shell.isGitRepository != configuredForGit { configureColumns() }
         super.reloadItems()
         updateSortIndicator()
         if settings.autoSizeColumnsInDetailsLayout, associatedInstance?.hasItem == true { autoFitColumns() }

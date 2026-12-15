@@ -10,7 +10,7 @@ import os
 enum UniversalStorageEnumerator {
     static func listEntries(
         _ rootFolder: any BaseStorageFolder,
-        showHidden: Bool? = nil, showDotFiles: Bool? = nil, countLimit: Int = -1,
+        showHidden: Bool? = nil, showDotFiles: Bool? = nil, countLimit: Int = -1, isGitRepo: Bool = false,
         intermediateAction: (([ListedItem]) async -> Void)? = nil
     ) async throws -> [ListedItem] {
         try Task.checkCancellation()
@@ -34,9 +34,9 @@ enum UniversalStorageEnumerator {
                 guard (showHidden || !item.attributes.isHidden), (showDotFiles || !item.name.hasPrefix(".")) else { return }
                 let listed: ListedItem
                 if let folder = item as? any BaseStorageFolder {
-                    listed = addFolderAsync(folder)
+                    listed = addFolderAsync(folder, isGitRepo: isGitRepo)
                 } else if let file = item as? any BaseStorageFile {
-                    listed = addFileAsync(file)
+                    listed = addFileAsync(file, isGitRepo: isGitRepo)
                 } else {
                     return
                 }
@@ -98,12 +98,12 @@ enum UniversalStorageEnumerator {
         }
     }
 
-    static func addFolderAsync(_ folder: any BaseStorageFolder) -> ListedItem {
-        makeListedItem(folder)
+    static func addFolderAsync(_ folder: any BaseStorageFolder, isGitRepo: Bool = false) -> ListedItem {
+        makeListedItem(folder, isGitRepo: isGitRepo)
     }
 
-    static func addFileAsync(_ file: any BaseStorageFile) -> ListedItem {
-        let item = makeListedItem(file)
+    static func addFileAsync(_ file: any BaseStorageFile, isGitRepo: Bool = false) -> ListedItem {
+        let item = makeListedItem(file, isGitRepo: isGitRepo)
         item.fileExtension = file.fileType
         item.itemFile = file
         return item
@@ -134,7 +134,7 @@ enum UniversalStorageEnumerator {
         for (item, tags) in zip(items, read.withLock { $0 }) { item.fileTags = tags }
     }
 
-    private static func makeListedItem(_ item: any IStorageItem) -> ListedItem {
+    private static func makeListedItem(_ item: any IStorageItem, isGitRepo: Bool) -> ListedItem {
         let attributes = item.attributes
         let result: ListedItem
         if let trash = Ioc.default.getService(IStorageTrashBinService.self),
@@ -145,11 +145,12 @@ enum UniversalStorageEnumerator {
             recycled.itemDateDeletedReal = trash.dateDeleted(for: url)
             result = recycled
         } else if attributes.isAlias || attributes.isSymbolicLink {
-            let shortcut = ShortcutItem(folderRelativeId: item.folderRelativeId)
+            let shortcut: ListedItem & IShortcutItem = isGitRepo
+                ? GitShortcutItem(folderRelativeId: item.folderRelativeId) : ShortcutItem(folderRelativeId: item.folderRelativeId)
             shortcut.targetPath = item.storable?.targetPath
             result = shortcut
         } else {
-            result = ListedItem(folderRelativeId: item.folderRelativeId)
+            result = isGitRepo ? GitItem(folderRelativeId: item.folderRelativeId) : ListedItem(folderRelativeId: item.folderRelativeId)
         }
         let properties = item.basicProperties
         result.primaryItemAttribute = attributes.isDirectory ? .folder : .file

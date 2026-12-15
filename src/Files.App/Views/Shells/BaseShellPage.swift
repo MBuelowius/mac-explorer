@@ -37,6 +37,9 @@ class BaseShellPage: NSView, IShellPage {
     private var changes: Set<AnyCancellable> = []
     private var layoutByPath: [String: LayoutTypes] = [:]
     var isRenamingItem = false { didSet { propertyChanged.send("isRenamingItem") } }
+    private(set) var gitBranchName: String?
+    private(set) var gitHead: BranchItem?
+    private var gitFetch: Task<Void, Never>?
 
     init(history: NavigationHistory<ShellViewModel.Location>, layouts: [String: LayoutTypes] = [:]) {
         shellViewModel = ShellViewModel(history: history)
@@ -45,7 +48,14 @@ class BaseShellPage: NSView, IShellPage {
         shellViewModel.propertyChanged.sink { [weak self] key in
             guard let self else { return }
             if key == "adaptiveLayout", layoutType == .adaptive { navigateContentFrame() }
+            if key == "gitDirectory" { gitDirectoryChanged() }
             propertyChanged.send(key)
+        }.store(in: &changes)
+        // macOS: upstream's GitDirectoryUpdated comes from a watcher on .git; here the head is read again whenever a
+        // git action ends, which covers the app's own checkouts, pulls and fetches.
+        Ioc.default.getService(IVersionControlService.self)?.isExecutingGitActionChanged.sink { [weak self] in
+            guard let self, Ioc.default.getService(IVersionControlService.self)?.isExecutingGitAction == false else { return }
+            Task { await self.updateGitHead() }
         }.store(in: &changes)
         shellViewModel.contentChanged.sink { [weak self] in
             self?.navigateContentFrame()
@@ -55,6 +65,21 @@ class BaseShellPage: NSView, IShellPage {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    // A new repository is fetched in the background once, as upstream does on DirectoryInfoUpdated.
+    private func gitDirectoryChanged() {
+        gitFetch?.cancel()
+        Task { await updateGitHead() }
+        guard let path = gitRepositoryPath, let git = Ioc.default.getService(IVersionControlService.self) else { return }
+        gitFetch = Task { await git.fetchOriginAsync(path, reportProgress: false) }
+    }
+
+    func updateGitHead() async {
+        let head = await Ioc.default.getService(IVersionControlService.self)?.getRepositoryHead(gitRepositoryPath)
+        gitHead = gitRepositoryPath == nil ? nil : head
+        gitBranchName = gitHead?.name
+        propertyChanged.send("gitBranchName")
+    }
 
     var pageType: ContentPageTypes { shellViewModel.location.type }
     var pageLayoutType: LayoutTypes {
@@ -102,8 +127,7 @@ class BaseShellPage: NSView, IShellPage {
     var canNavigateForward: Bool { shellViewModel.canNavigateForward }
     var canNavigateToParent: Bool { shellViewModel.canNavigateToParent }
     var isGitRepository: Bool { gitRepositoryPath != nil }
-    var gitRepositoryPath: String? { nil }
-    var gitBranchName: String? { nil }
+    var gitRepositoryPath: String? { shellViewModel.isValidGitDirectory ? shellViewModel.gitDirectory : nil }
     var solutionFilePath: String? { nil }
     var isCurrentPane: Bool { owner?.activePaneOrColumn === self && window?.isKeyWindow == true }
     var isColumnView: Bool { self is ColumnShellPage }

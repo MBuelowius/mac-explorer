@@ -14,6 +14,10 @@ ditto "$binary_directory/$resource_bundle" "$application/Contents/Resources/$res
 cp "$binary_directory/Refiles" "$application/Contents/MacOS/Refiles.next"
 mv -f "$application/Contents/MacOS/Refiles.next" "$application/Contents/MacOS/Refiles"
 cp Resources/Info.plist "$application/Contents/Info.plist"
+# Upstream injects its GitHub OAuth app's client ID in CI; without one, GitHub sign-in reports that GitHub is unreachable.
+if [[ -n "${GITHUB_CLIENT_ID:-}" ]]; then
+    /usr/libexec/PlistBuddy -c "Add :GitHubClientId string $GITHUB_CLIENT_ID" "$application/Contents/Info.plist"
+fi
 # macOS: Icon Composer document -> Assets.car with the light, dark, tinted and clear renditions, plus an AppIcon.icns fallback.
 xcrun actool Resources/AppIcon.icon --compile "$application/Contents/Resources" --platform macosx \
     --minimum-deployment-target 26.0 --app-icon AppIcon --output-partial-info-plist build/AppIcon.plist >/dev/null
