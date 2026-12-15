@@ -31,6 +31,8 @@ final class MainPropertiesViewModel {
         let page: BasePropertiesPage = switch item.itemType {
         case .details: Properties.DetailsPage(parameter)
         case .hashes: Properties.HashesPage(parameter)
+        case .customization: Properties.CustomizationPage(parameter)
+        case .shortcut: Properties.ShortcutPage(parameter)
         default: Properties.GeneralPage(parameter)
         }
         pages.forEach { $0.dispose() }
