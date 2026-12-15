@@ -34,6 +34,38 @@ final class ItemSelectionCheckbox: NSButton {
 }
 
 @MainActor
+private final class SelectableItemIcon: NSView {
+    private let icon: FileIcon
+    private let checkbox = ItemSelectionCheckbox()
+
+    init(_ icon: FileIcon, size: CGFloat, onSelection: @escaping (Bool) -> Void) {
+        self.icon = icon
+        super.init(frame: .zero)
+        addSubview(icon)
+        addSubview(checkbox)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let slotSize = max(size, 18)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: slotSize),
+            heightAnchor.constraint(equalToConstant: slotSize),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            checkbox.centerXAnchor.constraint(equalTo: centerXAnchor),
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        checkbox.changed = onSelection
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func update(selected: Bool, visible: Bool, name: String?) {
+        icon.isHidden = visible
+        checkbox.update(selected: selected, visible: visible, name: name)
+    }
+}
+
+@MainActor
 class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableViewDelegate {
     struct Section {
         let title: String?
@@ -98,27 +130,12 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         private var hovered = false
         weak var page: BaseGroupableLayoutPage?
         var item: ListedItem?
-        private let checkbox = ItemSelectionCheckbox()
-
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
-            addSubview(checkbox)
-            checkbox.changed = { [weak self] selected in
-                guard let self, let item else { return }
-                page?.setCheckboxSelection(item, selected: selected)
-            }
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
         override func layout() {
             super.layout()
-            guard let table = superview as? NSTableView, table.numberOfColumns > 0 else { return }
-            let firstCell = table.rect(ofColumn: 0)
-            let origin = convert(NSPoint(x: firstCell.minX, y: frame.minY), from: table)
-            checkbox.frame = NSRect(x: origin.x + 1, y: (bounds.height - 18) / 2, width: 18, height: 18)
-            checkbox.update(selected: isSelected, visible: page?.supportsSelectionCheckboxes == true && (hovered || (isSelected && page?.showsSelectionCheckboxes == true)), name: item?.name)
+            guard let cell = view(atColumn: 0) as? NSView,
+                  let icon = cell.subviews.first(where: { $0 is SelectableItemIcon }) as? SelectableItemIcon else { return }
+            let visible = hovered || (isSelected && page?.showsSelectionCheckboxes == true)
+            icon.update(selected: isSelected, visible: visible, name: item?.name)
         }
 
         override func updateTrackingAreas() {
@@ -349,11 +366,19 @@ class BaseGroupableLayoutPage: BaseLayoutPage, NSTableViewDataSource, NSTableVie
         guard let icon = fileIcon(item) else { return nil }
         let label = fileLabel(item.name ?? "", tooltip: item.itemTooltipText)
         label.identifier = Self.itemNameIdentifier
-        let stack = NSStackView(views: [icon, label])
+        let stack = NSStackView(views: [selectionIcon(for: item, icon: icon), label])
         stack.alignment = .centerY
         stack.spacing = 5
         stack.edgeInsets = NSEdgeInsets(top: 0, left: Self.rowContentInset, bottom: 0, right: 12)
         return stack
+    }
+
+    func selectionIcon(for item: ListedItem, icon: FileIcon) -> NSView {
+        guard supportsSelectionCheckboxes else { return icon }
+        return SelectableItemIcon(icon, size: itemIconSize) { [weak self, weak item] selected in
+            guard let self, let item else { return }
+            setCheckboxSelection(item, selected: selected)
+        }
     }
 
     var showsSyncStatusBadge: Bool { true }

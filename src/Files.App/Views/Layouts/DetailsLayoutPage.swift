@@ -73,7 +73,7 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = DataGridHeaderCell(textCell: DetailsLayoutColumnDefinitions.getHeader(id))
             let savedWidth = columns.widths[id]
-            let width = id == IDs.icon ? itemIconSize + 4 : savedWidth ?? definition.defaultWidth
+            let width = id == IDs.icon ? max(itemIconSize, 18) + 4 : savedWidth ?? definition.defaultWidth
             column.minWidth = definition.isResizable ? definition.minWidth : width
             column.maxWidth = definition.isResizable ? definition.maxWidth : width
             column.width = min(max(width, column.minWidth), column.maxWidth)
@@ -111,13 +111,13 @@ final class DetailsLayoutPage: BaseGroupableLayoutPage {
         let cell = NSTableCellView()
         if definition.id == IDs.icon {
             guard let icon = fileIcon(item) else { return nil }
-            cell.addSubview(icon)
-            icon.translatesAutoresizingMaskIntoConstraints = false
+            let selectionIcon = selectionIcon(for: item, icon: icon)
+            cell.addSubview(selectionIcon)
+            selectionIcon.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                icon.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
-                icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+                selectionIcon.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                selectionIcon.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
-            cell.imageView = icon
         } else if definition.id == IDs.status {
             guard let glyph = item.syncStatusUI.glyph else { return cell }
             let status = NSImageView(image: NSImage(systemSymbolName: glyph, accessibilityDescription: item.syncStatusUI.syncStatusString) ?? NSImage())
