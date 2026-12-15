@@ -82,9 +82,8 @@ final class SidebarPane: NSView {
             paneContent.layer?.cornerRadius = showsBorder ? 8 : 0
             paneContent.layer?.backgroundColor = isOverlay ? nil : brush.cgColor
             paneContent.layer?.borderWidth = showsBorder ? 1 : 0
-            paneContent.layer?.borderColor = appearance.filesColor(
-                0x0F000000, 0x19000000, contrast: .separatorColor
-            ).cgColor
+            // macOS: CardStrokeColorDefault -> the separator colour, which stays visible in dark mode.
+            paneContent.layer?.borderColor = NSColor.separatorColor.cgColor
         }
     }
 
