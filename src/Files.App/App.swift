@@ -292,8 +292,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         file.addItem(withTitle: "MacOS.CloseWindow".getLocalizedResource(), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
             .keyEquivalentModifierMask = [.command, .shift]
         addCommands([
-            .reopenClosedTab, .duplicateSelectedTab, .none, .openProperties, .rename, .shareItem, .createShortcut,
-            .createFolderWithSelection, .calculateFolderSize, .flattenFolder, .none
+            .reopenClosedTab, .duplicateSelectedTab, .none, .openProperties, .openClassicProperties, .rename, .shareItem,
+            .createShortcut, .createFolderWithSelection, .calculateFolderSize, .flattenFolder, .none
         ], to: file, ioc: ioc)
         file.addItem(submenuItem("Compress", glyph: "Zip", [.compressIntoArchive, .compressIntoZip, .compressIntoSevenZip], ioc: ioc))
         file.addItem(submenuItem("Extract", glyph: "Zip", [

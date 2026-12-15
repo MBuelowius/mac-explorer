@@ -15,6 +15,10 @@ struct FileProperty: Sendable {
     var id: String?
     var displayFunctionName: String?
     var value: (any Sendable)?
+    // The properties window's Details page lists properties under their section; there a property can be edited.
+    var sectionResource: String?
+    var isReadOnly = true
+    var modified = false
 
     var name: String { (nameResource ?? "").getLocalizedResource() }
 
@@ -109,8 +113,100 @@ struct FileProperty: Sendable {
         .init(nameResource: "FileTags", id: "filetag")
     ]
 
+    // PropertiesInformation.json's Details page entries, in file order.
+    // macOS: entries that only the Windows property system fills (trademarks, frame count, protection type, DRM and
+    // series fields, word/line/paragraph counts, editing time, template, placeholder status) are left out, as no Mac
+    // metadata source reports them. Of the editable ones, only the Finder comment can be written on macOS (#22).
+    static let detailsPageProperties: [FileProperty] = {
+        func p(_ name: String, _ property: String?, _ section: String, display: String? = nil, id: String? = nil,
+               editable: Bool = false) -> FileProperty {
+            FileProperty(nameResource: name, property: property, id: id, displayFunctionName: display,
+                         sectionResource: section, isReadOnly: !editable)
+        }
+        return [
+            p("PropertyItemName", "System.ItemNameDisplay", "General"),
+            p("PropertyParsingPath", "System.ParsingPath", "General"),
+            p("PropertyItemTypeText", "System.ItemTypeText", "General"),
+            p("PropertyDateCreated", "System.DateCreated", "General"),
+            p("PropertyDateModified", "System.DateModified", "General"),
+            p("PropertyFileOwner", "System.FileOwner", "General"),
+            p("FileTags", "Files.Tags", "General", id: "filetag"),
+            p("PropertyRatingText", "System.RatingText", "Description"),
+            p("PropertyTitle", "System.Title", "Description"),
+            p("PropertySubject", "System.Subject", "Description"),
+            p("PropertyComment", "System.Comment", "Description", editable: true),
+            p("PropertyCopyright", "System.Copyright", "Description"),
+            p("PropertyLanguage", "System.Language", "Description"),
+            p("PropertyFileVersion", "System.FileVersion", "Description"),
+            p("PropertyFileDescription", "System.FileDescription", "Description"),
+            p("PropertyCompany", "System.Company", "Description"),
+            p("PropertyDuration", "System.Media.Duration", "PropertySectionMedia", display: "FormatDuration"),
+            p("PropertyDateReleased", "System.Media.DateReleased", "PropertySectionMedia"),
+            p("PropertyProducer", "System.Media.Producer", "PropertySectionMedia"),
+            p("PropertyPublisher", "System.Media.Publisher", "PropertySectionMedia"),
+            p("PropertyYear", "System.Media.Year", "PropertySectionMedia"),
+            p("PropertyChannelCount", "System.Audio.ChannelCount", "PropertySectionAudio"),
+            p("PropertyEncodingBitrate", "System.Audio.EncodingBitrate", "PropertySectionAudio", display: "FormatEncodingBitrate"),
+            p("PropertyFormat", "System.Audio.Format", "PropertySectionAudio"),
+            p("PropertySampleRate", "System.Audio.SampleRate", "PropertySectionAudio"),
+            p("Artist", "System.Music.DisplayArtist", "PropertySectionAudio"),
+            p("PropertyAlbumTitle", "System.Music.AlbumTitle", "PropertySectionAudio"),
+            p("ContributingArtist", "System.Music.Artist", "PropertySectionAudio"),
+            p("PropertyBeatsPerMinute", "System.Music.BeatsPerMinute", "PropertySectionAudio"),
+            p("PropertyComposer", "System.Music.Composer", "PropertySectionAudio"),
+            p("Conductor", "System.Music.Conductor", "PropertySectionAudio"),
+            p("PropertyGenre", "System.Music.Genre", "PropertySectionAudio"),
+            p("PropertyTrackNumber", "System.Music.TrackNumber", "PropertySectionAudio"),
+            p("PropertyBitDepth", "System.Image.BitDepth", "PropertySectionImage"),
+            p("PropertyDimensions", "System.Image.Dimensions", "PropertySectionImage"),
+            p("PropertyHorizontalSize", "System.Image.HorizontalSize", "PropertySectionImage"),
+            p("PropertyVerticalSize", "System.Image.VerticalSize", "PropertySectionImage"),
+            p("PropertyHorizontalResolution", "System.Image.HorizontalResolution", "PropertySectionImage", display: "RoundDouble"),
+            p("PropertyVerticalResolution", "System.Image.VerticalResolution", "PropertySectionImage", display: "RoundDouble"),
+            p("PropertyColorSpace", "System.Image.ColorSpace", "PropertySectionImage"),
+            p("PropertyLongitudeDecimal", "System.GPS.LongitudeDecimal", "PropertySectionImage"),
+            p("PropertyLatitudeDecimal", "System.GPS.LatitudeDecimal", "PropertySectionImage"),
+            p("PropertyAltitude", "System.GPS.Altitude", "PropertySectionImage"),
+            p("PropertyDateTaken", "System.Photo.DateTaken", "PropertySectionImage"),
+            p("PropertyCameraManufacturer", "System.Photo.CameraManufacturer", "PropertySectionImage"),
+            p("PropertyCameraModel", "System.Photo.CameraModel", "PropertySectionImage"),
+            p("PropertyExposureTime", "System.Photo.ExposureTime", "PropertySectionImage"),
+            p("PropertyFocalLength", "System.Photo.FocalLength", "PropertySectionImage", display: "UnitMM"),
+            p("PropertyAperture", "System.Photo.FNumber", "PropertySectionImage", display: "AddF"),
+            p("PropertyISO", "System.Photo.ISOSpeed", "PropertySectionImage", display: "AddISO"),
+            p("PropertyFrameRate", "System.Video.FrameRate", "PropertySectionVideo"),
+            p("PropertyEncodingBitrate", "System.Video.EncodingBitrate", "PropertySectionVideo", display: "FormatEncodingBitrate"),
+            p("Compression", "System.Video.Compression", "PropertySectionVideo"),
+            p("PropertyFrameWidth", "System.Video.FrameWidth", "PropertySectionVideo"),
+            p("PropertyFrameHeight", "System.Video.FrameHeight", "PropertySectionVideo"),
+            p("PropertyOrientation", "System.Video.Orientation", "PropertySectionVideo"),
+            p("PropertyContributor", "System.Document.Contributor", "Document"),
+            p("PropertyLastAuthor", "System.Document.LastAuthor", "Document"),
+            p("PropertyVersion", "System.Document.Version", "Document"),
+            p("PropertyPageCount", "System.Document.PageCount", "Document")
+        ]
+    }()
+
     // macOS: Windows property system keys -> Spotlight attributes.
     private static let spotlightAttributes: [String: String] = [
+        "System.ItemNameDisplay": "kMDItemDisplayName",
+        "Files.Tags": "kMDItemUserTags",
+        "System.FileDescription": "kMDItemDescription",
+        "System.Media.DateReleased": "kMDItemContentCreationDate",
+        "System.Media.Producer": "kMDItemProducer",
+        "System.Audio.ChannelCount": "kMDItemAudioChannelCount",
+        "System.Audio.Format": "kMDItemCodecs",
+        "System.Audio.SampleRate": "kMDItemAudioSampleRate",
+        "System.Music.DisplayArtist": "kMDItemAuthors",
+        "System.Music.BeatsPerMinute": "kMDItemTempo",
+        "System.Music.Conductor": "kMDItemConductor",
+        "System.Image.HorizontalSize": "kMDItemPixelWidth",
+        "System.Image.VerticalSize": "kMDItemPixelHeight",
+        "System.Video.Compression": "kMDItemCodecs",
+        "System.Video.Orientation": "kMDItemOrientation",
+        "System.Document.LastAuthor": "kMDItemEditors",
+        "System.Document.Version": "kMDItemVersion",
+        "System.Document.PageCount": "kMDItemNumberOfPages",
         "System.Image.BitDepth": "kMDItemBitsPerSample",
         "System.Image.HorizontalResolution": "kMDItemResolutionWidthDPI",
         "System.Image.VerticalResolution": "kMDItemResolutionHeightDPI",
@@ -146,7 +242,7 @@ struct FileProperty: Sendable {
     // macOS: Windows.Storage property retrieval -> URL resource values and Spotlight, with ImageIO and AVFoundation
     // read directly because Spotlight leaves unindexed volumes and folders (external disks, /tmp) without metadata.
     @concurrent
-    nonisolated static func retrieveAndInitializePropertiesAsync(_ path: String) async -> [FileProperty] {
+    nonisolated static func retrieveAndInitializePropertiesAsync(_ path: String, forPreviewPane: Bool = true) async -> [FileProperty] {
         let url = URL(fileURLWithPath: path)
         var values: [String: any Sendable] = ["System.ParsingPath": path]
         let resources = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .localizedTypeDescriptionKey, .fileSizeKey])
@@ -158,7 +254,11 @@ struct FileProperty: Sendable {
         let type = UTType(filenameExtension: url.pathExtension)
         if type?.conforms(to: .image) == true { values.merge(imageValues(url)) { $1 } }
         if type?.conforms(to: .audiovisualContent) == true { values.merge(await mediaValues(url)) { $1 } }
-        return previewPaneProperties.map { property in
+        values["System.FileOwner"] = try? FileManager.default.attributesOfItem(atPath: path)[.ownerAccountName] as? String
+        // Spotlight leaves unindexed volumes without these, and picks up a new comment only after it reindexes the file.
+        if let tags = try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames, !tags.isEmpty { values["Files.Tags"] = tags }
+        if let comment = finderComment(path) { values["System.Comment"] = comment }
+        return (forPreviewPane ? previewPaneProperties : detailsPageProperties).map { property in
             var property = property
             property.value = property.property.flatMap { values[$0] }
             return property
@@ -256,5 +356,33 @@ struct FileProperty: Sendable {
             }
         }
         return values
+    }
+
+    private static func finderComment(_ path: String) -> String? {
+        let name = "com.apple.metadata:kMDItemFinderComment"
+        let size = getxattr(path, name, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        guard data.withUnsafeMutableBytes({ getxattr(path, name, $0.baseAddress, size, 0, 0) }) == size else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? String
+    }
+
+    // macOS: IStorageItemExtraProperties.SavePropertiesAsync -> the Finder comment extended attribute, which Spotlight
+    // indexes as kMDItemFinderComment; no other Spotlight attribute can be written.
+    static func save(_ properties: [FileProperty], to paths: [String]) throws {
+        for property in properties where property.modified && property.property == "System.Comment" {
+            let comment = property.value as? String ?? ""
+            for path in paths {
+                if comment.isEmpty {
+                    removexattr(path, "com.apple.metadata:kMDItemFinderComment", 0)
+                    continue
+                }
+                let data = try PropertyListSerialization.data(fromPropertyList: comment, format: .binary, options: 0)
+                let result = data.withUnsafeBytes {
+                    setxattr(path, "com.apple.metadata:kMDItemFinderComment", $0.baseAddress, data.count, 0, 0)
+                }
+                if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM) }
+            }
+        }
     }
 }

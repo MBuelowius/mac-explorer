@@ -93,6 +93,8 @@ enum AppLifecycleHelper {
         ioc.register(NavigationHelpers.self, MacOSNavigationHelpers())
         ioc.register(IPreviewPopupService.self, PreviewPopupService())
         ioc.register(ShareItemHelpers.self, MacOSShareItemHelpers())
+        ioc.register(FilePropertiesHelpers.self, MacOSFilePropertiesHelpers())
+        ioc.register(IStorageSecurityService.self, StorageSecurityService())
         ioc.register(ToolbarCustomizationDialog.self, MacOSToolbarCustomizationDialog())
         return ioc
     }

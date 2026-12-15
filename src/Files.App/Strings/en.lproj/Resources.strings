@@ -1579,6 +1579,17 @@
 "MacOS.ConnectToServerDescription" = "Enter an SMB, AFP, or NFS server address.";
 "MacOS.Connect" = "Connect";
 "MacOS.ShowOpenTerminal" = "Show option to open folders in Terminal";
+"MacOS.Locked" = "Locked";
+"MacOS.ChooseCustomIcon" = "Choose a custom icon";
+"MacOS.ChooseCustomIconDescription" = "Pick an image, or an app, document or folder to use its icon. You can also drop an image on the icon.";
+"MacOS.SecurityFailedToChangePermissions" = "Unable to change the permissions.";
+"MacOS.SecurityGroupLabel" = "Group:";
+"MacOS.ReadWrite" = "Read & Write";
+"MacOS.ReadOnly" = "Read only";
+"MacOS.WriteOnly" = "Write only (Drop Box)";
+"MacOS.NoAccess" = "No Access";
+"MacOS.OpenClassicProperties" = "Open Finder info";
+"MacOS.OpenClassicPropertiesDescription" = "Open the Finder Get Info window";
 "MacOS.FullDiskAccessTitle" = "Full Disk Access";
 "MacOS.FullDiskAccessDescription" = "Refiles needs Full Disk Access to show the Trash and every folder on this Mac. Turn on Refiles in System Settings > Privacy & Security > Full Disk Access, then reopen Refiles.";
 "MacOS.FullDiskAccessGranted" = "Refiles can open the Trash and every folder on this Mac.";

@@ -35,6 +35,9 @@ public class ToolbarButton: NSButton {
         "IconLayout.Details": "list.bullet", "IconLayout.List": "list.dash", "IconLayout.Cards": "rectangle.grid.1x2",
         "IconLayout.Grid": "square.grid.2x2", "IconLayout.Columns": "rectangle.split.3x1",
         "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass",
+        "Properties.General": "doc.text", "Properties.Signatures": "signature", "Properties.Security": "lock.shield",
+        "Properties.Hashes": "number", "Properties.Shortcut": "arrow.up.forward.square", "Properties.Info": "list.bullet.rectangle",
+        "Properties.CustomizeFolder": "paintbrush",
         // Command and menu glyphs.
         "New.Window": "macwindow.badge.plus", "OpenFile": "arrow.up.right.square", "OpenWith": "arrow.up.forward.app",
         "OpenInTab": "plus.square.on.square", "OpenInWindow": "macwindow.badge.plus", "Folder": "folder",

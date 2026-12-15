@@ -224,6 +224,7 @@ final class CommandManager: ICommandManager {
             ActionCommand(.openLogFile, OpenLogFileAction()),
             ActionCommand(.openParentFolder, OpenParentFolderAction(ioc: ioc)),
             ActionCommand(.openProperties, OpenPropertiesAction(ioc: ioc)),
+            ActionCommand(.openClassicProperties, OpenClassicPropertiesAction(ioc: ioc)),
             ActionCommand(.openReleaseNotes, OpenReleaseNotesAction(ioc: ioc)),
             ActionCommand(.openRepoInIDE, OpenRepoInIDEAction(ioc: ioc)),
             ActionCommand(.openSettings, OpenSettingsAction(ioc: ioc)),
