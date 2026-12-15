@@ -34,7 +34,8 @@ public class ToolbarButton: NSButton {
         "SelectNone": "checklist.unchecked",
         "IconLayout.Details": "list.bullet", "IconLayout.List": "list.dash", "IconLayout.Cards": "rectangle.grid.1x2",
         "IconLayout.Grid": "square.grid.2x2", "IconLayout.Columns": "rectangle.split.3x1",
-        "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass"
+        "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass",
+        "PanelRight": "sidebar.right"
     ]
 
     public static func systemSymbolName(forThemedIcon key: String) -> String? {

@@ -252,6 +252,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
             item.submenu = Self.commandMenu(codes, title: title)
         }
         view.addItem(Self.commandMenuItem(.toggleFilterHeader))
+        view.addItem(Self.commandMenuItem(.toggleInfoPane))
         view.addItem(Self.commandMenuItem(.customizeToolbar))
 
         window.addItem(withTitle: "MacOS.Minimize".getLocalizedResource(), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
