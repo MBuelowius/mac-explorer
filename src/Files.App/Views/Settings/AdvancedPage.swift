@@ -44,6 +44,21 @@ final class AdvancedPage: NSView {
         fullDiskAccess.actionIconName = "arrow.up.forward.app"
         fullDiskAccess.onClick = { FullDiskAccessHelper.openSystemSettings() }
 
+        let enableNotifications = NSButton(title: "MacOS.EnableNotifications".getLocalizedResource(), target: nil, action: nil)
+        let operationNotifications = SettingsCard(
+            header: "MacOS.FileOperationNotifications".getLocalizedResource(),
+            description: "MacOS.FileOperationNotificationsDescription".getLocalizedResource(),
+            icon: SettingsIcon.symbol("bell"), content: enableNotifications)
+        b.onAction(enableNotifications) { [weak operationNotifications, weak enableNotifications] in
+            enableNotifications?.isEnabled = false
+            Task {
+                let allowed = await AppToastNotificationHelper.requestAuthorization()
+                operationNotifications?.descriptionText = (allowed ? "MacOS.NotificationsEnabled"
+                                                                    : "MacOS.NotificationsUnavailable").getLocalizedResource()
+                enableNotifications?.isEnabled = !allowed
+            }
+        }
+
         let showFlattenOptions = "ShowFlattenOptions".getLocalizedResource()
         let page = SettingsPageLayout.stack([
             SettingsPageLayout.title("Advanced".getLocalizedResource()),
@@ -53,6 +68,7 @@ final class AdvancedPage: NSView {
             openOnStartupInfoBar,
             openOnStartup,
             fullDiskAccess,
+            operationNotifications,
             SettingsPageLayout.section("ExperimentalFeatureFlags".getLocalizedResource()),
             SettingsCard(header: showFlattenOptions, description: "ShowFlattenOptionsDescription".getLocalizedResource(),
                          icon: SettingsIcon.symbol("square.stack.3d.down.right"),

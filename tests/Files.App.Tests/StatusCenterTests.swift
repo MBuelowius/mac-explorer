@@ -88,4 +88,12 @@ struct StatusCenterTests {
         try await run.value
         #expect(viewModel.statusCenterItems.map(\.itemKind) == [.canceled])
     }
+
+    @Test func notificationsRequireALongBackgroundOperationAndAResult() {
+        #expect(AppToastNotificationHelper.shouldNotify(.success, elapsed: .seconds(10), appIsActive: false))
+        #expect(AppToastNotificationHelper.shouldNotify(.failed, elapsed: .seconds(12), appIsActive: false))
+        #expect(!AppToastNotificationHelper.shouldNotify(.success, elapsed: .seconds(9), appIsActive: false))
+        #expect(!AppToastNotificationHelper.shouldNotify(.success, elapsed: .seconds(10), appIsActive: true))
+        #expect(!AppToastNotificationHelper.shouldNotify(.cancelled, elapsed: .seconds(20), appIsActive: false))
+    }
 }

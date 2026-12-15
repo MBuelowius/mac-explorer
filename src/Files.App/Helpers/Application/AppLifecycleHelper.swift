@@ -46,7 +46,10 @@ enum AppLifecycleHelper {
         })
         ioc.register(IStorageTrashBinService.self, trash)
         // The Dock tile belongs to the running app, not to a test host.
-        let statusCenter = StatusCenterViewModel(dockTile: ioc === Ioc.default ? NSApp?.dockTile : nil)
+        let statusCenter = StatusCenterViewModel(dockTile: ioc === Ioc.default ? NSApp?.dockTile : nil) { [weak ioc] result, elapsed in
+            guard ioc === Ioc.default else { return }
+            AppToastNotificationHelper.notifyFileOperation(result, elapsed: elapsed)
+        }
         ioc.register(StatusCenterViewModel.self, statusCenter)
         let filesystemHelpers = FilesystemHelpers(trash: trash, statusCenter: statusCenter, ioc: ioc)
         ioc.register(IFilesystemHelpers.self, filesystemHelpers)

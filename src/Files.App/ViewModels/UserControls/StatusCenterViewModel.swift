@@ -12,11 +12,17 @@ final class StatusCenterViewModel {
     private(set) var averageOperationProgressValue = 0
     private(set) var showProgressRing = false
     private let dockTile: NSDockTile?
+    private let operationCompleted: (ReturnResult, Duration) -> Void
     private var dockProgress: NSProgressIndicator?
 
     // The Dock tile is injected so tests leave the running app's tile alone.
-    init(dockTile: NSDockTile? = nil) {
+    init(dockTile: NSDockTile? = nil, operationCompleted: @escaping (ReturnResult, Duration) -> Void = { _, _ in }) {
         self.dockTile = dockTile
+        self.operationCompleted = operationCompleted
+    }
+
+    func notifyOperationCompletion(_ result: ReturnResult, elapsed: Duration) {
+        operationCompleted(result, elapsed)
     }
 
     var inProgressItemCount: Int { statusCenterItems.count(where: \.isInProgress) }

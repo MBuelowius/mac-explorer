@@ -198,6 +198,7 @@ extension StatusCenterHelper {
         _ addCard: (StatusCenterViewModel, ReturnResult, Int64, Int64, (() -> Void)?) -> StatusCenterItem,
         _ operation: @escaping @MainActor (StatusCenterItemProgressModel) async throws -> Void
     ) async throws -> ReturnResult {
+        let start = ContinuousClock.now
         var task: Task<Void, any Error>?
         let card = addCard(viewModel, .inProgress, 0, 0, { task?.cancel() })
         let progress = StatusCenterItemProgressModel(card.progressEventSource, status: .inProgress)
@@ -217,6 +218,7 @@ extension StatusCenterHelper {
         viewModel.removeItem(card)
         let totals = progress.current
         _ = addCard(viewModel, result, totals.itemsCount, totals.totalSize, nil)
+        viewModel.notifyOperationCompletion(result, elapsed: start.duration(to: .now))
         if let failure { throw failure }
         return result
     }
