@@ -161,16 +161,10 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         let warns = !editing.isFolder && commandsViewModel.folders.showFileExtensionWarning &&
             source.pathExtension.caseInsensitiveCompare(destination.pathExtension) != .orderedSame
         Task { [weak shell] in
-            if warns, let window = shell?.window {
-                let alert = NSAlert()
-                alert.messageText = "Rename".getLocalizedResource()
-                alert.informativeText = "RenameFileDialogText".getLocalizedResource()
-                alert.addButton(withTitle: "Cancel".getLocalizedResource())
-                alert.addButton(withTitle: "Rename".getLocalizedResource())
-                let response = await withCheckedContinuation { continuation in
-                    alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-                }
-                guard response == .alertSecondButtonReturn else { return }
+            if warns {
+                guard await DialogDisplayHelper.showDialogAsync(
+                    "Rename".getLocalizedResource(), "RenameFileDialogText".getLocalizedResource(),
+                    primaryText: "Yes".getLocalizedResource(), secondaryText: "No".getLocalizedResource()) else { return }
             }
             do {
                 try await FilesystemOperations.renameAsync(source.path, destination.lastPathComponent)
@@ -225,21 +219,15 @@ class BaseLayoutPage: NSView, IBaseLayoutPage, NSTextFieldDelegate {
         guard !operation.isEmpty, let target = dropTarget(folder), let shell = associatedInstance else { return false }
         let location = shell.shellViewModel.location
         let sources = dropSources(info)
+        let destinations = sources.map { target.appendingPathComponent($0.lastPathComponent).path }
+        let helpers = Ioc.default.getRequiredService(IFilesystemHelpers.self)
         Task { [weak shell] in
-            let errors = await Task.detached {
-                var errors: [NSError] = []
-                for source in sources {
-                    let destination = target.appendingPathComponent(source.lastPathComponent)
-                    do {
-                        if operation == .move { try FileManager.default.moveItem(at: source, to: destination) }
-                        else { try FileManager.default.copyItem(at: source, to: destination) }
-                    } catch { errors.append(error as NSError) }
-                }
-                return errors
-            }.value
-            guard let shell else { return }
-            if shell.shellViewModel.location == location { await shell.refreshClick() }
-            if let error = errors.first { shell.presentError(error) }
+            do {
+                if operation == .move { try await helpers.moveItemsAsync(sources.map(\.path), destinations, showDialog: false) }
+                else { try await helpers.copyItemsAsync(sources.map(\.path), destinations, showDialog: false) }
+            } catch { shell?.presentError(error) }
+            guard let shell, shell.shellViewModel.location == location else { return }
+            await shell.refreshClick()
         }
         return true
     }

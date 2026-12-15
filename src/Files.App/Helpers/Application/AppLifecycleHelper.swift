@@ -45,10 +45,11 @@ enum AppLifecycleHelper {
             return HomeFolder { await quickAccess.getPinnedFoldersAsync() }
         })
         ioc.register(IStorageTrashBinService.self, trash)
-        let filesystemHelpers = FilesystemHelpers(trash: trash)
+        let filesystemHelpers = FilesystemHelpers(trash: trash, ioc: ioc)
         ioc.register(IFilesystemHelpers.self, filesystemHelpers)
         ioc.register(UIFilesystemHelpers.self, filesystemHelpers)
         ioc.register(TransferHelpers.self, filesystemHelpers)
+        ioc.register(IDialogService.self, factory: { DialogService() })
         ioc.register(IWindowsRecentItemsService.self, factory: { WindowsRecentItemsService(settings: generalSettings, trash: trash) })
         ioc.register(RecycleBinLocationItem.self, factory: { RecycleBinLocationItem(trash: trash) })
         ioc.register(IRemovableDrivesService.self, removableDrives)

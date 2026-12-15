@@ -126,3 +126,68 @@ struct FilesystemOperationsTests {
         #expect(pasteboard.pasteboardItems?.isEmpty != false)
     }
 }
+
+@MainActor
+struct ConflictResolutionTests {
+    let root = FileManager.default.temporaryDirectory.appending(component: "mx-conflict-\(UUID().uuidString)").path
+
+    func path(_ name: String) -> String { (root as NSString).appendingPathComponent(name) }
+
+    func write(_ name: String, _ text: String) throws {
+        try FileManager.default.createDirectory(atPath: (path(name) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: URL(fileURLWithPath: path(name)))
+    }
+
+    func read(_ name: String) throws -> String { try String(contentsOfFile: path(name), encoding: .utf8) }
+
+    @Test func dialogChoicesMapToCollisionsInSourceOrder() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try write("a.txt", "new a")
+        try write("b.txt", "new b")
+        try write("c.txt", "new c")
+        try write("Target/a.txt", "old a")
+        try write("Target/b.txt", "old b")
+        let source = ["a.txt", "b.txt", "c.txt"].map(path)
+        let destination = ["a.txt", "b.txt", "c.txt"].map { path("Target/\($0)") }
+        let settings = GeneralSettingsService(sharingContext: UserSettingsService(directory: URL(fileURLWithPath: path("settings")), ioc: Ioc()).getSharingContext())
+        let (collisions, cancel, _) = await FilesystemHelpers.getCollisions(.copy, source, destination, forceDialog: false, settings: settings) { viewModel in
+            #expect(viewModel.fileSystemDialogMode.conflictsExist)
+            #expect(viewModel.items.count == 3)
+            let conflicts = viewModel.items.compactMap { $0 as? FileSystemDialogConflictItemViewModel }.filter(\.isConflict)
+            #expect(conflicts.map(\.sourcePath) == [path("a.txt"), path("b.txt")])
+            viewModel.aggregatedResolveOption = .replaceExisting
+            conflicts[1].conflictResolveOption = .skip
+            #expect(viewModel.aggregatedResolveOption == .none)
+            return .primary
+        }
+        #expect(!cancel)
+        #expect(collisions == [.replaceExisting, .skip, .none])
+
+        let written = try await FilesystemOperations.copyItemsAsync(source, destination, collisions)
+        #expect(written == [path("Target/a.txt"), path("Target/c.txt")])
+        #expect(try read("Target/a.txt") == "new a")
+        #expect(try read("Target/b.txt") == "old b")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: path("Target")).sorted() == ["a.txt", "b.txt", "c.txt"])
+    }
+
+    @Test func cancellingTheConflictDialogCancelsTheOperation() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try write("a.txt", "new")
+        try write("Target/a.txt", "old")
+        let settings = GeneralSettingsService(sharingContext: UserSettingsService(directory: URL(fileURLWithPath: path("settings")), ioc: Ioc()).getSharingContext())
+        let result = await FilesystemHelpers.getCollisions(.move, [path("a.txt")], [path("Target/a.txt")], forceDialog: false, settings: settings) { _ in .secondary }
+        #expect(result.cancelOperation)
+    }
+
+    @Test func replacingAFolderMergesIntoIt() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try write("Folder/new.txt", "new")
+        try write("Folder/same.txt", "replacement")
+        try write("Target/Folder/kept.txt", "kept")
+        try write("Target/Folder/same.txt", "old")
+        _ = try await FilesystemOperations.moveItemsAsync([path("Folder")], [path("Target/Folder")], [.replaceExisting])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: path("Target/Folder")).sorted() == ["kept.txt", "new.txt", "same.txt"])
+        #expect(try read("Target/Folder/same.txt") == "replacement")
+        #expect(!FileManager.default.fileExists(atPath: path("Folder")))
+    }
+}
