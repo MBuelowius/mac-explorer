@@ -3,7 +3,6 @@
 
 import AppKit
 import Combine
-import FilesAppControls
 
 @MainActor
 final class QuickAccessWidget: NSView {
@@ -26,7 +25,7 @@ final class QuickAccessWidget: NSView {
         let items = viewModel.items
         grid.update(count: items.count) { [weak viewModel] index in
             let item = items[index]
-            let card = WidgetContainerItem.Button(label: item.text, isCard: true)
+            let card = WidgetContainerItem.Button(label: item.text)
             card.toolTip = item.path
             card.invoke = {
                 if let path = item.path { viewModel?.navigateToPath(path, isFolder: true) }
@@ -36,9 +35,11 @@ final class QuickAccessWidget: NSView {
             }
             card.itemMenu = { viewModel?.buildItemContextMenu(item, isFolder: true, allowsTerminal: true) }
 
-            let image = WidgetContainerItem.imageView(item.thumbnail, size: 32)
+            // macOS: Finder icon-view proportions, a 40 pt NSWorkspace folder icon over a 12 pt label, instead of
+            // WinUI's 32 pt icon over 14 pt text on a card.
+            let image = WidgetContainerItem.imageView(item.thumbnail, size: 40)
             let title = NSTextField(labelWithString: item.text)
-            title.font = .systemFont(ofSize: 14)
+            title.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             title.alignment = .center
             title.lineBreakMode = .byTruncatingTail
             title.translatesAutoresizingMaskIntoConstraints = false
@@ -47,18 +48,24 @@ final class QuickAccessWidget: NSView {
             card.addSubview(title)
             NSLayoutConstraint.activate([
                 image.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-                image.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+                image.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
                 title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
                 title.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
-                title.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8)
+                title.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6)
             ])
             if item.isPinned {
-                let pin = ThemedIcon(style: "App.ThemedIcons.Actions.Pinned.12")
+                // macOS: the pin glyph -> an SF Symbol, always visible as upstream shows it; the pinned state is
+                // also in the item's accessibility help.
+                let pin = NSImageView(image: NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil) ?? NSImage())
+                pin.symbolConfiguration = .init(pointSize: 9, weight: .regular)
+                pin.contentTintColor = .secondaryLabelColor
+                pin.setAccessibilityElement(false)
                 card.addSubview(pin)
+                card.setAccessibilityHelp("Pinned".getLocalizedResource())
                 pin.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([
-                    pin.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-                    pin.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8)
+                    pin.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+                    pin.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -6)
                 ])
             }
             return card

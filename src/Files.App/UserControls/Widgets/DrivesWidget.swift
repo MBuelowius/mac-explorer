@@ -3,7 +3,6 @@
 
 import AppKit
 import Combine
-import FilesAppControls
 
 @MainActor
 final class DrivesWidget: NSView {
@@ -34,7 +33,7 @@ final class DrivesWidget: NSView {
     static func card(_ item: WidgetDriveCardItem, viewModel: BaseWidgetViewModel?,
                      menu: @escaping () -> NSMenu?, storageAction: (() -> Void)? = nil) -> NSView {
         let drive = item.drive
-        let card = WidgetContainerItem.Button(label: drive.text, isCard: true)
+        let card = WidgetContainerItem.Button(label: drive.text)
         card.toolTip = drive.text
         card.invoke = { [weak viewModel] in viewModel?.navigateToPath(drive.id, isFolder: true) }
         card.openInNewTab = { [weak viewModel] in viewModel?.navigateToPath(drive.id, isFolder: true, inNewTab: true) }
@@ -42,7 +41,8 @@ final class DrivesWidget: NSView {
 
         let image = WidgetContainerItem.imageView(item.thumbnail, size: 32)
         let title = NSTextField(labelWithString: drive.text)
-        title.font = .systemFont(ofSize: 14, weight: .medium)
+        // macOS: 13 and 11 pt, the AppKit text sizes, instead of WinUI's 14 and 12.
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
         title.setAccessibilityElement(false)
         card.addSubview(image)
@@ -57,18 +57,19 @@ final class DrivesWidget: NSView {
         ])
 
         if let space = drive.spaceText {
-            // macOS: WinUI ProgressBar -> a continuous StorageBar using the accent color throughout its range.
-            let bar = StorageBar()
-            bar.percentCaution = .infinity
-            bar.percentCritical = .infinity
-            bar.maximum = Double(drive.maxSpace)
-            bar.value = Double(drive.spaceUsed)
-            bar.valueBarHeight = 4
-            bar.trackBarHeight = 4
-            bar.separatesValueAndTrack = false
+            // macOS: WinUI ProgressBar -> a determinate NSProgressIndicator, which draws usage in the system accent
+            // colour on the system track as upstream's bar does in its theme brushes.
+            let bar = NSProgressIndicator()
+            bar.style = .bar
+            bar.isIndeterminate = false
+            bar.controlSize = .small
+            bar.minValue = 0
+            bar.maxValue = Double(drive.maxSpace)
+            bar.doubleValue = Double(drive.spaceUsed)
             bar.setAccessibilityLabel(drive.text)
             let details = NSTextField(labelWithString: space)
-            details.font = .systemFont(ofSize: 12)
+            details.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            details.textColor = .secondaryLabelColor
             details.lineBreakMode = .byTruncatingTail
             details.toolTip = space
             card.setAccessibilityHelp(space)
@@ -88,7 +89,7 @@ final class DrivesWidget: NSView {
         }
 
         if let storageAction {
-            let storage = WidgetContainerItem.Button.icon("App.ThemedIcons.Settings", label: "MacOS.OpenStorageSettings".getLocalizedResource())
+            let storage = WidgetContainerItem.Button.icon("gearshape", label: "MacOS.OpenStorageSettings".getLocalizedResource())
             storage.invoke = storageAction
             card.addSubview(storage)
             storage.translatesAutoresizingMaskIntoConstraints = false

@@ -40,14 +40,15 @@ final class FileTagsWidget: NSView {
             icon.iconColorType = .custom
             icon.color = container.color
             let name = NSTextField(labelWithString: container.name)
-            name.font = .systemFont(ofSize: 14, weight: .semibold)
+            // macOS: 13 pt, the AppKit text size, instead of WinUI's 14.
+            name.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
             name.lineBreakMode = .byTruncatingTail
             name.setAccessibilityElement(false)
             let header = NSStackView(views: [icon, name])
             header.spacing = 8
             title.fill(with: header, insets: .init(top: 0, left: 8, bottom: 0, right: 8))
 
-            let options = WidgetContainerItem.Button.icon("App.ThemedIcons.More", label: "MoreOptions".getLocalizedResource())
+            let options = WidgetContainerItem.Button.icon("ellipsis", label: "MoreOptions".getLocalizedResource())
             options.isHidden = container.tags.isEmpty
             options.invoke = { [weak options, weak viewModel] in
                 guard let options, let viewModel else { return }

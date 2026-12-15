@@ -17,8 +17,13 @@ final class Toolbar: NSView {
 
     init() {
         super.init(frame: .zero)
-        control.backgroundBrush = App.brush("App.Theme.Toolbar.BackgroundBrush")
-        control.borderBrush = App.brush("CardStrokeColorDefaultBrush")
+        // macOS: the command bar keeps its own row but drops upstream's card fill and stroke, which an AppKit window
+        // doesn't draw around a toolbar; a toolbar colour the user picked in Settings still fills it. The 32 pt small
+        // size replaces WinUI's 40 pt medium row height.
+        if !Ioc.default.getRequiredService(IAppearanceSettingsService.self).appThemeToolbarBackgroundColor.isEmpty {
+            control.backgroundBrush = App.brush("App.Theme.Toolbar.BackgroundBrush")
+        }
+        control.toolbarSize = .small
         fill(with: control)
         // macOS: WinUI Toolbar customization flyout -> a native context menu.
         menu = App.commandMenu([.customizeToolbar])

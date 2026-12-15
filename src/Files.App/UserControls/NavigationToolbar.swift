@@ -40,10 +40,12 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         labels.spacing = 4
         for button in [sidebarButton, back, more, forward, up, refresh, shelf] {
             button.showsLabel = false
-            // AddressToolbarButtonStyle 36x32; the navigation glyphs are FontSize 14, the shelf ThemedIcon 16.
-            button.iconSize = button === shelf ? 16 : 14
+            // AddressToolbarButtonStyle 36x32 with 14 pt glyphs. macOS: 36x36 with 15 pt SF Symbols, Finder's toolbar
+            // button metrics on macOS 26.
+            button.iconSize = 15
+            button.cornerRadius = 18
             button.widthAnchor.constraint(equalToConstant: 36).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
         }
         for view in [left, omnibar, labels] {
             content.addSubview(view)
@@ -61,7 +63,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
             omnibarAlignment,
             omnibar.trailingAnchor.constraint(equalTo: labels.leadingAnchor, constant: -4),
             omnibar.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            omnibar.heightAnchor.constraint(equalToConstant: 38),
+            omnibar.heightAnchor.constraint(equalToConstant: omnibar.intrinsicContentSize.height),
             labels.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
             labels.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])

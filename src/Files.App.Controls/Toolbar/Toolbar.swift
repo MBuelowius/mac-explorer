@@ -55,13 +55,16 @@ public final class Toolbar: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let appearance = effectiveAppearance
         // Upstream's toolbar is a flat card: App.Theme.Toolbar.BackgroundBrush inside a 1 px CardStroke, radius 8.
-        backgroundBrush?.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        (borderBrush ?? appearance.filesColor(0x0F000000, 0x19000000, contrast: .labelColor)).setStroke()
-        let stroke = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        stroke.stroke()
+        // macOS: the card is drawn only for brushes a caller sets, so by default the row sits on the window surface
+        // as an AppKit toolbar does.
+        if let backgroundBrush {
+            backgroundBrush.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
+        guard let borderBrush else { return }
+        borderBrush.setStroke()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8).stroke()
     }
 
     private func reloadItems() {
@@ -91,6 +94,8 @@ public final class Toolbar: NSView {
     private func configure(_ button: ToolbarButton, for item: ToolbarItem) {
         button.minimumSize = toolbarSize.buttonSize
         button.iconSize = item.iconSize
+        // macOS: 13 pt labels, the AppKit toolbar and control text size, instead of WinUI's 14.
+        button.font = .systemFont(ofSize: NSFont.systemFontSize)
         button.showsLabel = item.showsLabel ?? (labelMode != .iconsOnly || item.themedIcon == nil)
         if labelMode == .labelsOnly { button.themedIcon = nil }
         button.isEnabled = item.isEnabled
@@ -195,8 +200,7 @@ public final class Toolbar: NSView {
             }
         }
         overflow.frame = NSRect(
-            x: overflowX, y: (bounds.height - min(height, 32)) / 2,
-            width: max(0, right - overflowX), height: min(height, 32)
+            x: overflowX, y: (bounds.height - itemHeight) / 2, width: max(0, right - overflowX), height: itemHeight
         )
         overflowSeparator.frame = NSRect(
             x: max(padding, overflowX - separatorWidth - spacing), y: (bounds.height - itemHeight) / 2,
@@ -237,7 +241,11 @@ public final class Toolbar: NSView {
         entry.isEnabled = item.isEnabled && (item.command != nil || !item.subItems.isEmpty || item.itemType == .toggleButton || item.itemType == .radioButton)
         entry.state = item.isIndeterminate ? .mixed : (item.isChecked ? .on : .off)
         entry.toolTip = item.keyboardAcceleratorTextOverride
-        if let key = item.themedIcon, labelMode != .labelsOnly {
+        // macOS: overflow and flyout menus show the same SF Symbols as the buttons, as AppKit menus do.
+        if let key = item.themedIcon, labelMode != .labelsOnly,
+           let symbol = ToolbarButton.systemSymbolName(forThemedIcon: key) {
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        } else if let key = item.themedIcon, labelMode != .labelsOnly {
             let icon = ThemedIcon(style: key)
             icon.appearance = effectiveAppearance
             icon.iconSize = item.iconSize

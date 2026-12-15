@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import FilesAppControls
 import Testing
 
@@ -38,4 +39,13 @@ import Testing
             #expect(geometry?.path.isEmpty == false, Comment(rawValue: "\(key) path \(index)"))
         }
     }
+}
+
+// A misspelt symbol would only show up as a blank toolbar button.
+@Test @MainActor func toolbarSystemSymbolsExistAndReplaceKnownThemedIcons() {
+    for (key, symbol) in ToolbarButton.systemSymbolNames {
+        #expect(ThemedIconStyle.named(key) != nil, Comment(rawValue: key))
+        #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, Comment(rawValue: symbol))
+    }
+    #expect(ToolbarButton.systemSymbolName(forThemedIcon: "App.ThemedIcons.Cut") == "scissors")
 }

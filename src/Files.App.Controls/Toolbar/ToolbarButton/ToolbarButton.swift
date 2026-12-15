@@ -17,7 +17,29 @@ public class ToolbarButton: NSButton {
     public var iconImage: NSImage? { didSet { updateContents() } }
     public var iconSize: CGFloat = 16 { didSet { iconView.iconSize = iconSize; updateContents() } }
     public var showsLabel = true { didSet { updateContents() } }
+    /// Tints the symbol with the accent colour without the checked fill, as the Omnibar's active mode does.
+    public var isAccented = false { didSet { needsDisplay = true } }
     public var click: (() -> Void)?
+
+    // macOS: Fluent ThemedIcon glyphs -> the SF Symbols AppKit toolbars use, where a symbol carries the same meaning.
+    // Keys missing here keep upstream's ThemedIcon.
+    public static let systemSymbolNames: [String: String] = [
+        "NavBack": "chevron.backward", "NavForward": "chevron.forward", "NavUp": "arrow.up", "Refresh": "arrow.clockwise",
+        "PanelLeft": "sidebar.left", "Shelf": "tray.2", "More": "ellipsis",
+        "New.Item": "plus.circle", "New.Folder": "folder.badge.plus", "New.File": "doc.badge.plus",
+        "Cut": "scissors", "Copy": "doc.on.doc", "Paste": "doc.on.clipboard", "Rename": "pencil",
+        "Share": "square.and.arrow.up", "Delete": "trash", "Properties": "info.circle",
+        "Filter": "line.3.horizontal.decrease", "Sorting": "arrow.up.arrow.down", "Grouping": "rectangle.3.group",
+        "SelectMode": "checkmark.circle", "SelectAll": "checklist.checked", "SelectInvert": "checklist",
+        "SelectNone": "checklist.unchecked",
+        "IconLayout.Details": "list.bullet", "IconLayout.List": "list.dash", "IconLayout.Cards": "rectangle.grid.1x2",
+        "IconLayout.Grid": "square.grid.2x2", "IconLayout.Columns": "rectangle.split.3x1",
+        "Omnibar.Path": "folder", "Omnibar.Commands": "command", "Omnibar.Search": "magnifyingglass"
+    ]
+
+    public static func systemSymbolName(forThemedIcon key: String) -> String? {
+        systemSymbolNames[key.hasPrefix("App.ThemedIcons.") ? String(key.dropFirst("App.ThemedIcons.".count)) : key]
+    }
 
     override public var isEnabled: Bool {
         didSet {
@@ -44,7 +66,7 @@ public class ToolbarButton: NSButton {
     var contentInsets = NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4) {
         didSet { invalidateIntrinsicContentSize(); needsLayout = true }
     }
-    var cornerRadius: CGFloat = 4
+    public var cornerRadius: CGFloat = 4
     var leadingCornerRadius: CGFloat?
     var isToggleStyle = false
     var symbolName: String? { didSet { updateContents() } }
@@ -57,6 +79,7 @@ public class ToolbarButton: NSButton {
     private var tracking: NSTrackingArea?
     private var pointerOver = false { didSet { needsDisplay = true } }
     private var textFrame = NSRect.zero
+    private var usesMappedSymbol = false
 
     public init(label: String = "", themedIcon: String? = nil) {
         super.init(frame: .zero)
@@ -91,6 +114,7 @@ public class ToolbarButton: NSButton {
     }
     private var contentWidth: CGFloat {
         if let content { return max(0, content.fittingSize.width, content.frame.width) }
+        if usesMappedSymbol, let image = symbolView.image { return max(iconSize, ceil(image.size.width)) }
         return max(themedIcon == nil && iconImage == nil ? 0 : iconSize, symbolName == nil ? 0 : symbolPointSize)
     }
     private var trailingWidth: CGFloat { trailingSymbolName == nil ? 0 : 8 }
@@ -149,7 +173,8 @@ public class ToolbarButton: NSButton {
             NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
         }
         iconView.frame = frame(width: fullContentWidth, height: iconSize)
-        symbolView.frame = frame(width: fullContentWidth, height: iconImage == nil ? symbolPointSize : iconSize)
+        let symbolHeight = usesMappedSymbol ? max(iconSize, symbolView.image?.size.height ?? 0) : iconImage == nil ? symbolPointSize : iconSize
+        symbolView.frame = frame(width: fullContentWidth, height: symbolHeight)
         if let content {
             content.frame = frame(width: fullContentWidth, height: max(16, content.fittingSize.height))
         }
@@ -160,13 +185,19 @@ public class ToolbarButton: NSButton {
     }
 
     private func updateContents() {
-        iconView.isHidden = themedIcon == nil || iconImage != nil || content != nil
-        symbolView.isHidden = (symbolName == nil && iconImage == nil) || content != nil
+        let mapped = iconImage == nil && symbolName == nil
+            ? themedIcon.flatMap(Self.systemSymbolName(forThemedIcon:)).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            : nil
+        usesMappedSymbol = mapped != nil
+        symbolView.image = iconImage
+            ?? mapped?.withSymbolConfiguration(.init(pointSize: iconSize, weight: .regular))
+            ?? symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        symbolView.symbolConfiguration = usesMappedSymbol ? nil : .init(pointSize: symbolPointSize, weight: .regular)
+        iconView.isHidden = themedIcon == nil || symbolView.image != nil || content != nil
+        symbolView.isHidden = symbolView.image == nil || content != nil
         trailingSymbolView.isHidden = trailingSymbolName == nil
         // macOS: a checked toolbar toggle shows its icon filled in the accent colour, as the Omnibar's active mode does.
         if isToggleStyle { iconView.isFilled = state != .off }
-        symbolView.image = iconImage ?? symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-        symbolView.symbolConfiguration = .init(pointSize: symbolPointSize, weight: .regular)
         trailingSymbolView.image = trailingSymbolName.flatMap {
             NSImage(systemSymbolName: $0, accessibilityDescription: nil)
         }
@@ -202,28 +233,28 @@ public class ToolbarButton: NSButton {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let appearance = effectiveAppearance
         let checked = isToggleStyle && state != .off
         let pressed = isEnabled && isHighlighted
         let hovered = isEnabled && pointerOver
         // macOS: WinUI's hover border and the checked state's double accent border -> a flat fill, as AppKit toolbar
-        // buttons draw; the accent foreground and filled icon carry the checked state.
+        // buttons draw; the accent foreground and filled icon carry the checked state. WinUI's hex brushes -> system
+        // fills and label colours, which follow Increase Contrast on their own.
         if hovered || pressed || checked {
-            // A checked button rests on a neutral fill: the pointer-over brush is the accent under Increase Contrast.
-            let checkedFill = appearance.filesColor(0x09000000, 0x0FFFFFFF, contrast: .separatorColor)
-            (pressed ? appearance.filesPressed : checked ? checkedFill : appearance.filesPointerOver).setFill()
+            (pressed ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
             buttonPath(in: bounds).fill()
         }
 
-        let foreground = if !isEnabled {
-            appearance.filesColor(0x5C000000, 0x5DFFFFFF, contrast: .disabledControlTextColor)
-        } else if checked {
-            NSColor.controlAccentColor
+        let foreground: NSColor = if !isEnabled {
+            .tertiaryLabelColor
+        } else if checked || isAccented {
+            .controlAccentColor
         } else if pressed {
-            appearance.filesColor(0x9E000000, 0xC5FFFFFF, contrast: .labelColor)
+            .secondaryLabelColor
         } else {
-            appearance.filesColor(0xE4000000, 0xFFFFFFFF, contrast: .labelColor)
+            .labelColor
         }
+        // macOS: SF Symbols draw hierarchically in the state's foreground, as AppKit toolbar items do.
+        if usesMappedSymbol { symbolView.symbolConfiguration = .init(hierarchicalColor: foreground) }
         symbolView.contentTintColor = foreground
         trailingSymbolView.contentTintColor = foreground
         guard !visibleTitle.isEmpty, textFrame.width > 0 else { return }
