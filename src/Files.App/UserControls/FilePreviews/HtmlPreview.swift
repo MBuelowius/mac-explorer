@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import Network
 import WebKit
 
 // macOS: WebView2 serving the item's folder from a virtual host -> WKWebView reading the folder, scripts off.
@@ -15,6 +16,8 @@ final class HtmlPreview: NSView, WKNavigationDelegate {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
+        // Content rules stop resource loads but not preconnects; a dead proxy refuses every connection the page could open.
+        configuration.websiteDataStore.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: 9))]
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
         webView.navigationDelegate = self
