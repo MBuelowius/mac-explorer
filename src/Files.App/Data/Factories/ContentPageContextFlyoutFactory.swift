@@ -17,11 +17,22 @@ enum ContentPageContextFlyoutFactory {
             if settings.showOpenInNewPane { open += [.openInNewPane, .openInOtherPane] }
             var other: [CommandCodes] = [.downloadNow, .removeDownload, .pinFolderToSidebar, .unpinFolderFromSidebar, .launchPreviewPopup, .openProperties]
             if settings.showOpenTerminal { other.insert(.openTerminal, at: 0) }
-            var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection, .copyItemPath, .rename, .shareItem, .deleteItem]
-            if settings.showCreateFolderWithSelection { edit.insert(.createFolderWithSelection, at: 4) }
-            if extended { edit += [.copyItemPathWithQuotes, .deleteItemPermanently] }
-            let tags: ContextMenuFlyoutItemViewModel = .submenu("EditTags".getLocalizedResource(), [.fileTags, .separator] + entries([.removeTags]), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.TagEdit"))
-            return entries(open) + [.separator] + entries(edit) + [.separator] + entries(other) + [.separator, tags]
+            var edit: [CommandCodes] = [.cutItem, .copyItem, .pasteItemToSelection]
+            if settings.showCopyPath { edit.append(.copyItemPath) }
+            if settings.showCreateFolderWithSelection { edit.append(.createFolderWithSelection) }
+            if settings.showCreateShortcut { edit.append(.createShortcut) }
+            edit += [.rename, .shareItem, .deleteItem]
+            if extended { edit += (settings.showCopyPath ? [.copyItemPathWithQuotes] : []) + [.deleteItemPermanently] }
+            // The helper drops commands that cannot run and then empty submenus, which matches upstream's CanCompress/CanDecompress.
+            let zip = RichGlyph(themedIconStyle: "App.ThemedIcons.Zip")
+            let archives: [ContextMenuFlyoutItemViewModel] = settings.showCompressionOptions ? [
+                .submenu("Compress".getLocalizedResource(), entries([.compressIntoArchive, .compressIntoZip, .compressIntoSevenZip]), glyph: zip),
+                .submenu("Extract".getLocalizedResource(), entries([.decompressArchive, .decompressArchiveHereSmart, .decompressArchiveHere,
+                                                                    .decompressArchiveToChildFolder]), glyph: zip)
+            ] : []
+            let tags: [ContextMenuFlyoutItemViewModel] = settings.showEditTagsMenu ? [.separator, .submenu("EditTags".getLocalizedResource(),
+                [.fileTags, .separator] + entries([.removeTags]), glyph: RichGlyph(themedIconStyle: "App.ThemedIcons.TagEdit"))] : []
+            return entries(open) + [.separator] + entries(edit) + [.separator] + archives + entries(other) + tags
         }
 
         let layouts: [CommandCodes] = [.layoutDetails, .layoutList, .layoutCards, .layoutGrid, .layoutColumns, .layoutAdaptive]

@@ -159,7 +159,12 @@ class BaseShellPage: NSView, IShellPage {
            let parent = URL(fileURLWithPath: directory).navigationParent {
             navigateToPath(parent.path)
         } else {
+            let previous = workingDirectory
             shellViewModel.upClick()
+            if let previous, Ioc.default.getRequiredService(IFoldersSettingsService.self).scrollToPreviousFolderWhenNavigatingUp {
+                // The listing enumerates the real path, so /tmp items are /private/tmp. Selecting scrolls the item into view.
+                Task { await selectItem(URL(fileURLWithPath: previous).realPath) }
+            }
         }
     }
 
