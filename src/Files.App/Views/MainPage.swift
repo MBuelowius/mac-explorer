@@ -71,7 +71,6 @@ final class MainPage: NSView, NSMenuDelegate {
         NSLayoutConstraint.activate([
             backgroundImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
             backgroundImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            backgroundImageView.topAnchor.constraint(equalTo: topAnchor),
             backgroundImageView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
         updateBackgroundImage()
@@ -123,6 +122,7 @@ final class MainPage: NSView, NSMenuDelegate {
         self.toolbarSpacing = toolbarSpacing
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: innerContent.topAnchor), toolbarHeight, toolbarSpacing,
+            backgroundImageView.topAnchor.constraint(equalTo: infoPaneSplitView.topAnchor),
             infoPaneSplitView.bottomAnchor.constraint(equalTo: innerContent.bottomAnchor, constant: -8),
             pageContent.widthAnchor.constraint(greaterThanOrEqualToConstant: 208),
             pageContent.heightAnchor.constraint(greaterThanOrEqualToConstant: 100)
