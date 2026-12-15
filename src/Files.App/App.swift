@@ -41,6 +41,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         if let window = NSApp.mainWindow ?? mainWindows.values.first { FullDiskAccessHelper.requestIfNeeded(in: window) }
     }
 
+    // macOS: upstream redirects a second instance's launch arguments to the running one when OpenTabInExistingInstance is
+    // on -> Launch Services hands a folder opened from Finder's Open With, the Dock or `open -a` to this delegate, which
+    // opens it as a tab of the front window or, with the option off, in a window of its own.
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        let tabs = Ioc.default.getRequiredService(IGeneralSettingsService.self).openTabInExistingInstance
+            ? Ioc.default.getRequiredService(IMultitaskingContext.self).control : nil
+        for url in urls where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            if let tabs { Task { _ = await tabs.addNewTab(url.path, select: true) } } else { newWindow(path: url.path) }
+        }
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

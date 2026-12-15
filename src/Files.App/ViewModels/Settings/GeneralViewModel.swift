@@ -135,6 +135,11 @@ final class GeneralViewModel {
         set { settings.showCreateShortcut = newValue }
     }
 
+    var openTabInExistingInstance: Bool {
+        get { settings.openTabInExistingInstance }
+        set { settings.openTabInExistingInstance = newValue }
+    }
+
     var alwaysOpenDualPaneInNewTab: Bool {
         get { settings.alwaysOpenDualPaneInNewTab }
         set { settings.alwaysOpenDualPaneInNewTab = newValue }

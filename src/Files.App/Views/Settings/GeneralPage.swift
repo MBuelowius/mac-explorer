@@ -33,9 +33,10 @@ final class GeneralPage: NSView, NSPopoverDelegate {
                 "SettingsOnStartupContinueWhereYouLeftOff/Content".getLocalizedResource(),
                 "SettingsOnStartupOpenASpecificPage/Content".getLocalizedResource()
             ], index: \.selectedStartupSettingIndex, label: "StartupSettings".getLocalizedResource()),
-            // macOS: OpenTabInExistingInstance is left out (#19): Launch Services always hands an open request
-            // to the running instance, so there is no second instance to choose between.
-            itemsHeader: startupPages()
+            itemsHeader: startupPages(),
+            // macOS: Launch Services never starts a second instance, so the choice is a new tab or a new window for a
+            // folder another app opens. The upstream string names Files and instances, hence MacOS.OpenTabInExistingInstance.
+            items: [toggleCard("MacOS.OpenTabInExistingInstance", \.openTabInExistingInstance)]
         )
         b.observe { [weak startup] in startup?.isItemsHeaderVisible = vm.openASpecificPageOnStartup }
 
