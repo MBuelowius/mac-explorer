@@ -1586,3 +1586,5 @@
 "MacOS.ReadOnly" = "Read only";
 "MacOS.WriteOnly" = "Write only (Drop Box)";
 "MacOS.NoAccess" = "No Access";
+"MacOS.OpenClassicProperties" = "Open Finder info";
+"MacOS.OpenClassicPropertiesDescription" = "Open the Finder Get Info window";

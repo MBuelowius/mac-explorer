@@ -4,6 +4,7 @@
 import AppKit
 import Combine
 import FilesShared
+import FilesStorage
 
 @MainActor
 class BaseWidgetViewModel: NSObject, IWidgetViewModel {
@@ -157,22 +158,19 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
     }
 
     private func showProperties(_ url: URL) {
-        guard let window = shell?.window else { return }
-        do {
-            // macOS: the Files properties window -> a native sheet with filesystem metadata.
-            let values = try url.resourceValues(forKeys: [.localizedNameKey, .localizedTypeDescriptionKey, .fileSizeKey])
-            let alert = NSAlert()
-            alert.messageText = values.localizedName ?? url.lastPathComponent
-            alert.icon = NSWorkspace.shared.icon(forFile: url.path)
-            var details = [url.path]
-            if let type = values.localizedTypeDescription { details.append(type) }
-            if !url.hasDirectoryPath, let size = values.fileSize {
-                details.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        guard let shell, let helpers = Ioc.default.getService(FilePropertiesHelpers.self) else { return }
+        Task {
+            if let drive = Ioc.default.getRequiredService(DrivesViewModel.self).drives.first(where: { $0.id == url.path }) {
+                helpers.openPropertiesWindow(drive, shell, defaultPage: .general)
+                return
             }
-            alert.informativeText = details.joined(separator: "\n")
-            alert.addButton(withTitle: "OK".getLocalizedResource())
-            alert.beginSheetModal(for: window)
-        } catch { showError(error) }
+            let item: ListedItem? = switch try? await MacOSStorable.tryParse(url) {
+            case let folder as MacOSFolder: MacOSStorageEnumerator.getFolder(folder)
+            case let file as MacOSFile: MacOSStorageEnumerator.getFile(file)
+            default: nil
+            }
+            if let item { helpers.openPropertiesWindow(item, shell, defaultPage: .general) }
+        }
     }
 
     func showError(_ error: Error) {
