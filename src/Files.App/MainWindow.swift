@@ -62,6 +62,8 @@ final class MainWindow: NSWindow {
            mainPage.selectNumberedTab(number) {
             return true
         }
+        // Ctrl+Space toggles media playback in the info pane, as upstream's shell page handles it before the list.
+        if modifiers == .control, event.charactersIgnoringModifiers == " ", mainPage.toggleMediaPlayback() { return true }
         return executeHotKey(event)
     }
 

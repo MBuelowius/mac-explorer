@@ -256,6 +256,7 @@ final class ShellViewModel {
                 try Task.checkCancellation()
                 guard let self else { return }
                 self.folder = folder.map(UniversalStorageEnumerator.addFolderAsync)
+                self.propertyChanged.send("folder")
                 self.entries = entries
                 self.startWatcher()
                 self.applyFilesAndFoldersChanges()
