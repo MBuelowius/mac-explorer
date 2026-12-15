@@ -17,6 +17,7 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
     override init(history: NavigationHistory<ShellViewModel.Location>, layouts: [String: LayoutTypes] = [:]) {
         super.init(history: history, layouts: layouts)
         wantsLayer = true
+        // macOS: concentric with the window's 16 pt corner at the pane's 8 pt inset.
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
 
@@ -59,14 +60,16 @@ final class ModernShellPage: BaseShellPage, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // macOS: translucent file-area brush over Mica -> the brush composited over an opaque window background.
-        App.brush("SolidBackgroundFillColorBaseBrush").setFill()
-        bounds.fill()
-        App.brush("App.Theme.FileArea.BackgroundBrush").setFill()
+        // macOS: translucent file-area brush over Mica -> the native content background with a hairline separator, as
+        // AppKit draws around inset content; the accent stroke still marks the active pane in dual-pane mode.
+        NSColor.controlBackgroundColor.setFill()
         bounds.fill()
         let active = owner?.isMultiPaneActive == true && owner?.activePane === self
-        App.brush(active ? "App.Theme.FillColorAttentionBrush" : "CardStrokeColorDefaultBrush").setStroke()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8).stroke()
+        let width = active ? 1 : 1 / (window?.backingScaleFactor ?? 1)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: width / 2, dy: width / 2), xRadius: 8, yRadius: 8)
+        path.lineWidth = width
+        (active ? NSColor.controlAccentColor : .separatorColor).setStroke()
+        path.stroke()
     }
 
     override func viewDidChangeEffectiveAppearance() {

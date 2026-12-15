@@ -1,19 +1,22 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
-import Foundation
+import AppKit
 
 enum LayoutSizeKindHelper {
-    static func getDetailsViewRowHeight(_ size: DetailsViewSizeKind) -> CGFloat {
-        [28, 36, 40, 44, 48][size.rawValue - 1]
+    // macOS: upstream's 24–48 pt WinUI rows -> AppKit's 24 pt table row for the default Small size, with Compact at
+    // Finder's 20 pt list row. A small or large Appearance > Sidebar icon size moves the whole scale one step.
+    private static let rowHeights: [CGFloat] = [18, 20, 24, 28, 32, 40, 48]
+
+    // The Sidebar icon size AppKit applies to tables with the default row size style. Read directly: that style
+    // would also restyle each cell's text field to 11 or 15 pt.
+    static var userRowSizeStyle: NSTableView.RowSizeStyle {
+        NSTableView.RowSizeStyle(rawValue: UserDefaults.standard.integer(forKey: "NSTableViewDefaultSizeMode")) ?? .medium
     }
 
-    static func getListViewRowHeight(_ size: ListViewSizeKind) -> CGFloat {
-        [24, 32, 36, 40, 44][size.rawValue - 1]
-    }
-
-    static func getColumnsViewRowHeight(_ size: ColumnsViewSizeKind) -> CGFloat {
-        [24, 32, 36, 40, 44][size.rawValue - 1]
+    static func rowHeight(_ size: Int, style: NSTableView.RowSizeStyle = userRowSizeStyle) -> CGFloat {
+        let step = style == .small ? -1 : style == .large ? 1 : 0
+        return rowHeights[size + step]
     }
 
     static func getGridViewItemWidth(_ size: GridViewSizeKind) -> CGFloat {

@@ -23,31 +23,33 @@ final class StatusBar: NSView {
         infoTextPanel.alignment = .centerY
         infoTextPanel.spacing = 8
         infoTextPanel.detachesHiddenViews = true
+        // macOS: WinUI's 14 pt status text -> Finder's 11 pt secondary status bar text.
         for field in [directoryItemCount, selectedItemsCountString, itemSize] {
-            field.font = .systemFont(ofSize: 14)
-            field.textColor = App.brush("TextFillColorSecondaryBrush")
+            field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            field.textColor = .secondaryLabelColor
             field.lineBreakMode = .byTruncatingTail
         }
         // macOS: WinUI Rectangle separators -> AppKit hairline boxes.
         for divider in [selectedItemsCountDivider, itemSizeDivider] {
             divider.boxType = .custom
             divider.borderWidth = 0
-            divider.fillColor = App.brush("DividerStrokeColorDefaultBrush")
+            divider.fillColor = .separatorColor
             divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-            divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+            divider.heightAnchor.constraint(equalToConstant: 12).isActive = true
         }
 
         let topDivider = NSBox()
         topDivider.boxType = .custom
         topDivider.borderWidth = 0
-        topDivider.fillColor = App.brush("DividerStrokeColorDefaultBrush")
+        topDivider.fillColor = .separatorColor
         addSubview(topDivider)
         addSubview(infoTextPanel)
         topDivider.translatesAutoresizingMaskIntoConstraints = false
         infoTextPanel.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
+            // macOS: Finder's 28 pt status bar in place of WinUI's 32 pt.
+            heightAnchor.constraint(equalToConstant: 28),
             topDivider.topAnchor.constraint(equalTo: topAnchor),
             topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: trailingAnchor),

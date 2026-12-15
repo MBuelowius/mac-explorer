@@ -82,11 +82,26 @@ struct LayoutTests {
         #expect(BaseLayoutPage.pasteboardWriter(for: nil) == nil)
     }
 
-    @Test func gridTileHugsItsIconAndSizesMatchUpstreamMargins() {
-        let large = GridLayoutPage.gridItemMetrics(itemWidth: 220, iconSize: 128)
-        #expect(large.icon == 128 && large.box == 152 && large.height == 220)
-        let small = GridLayoutPage.gridItemMetrics(itemWidth: 80, iconSize: 96)
-        #expect(small.icon == 56 && small.box == 80 && small.height == 148)
+    @Test func gridTileUsesFinderIconViewSpacing() {
+        func metrics(_ size: GridViewSizeKind, icon: CGFloat, available: CGFloat = 1000) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+            GridLayoutPage.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(size), iconSize: icon, available: available)
+        }
+        #expect(metrics(.small, icon: 96).icon == 56)
+        let large = metrics(.large, icon: 128)
+        #expect(large.icon == 128 && large.box == 136 && large.width == 220 && large.height == 186)
+        #expect(metrics(.extraLarge, icon: 256).icon == 256)
+        #expect(Set([GridViewSizeKind.five, .six, .seven, .large].map { metrics($0, icon: 128).width }).count == 4)
+        #expect(metrics(.large, icon: 128, available: 100).icon == 56)
+        #expect(metrics(.large, icon: 128, available: 1).icon == 16)
+    }
+
+    @MainActor
+    @Test func rowHeightsFollowSizeSettingAndRowSizeStyle() {
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.compact.rawValue, style: .medium) == 20)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.small.rawValue, style: .medium) == 24)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.extraLarge.rawValue, style: .medium) == 40)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.compact.rawValue, style: .small) == 18)
+        #expect(LayoutSizeKindHelper.rowHeight(DetailsViewSizeKind.extraLarge.rawValue, style: .large) == 48)
     }
 
     @Test func iconsBelowUpstreamThumbnailSizeSkipThumbnails() {

@@ -73,11 +73,14 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         }
     }
 
-    // macOS: WinUI LocalRegularItemContainerStyle -> one rounded layer. Selection is a fill, not the accent border,
-    // and turns grey when the collection does not have keyboard focus, like native selection; it carries focus in
-    // place of a ring around the collection.
+    // macOS: WinUI LocalRegularItemContainerStyle -> Finder's icon view selection: a grey rounded highlight behind
+    // the icon and an accent pill behind the name instead of the accent border around the tile. The pill turns grey
+    // when the collection does not have keyboard focus, like native selection, and carries focus in place of a ring
+    // around the collection.
     private final class TileSurface: NSView {
         var card = false { didSet { needsDisplay = true } }
+        weak var iconBox: NSBox? { didSet { needsDisplay = true } }
+        weak var title: NSTextField? { didSet { needsDisplay = true } }
         var selected = false { didSet { needsDisplay = true } }
         var highlighted = false { didSet { needsDisplay = true } }
         private var hovered = false
@@ -117,15 +120,16 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
             guard let layer else { return }
             let selected = selected || highlighted
             let focused = window?.isKeyWindow == true && (window?.firstResponder as? NSCollectionView).map(isDescendant(of:)) == true
-            let background: NSColor = selected
-                ? focused ? NSColor.controlAccentColor.withAlphaComponent(0.22) : .unemphasizedSelectedContentBackgroundColor
-                : hovered ? NSColor.quaternarySystemFill
-                : card ? App.brush("CardBackgroundFillColorDefaultBrush") : .clear
+            iconBox?.fillColor = selected ? .unemphasizedSelectedContentBackgroundColor : hovered ? .quaternarySystemFill : .clear
+            let pill: NSColor = selected ? focused ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor : .clear
+            title?.layer?.backgroundColor = pill.cgColor
+            title?.textColor = selected && focused ? .alternateSelectedControlTextColor : .labelColor
             layer.cornerRadius = 8
             layer.masksToBounds = true
-            layer.backgroundColor = background.cgColor
+            // macOS: the WinUI card brushes -> system fill and separator colours.
+            layer.backgroundColor = (card ? NSColor.quinarySystemFill : .clear).cgColor
             layer.borderWidth = card ? 1 : 0
-            layer.borderColor = App.brush("CardStrokeColorDefaultBrush").cgColor
+            layer.borderColor = NSColor.separatorColor.cgColor
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -142,7 +146,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     private var settingsChanges: AnyCancellable?
     private var settings: any ILayoutSettingsService { commandsViewModel.layoutSettings }
 
-    override var rowHeight: CGFloat { LayoutSizeKindHelper.getListViewRowHeight(settings.listViewSize) }
+    override var rowHeight: CGFloat { LayoutSizeKindHelper.rowHeight(settings.listViewSize.rawValue) }
     override var itemIconSize: CGFloat { LayoutSizeKindHelper.getIconSize(mode, settings: settings) }
 
     override init(_ arguments: BaseShellPage.NavigationArguments) {
@@ -294,14 +298,23 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         beginRename(item, replacing: field)
     }
 
-    nonisolated private static let gridLabelHeight: CGFloat = 60
+    // Three lines of 12 pt text, as upstream's 60 pt name area holds three lines of 14 pt.
+    nonisolated private static let gridLabelHeight: CGFloat = 46
 
-    // Upstream GridViewBrowserTemplate: a 12 pt PictureBorder margin around the icon, a 60 pt name and 8 pt below it.
-    // macOS: upstream centres the icon in an item-width square, which leaves up to 46 pt above and below a 128 pt icon;
-    // the box hugs the icon instead, as Finder's icon view does.
-    nonisolated static func gridItemMetrics(itemWidth: CGFloat, iconSize: CGFloat) -> (icon: CGFloat, box: CGFloat, height: CGFloat) {
-        let icon = min(itemWidth - 24, iconSize)
-        return (icon, icon + 24, icon + 24 + gridLabelHeight + 8)
+    // Upstream GridViewBrowserTemplate sizes the icon to the item width less its 12 pt PictureBorder margins.
+    // macOS: upstream centres that icon in an item-width square; Finder's icon view instead puts a 4 pt highlight
+    // around the icon and 4 pt above the name. Items are at least one icon plus 48 pt apart (with the collection's
+    // 4 pt spacing).
+    nonisolated static func gridItemMetrics(
+        itemWidth: CGFloat, iconSize: CGFloat, available: CGFloat
+    ) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+        let icon = max(16, min(itemWidth - 24, iconSize, available - 44))
+        // Upstream's item width still sets the spacing, so sizes that share a 128 pt icon stay distinct steps.
+        return (icon, icon + 8, max(icon + 44, min(itemWidth, available)), icon + 8 + 4 + gridLabelHeight)
+    }
+
+    private func gridItemMetrics(available: CGFloat) -> (icon: CGFloat, box: CGFloat, width: CGFloat, height: CGFloat) {
+        Self.gridItemMetrics(itemWidth: LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize), iconSize: itemIconSize, available: available)
     }
 
     private var cardDimensions: (image: NSSize, details: NSSize) {
@@ -319,8 +332,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     ) -> NSSize {
         let available = max(1, collectionView.bounds.width - 16)
         if mode == .grid {
-            let width = LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize)
-            return NSSize(width: min(available, width), height: Self.gridItemMetrics(itemWidth: width, iconSize: itemIconSize).height)
+            let metrics = gridItemMetrics(available: available)
+            return NSSize(width: metrics.width, height: metrics.height)
         }
         let card = cardDimensions
         return settings.cardsViewSize == .small
@@ -338,35 +351,40 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         let label = fileLabel(item.name ?? "", tooltip: item.itemTooltipText)
         label.identifier = Self.itemNameIdentifier
         label.alphaValue = item.opacity
+        label.wantsLayer = true
+        label.layer?.cornerRadius = 4
         let surface = tile.surface
+        surface.title = label
         if mode == .grid {
-            let width = LayoutSizeKindHelper.getGridViewItemWidth(settings.gridViewSize)
-            let metrics = Self.gridItemMetrics(itemWidth: width, iconSize: itemIconSize)
+            let metrics = gridItemMetrics(available: max(1, collection.bounds.width - 16))
             let box = iconBox(item, size: metrics.icon)
+            surface.iconBox = box
+            // macOS: Finder's 12 pt icon view label.
+            label.font = .systemFont(ofSize: 12)
             label.alignment = .center
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
-            label.preferredMaxLayoutWidth = width - 8
+            label.preferredMaxLayoutWidth = metrics.width - 4
             for view in [box, label] {
                 surface.addSubview(view)
                 view.translatesAutoresizingMaskIntoConstraints = false
             }
             NSLayoutConstraint.activate([
                 box.topAnchor.constraint(equalTo: surface.topAnchor),
-                box.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-                box.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+                box.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+                box.widthAnchor.constraint(equalToConstant: metrics.box),
                 box.heightAnchor.constraint(equalToConstant: metrics.box),
-                label.topAnchor.constraint(equalTo: box.bottomAnchor),
-                label.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 4),
-                label.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -4),
-                label.heightAnchor.constraint(equalToConstant: Self.gridLabelHeight)
+                // The name hugs its text so the selection pill does too.
+                label.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 4),
+                label.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+                label.widthAnchor.constraint(lessThanOrEqualTo: surface.widthAnchor, constant: -4)
             ])
             return tile
         }
         let dimensions = cardDimensions
         let horizontal = settings.cardsViewSize == .small
         let preview = iconBox(item, size: itemIconSize)
-        preview.fillColor = App.brush("SystemFillColorNeutralBackgroundBrush")
+        surface.iconBox = preview
         label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         label.maximumNumberOfLines = settings.cardsViewSize == .extraLarge ? 1 : 2
         label.cell?.wraps = label.maximumNumberOfLines > 1
@@ -406,7 +424,7 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
     private func captionLabel(_ value: String?) -> NSTextField? {
         guard let value, !value.isEmpty else { return nil }
         let field = fileLabel(value)
-        field.textColor = App.brush("TextFillColorSecondaryBrush")
+        field.textColor = .secondaryLabelColor
         field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         return field
     }
@@ -425,6 +443,8 @@ final class GridLayoutPage: BaseGroupableLayoutPage, NSCollectionViewDataSource,
         box.borderWidth = 0
         box.titlePosition = .noTitle
         box.contentViewMargins = .zero
+        // macOS: the rounded highlight Finder draws behind a selected icon.
+        box.cornerRadius = 8
         guard let icon = fileIcon(item, size: size), let content = box.contentView else { return box }
         // GridViewThumbnailCornerRadius
         icon.wantsLayer = true
