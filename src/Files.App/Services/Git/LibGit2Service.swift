@@ -23,6 +23,7 @@ final class LibGit2Service: GitHelpers {
     // macOS: upstream's CI-injected GitHubClientId constant -> an Info.plist key the build fills from GITHUB_CLIENT_ID.
     // Dev builds leave it empty, as upstream's Dev environment does.
     private static var clientId: String { Bundle.main.object(forInfoDictionaryKey: "GitHubClientId") as? String ?? "" }
+    static var canConnectToGitHub: Bool { !clientId.isEmpty }
 
     private let statusCenter: StatusCenterViewModel
     private let readCredentials: () -> String

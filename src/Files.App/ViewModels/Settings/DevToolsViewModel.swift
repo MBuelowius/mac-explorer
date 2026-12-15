@@ -17,9 +17,6 @@ final class DevToolsViewModel {
         (.allLocations, "AllLocations".getLocalizedResource())
     ]
 
-    // macOS: ConnectToGitHub and RemoveCredentials are left out (#19): git authenticates through the user's
-    // credential helper (the macOS keychain), and the port has no GitHub device-flow sign-in to store or remove.
-
     var isEditingIDEConfig = false { didSet { propertyChanged.send("IsEditingIDEConfig") } }
     var isIDEPathValid = true { didSet { propertyChanged.send("IsIDEPathValid") } }
     var isIDENameValid = true { didSet { propertyChanged.send("IsIDENameValid") } }

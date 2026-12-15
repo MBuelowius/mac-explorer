@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import Combine
 import FilesAppControls
 
 final class StatusBar: NSView {
@@ -14,6 +15,9 @@ final class StatusBar: NSView {
     private let branchNameDivider = NSBox()
     private let gitBranch = ToolbarButton(themedIcon: "App.ThemedIcons.Git.Branch")
     private let branchesFlyout = NSPopover()
+    private let openInIDE = ToolbarButton()
+    private let devToolsSettings = Ioc.default.getRequiredService(IDevToolsSettingsService.self)
+    private var devToolsChanges: AnyCancellable?
     private weak var page: BaseShellPage?
 
     init() {
@@ -36,7 +40,7 @@ final class StatusBar: NSView {
             field.lineBreakMode = .byTruncatingTail
         }
         // macOS: WinUI's 24 pt transparent buttons -> toolbar buttons at the status bar's text size.
-        for button in [gitNetworkActions, gitBranch] {
+        for button in [gitNetworkActions, gitBranch, openInIDE] {
             button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             button.iconSize = 14
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
@@ -44,7 +48,10 @@ final class StatusBar: NSView {
         gitNetworkActions.click = { [weak self] in self?.showGitNetworkActions() }
         gitBranch.click = { [weak self] in self?.showBranchesFlyout() }
         branchesFlyout.behavior = .transient
-        let gitActionsPanel = NSStackView(views: [gitNetworkActions, branchNameDivider, gitBranch])
+        openInIDE.iconImage = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: nil)
+        openInIDE.click = { [weak self] in self?.showIDEActions() }
+        devToolsChanges = devToolsSettings.propertyChanged.sink { [weak self] _ in self?.updateIDEAvailability() }
+        let gitActionsPanel = NSStackView(views: [gitNetworkActions, branchNameDivider, gitBranch, openInIDE])
         gitActionsPanel.alignment = .centerY
         gitActionsPanel.spacing = 4
         gitActionsPanel.detachesHiddenViews = true
@@ -107,6 +114,29 @@ final class StatusBar: NSView {
             .replacingOccurrences(of: "{0}", with: "\(ahead)").replacingOccurrences(of: "{1}", with: "\(behind)")
         gitBranch.label = gitBranchDisplayName ?? ""
         gitBranch.toolTip = "ManageBranches".getLocalizedResource()
+        updateIDEAvailability()
+    }
+
+    private func updateIDEAvailability() {
+        let localFolder = page?.workingDirectory != nil && page?.pageType != .searchResults
+        let configured = !devToolsSettings.idePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let availableHere = devToolsSettings.openInIDEOption == .allLocations || page?.isGitRepository == true
+        openInIDE.isHidden = !(localFolder && configured && availableHere)
+        let label = "OpenInIDE".getLocalizedFormatResource(devToolsSettings.ideName)
+        openInIDE.toolTip = label
+        openInIDE.setAccessibilityLabel(label)
+    }
+
+    private func showIDEActions() {
+        guard let page else { return }
+        page.owner?.activate(page)
+        if page.isGitRepository {
+            let menu = App.commandMenu([.openInIDE, .openRepoInIDE])
+            let y = openInIDE.isFlipped ? -4 : openInIDE.bounds.maxY + 4
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: openInIDE)
+        } else {
+            App.execute(Ioc.default.getRequiredService(ICommandManager.self).openInIDE, in: window)
+        }
     }
 
     // The status bar sits at the window's bottom edge, so its menu and flyout open upward.

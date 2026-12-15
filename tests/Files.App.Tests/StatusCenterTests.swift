@@ -85,7 +85,7 @@ struct StatusCenterTests {
         }
         while viewModel.statusCenterItems.isEmpty { await Task.yield() }
         viewModel.statusCenterItems[0].executeCancelCommand()
-        try await run.value
+        #expect(try await run.value == .cancelled)
         #expect(viewModel.statusCenterItems.map(\.itemKind) == [.canceled])
     }
 

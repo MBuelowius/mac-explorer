@@ -23,7 +23,28 @@ final class DevToolsPage: NSView, NSTextFieldDelegate {
             content: b.popup(vm, items: vm.openInIDEOptions.map(\.1), selection: \.selectedOpenInIDEOption, label: displayOpenIDE),
             itemsHeader: ideConfig()
         )
-        fill(with: SettingsPageLayout.stack([SettingsPageLayout.title("DevTools".getLocalizedResource()), expander]))
+        var rows: [NSView] = [SettingsPageLayout.title("DevTools".getLocalizedResource()), expander]
+        if LibGit2Service.canConnectToGitHub, let git = Ioc.default.getService(IVersionControlService.self) {
+            let connectTitle = "ConnectToGitHub".getLocalizedResource()
+            let connect = NSButton(title: connectTitle, target: nil, action: nil)
+            let disconnect = NSButton(title: "MacOS.DisconnectGitHub".getLocalizedResource(), target: nil, action: nil)
+            disconnect.isEnabled = !git.getSavedCredentials().isEmpty
+            b.onAction(connect) { [weak connect, weak disconnect] in
+                connect?.isEnabled = false
+                Task {
+                    defer { connect?.isEnabled = true }
+                    await git.requireGitAuthenticationAsync()
+                    disconnect?.isEnabled = !git.getSavedCredentials().isEmpty
+                }
+            }
+            b.onAction(disconnect) { [weak disconnect] in
+                git.removeSavedCredentials()
+                disconnect?.isEnabled = false
+            }
+            rows.append(SettingsCard(header: "GitHub", icon: SettingsIcon.symbol("person.crop.circle"),
+                                     content: NSStackView(views: [connect, disconnect])))
+        }
+        fill(with: SettingsPageLayout.stack(rows))
         subscription = vm.propertyChanged.sink { [weak self] _ in self?.bindings.refresh() }
     }
 
