@@ -13,10 +13,18 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
     private static let cornerRadius: CGFloat = 8
     // TabViewItem.UpdateTabGeometry: the selected tab curves out by 4 at both bottom corners.
     private static let flare: CGFloat = 4
+    // macOS: upstream's title-bar row (TabView's 10 px top margin over 32 px tabs) -> 40 pt, the height of the
+    // unified-compact title bar MainWindow uses, so the traffic lights, tab content and buttons share one centre line.
+    nonisolated static let height: CGFloat = 40
+    // macOS: TabView's top margin -> the gap left above each tab; content still centres on the strip, not the tab.
+    private static let topGap: CGFloat = 6
+    // macOS: the caption and leading icon column -> room for the unified-compact traffic lights, which end at 72 pt.
+    private static let trafficLightsInset: CGFloat = 80
     // macOS: UpdateTitleBarInsets reserves the caption inset + 40 (138 without one); with no caption
     // buttons on the right, 40 still leaves room to grab the window.
     private static let dragAreaWidth: CGFloat = 40
-    private static let addButtonWidth: CGFloat = 30
+    // macOS: upstream's 30 px add button -> 32 pt square, scaled with the taller strip.
+    private static let addButtonWidth: CGFloat = 32
 
     // TabView.UpdateTabWidths with the default TabWidthMode Equal.
     nonisolated static func equalTabWidth(available: CGFloat, count: Int) -> CGFloat {
@@ -64,21 +72,23 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             let selected = selectedIndex.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil }
             // BottomBorderLine under unselected tabs, interrupted by the selected tab and its flares;
             // TabBar draws the rest of the line outside the strip.
-            App.brush("CardStrokeColorDefaultBrush").setFill()
+            // macOS: CardStrokeColorDefault, DividerStrokeColorDefault and the header hex brushes -> semantic colours,
+            // which follow Increase Contrast and the window's appearance.
+            NSColor.separatorColor.setFill()
             let gap = selected.map { ($0.minX - TabBar.flare, $0.maxX + TabBar.flare) } ?? (bounds.maxX, bounds.maxX)
             NSRect(x: 0, y: 0, width: gap.0, height: 1).fill(using: .sourceOver)
             NSRect(x: gap.1, y: 0, width: bounds.maxX - gap.1, height: 1).fill(using: .sourceOver)
-            App.brush("DividerStrokeColorDefaultBrush").setFill()
             for index in tabs.indices where TabBar.showsSeparator(at: index, selected: selectedIndex, hovered: hoveredIndex) {
                 // TabViewItemSeparatorMargin 0,8,0,8.
                 NSRect(x: tabs[index].maxX - 1, y: tabs[index].minY + 8, width: 1, height: tabs[index].height - 16).fill(using: .sourceOver)
             }
             if let hoveredIndex, hoveredIndex != selectedIndex, tabs.indices.contains(hoveredIndex) {
-                App.brush("TabViewItemHeaderBackgroundPointerOver").setFill()
+                NSColor.quaternarySystemFill.setFill()
                 Self.tabShape(tabs[hoveredIndex], flare: 0).fill()
             }
             if let selected {
-                App.brush("TabViewItemHeaderBackgroundSelected").setFill()
+                // macOS: the selected tab takes the navigation row's window background, so the two read as one surface.
+                NSColor.windowBackgroundColor.setFill()
                 Self.tabShape(selected, flare: TabBar.flare).fill()
             }
             // macOS: TabView's insertion gap for a tab from another window -> a 2 pt accent bar at the insertion point.
@@ -92,7 +102,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         // TabViewItem.UpdateTabGeometry; with no flare it is the hover fill's top-rounded TabContainer.
         private static func tabShape(_ rect: NSRect, flare f: CGFloat) -> NSBezierPath {
             let r = TabBar.cornerRadius
-            let left = rect.minX, right = rect.maxX, top = rect.maxY, bottom = rect.minY
+            let left = rect.minX, right = rect.maxX, top = rect.maxY - TabBar.topGap, bottom = rect.minY
             let path = NSBezierPath()
             path.move(to: NSPoint(x: left - f, y: bottom))
             path.appendArc(from: NSPoint(x: left, y: bottom), to: NSPoint(x: left, y: bottom + f), radius: f)
@@ -119,9 +129,10 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         var isSelected = false {
             didSet {
                 // TabViewItemHeaderForegroundSelected and SemiBold on the selected tab.
-                // macOS: TextFillColorPrimary -> labelColor, which follows the system contrast setting.
-                title.font = .systemFont(ofSize: 12, weight: isSelected ? .semibold : .regular)
-                title.textColor = isSelected ? .labelColor : App.brush("TextFillColorSecondaryBrush")
+                // macOS: WinUI's 12 px header text -> 13 pt, the AppKit system size; TextFillColorPrimary and
+                // TextFillColorSecondary -> label colours, which follow the system contrast setting.
+                title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: isSelected ? .semibold : .regular)
+                title.textColor = isSelected ? .labelColor : .secondaryLabelColor
                 setAccessibilityValue(isSelected)
             }
         }
@@ -131,7 +142,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             // macOS: WinUI's Segoe close glyph -> the AppKit xmark symbol.
             close.iconImage = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
             close.showsLabel = false
-            close.iconSize = 12
+            close.iconSize = 11
             title.lineBreakMode = .byTruncatingTail
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             themedIcon.iconSize = 16
@@ -140,6 +151,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
                 view.translatesAutoresizingMaskIntoConstraints = false
             }
             // TabViewItemHeaderPadding 8,3,4,3, icon 16 with margin 0,0,10,0, close button 32x24 with margin 4,0,0,0.
+            // macOS: the close button shrinks to 24x20 so its hover fill stays inside the tab below the top gap.
             NSLayoutConstraint.activate([
                 width,
                 icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -153,8 +165,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
                 close.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 4),
                 close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
                 close.centerYAnchor.constraint(equalTo: centerYAnchor),
-                close.widthAnchor.constraint(equalToConstant: 32),
-                close.heightAnchor.constraint(equalToConstant: 24)
+                close.widthAnchor.constraint(equalToConstant: 24),
+                close.heightAnchor.constraint(equalToConstant: 20)
             ])
             setAccessibilityElement(true)
             setAccessibilityRole(.radioButton)
@@ -264,11 +276,9 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             view.translatesAutoresizingMaskIntoConstraints = false
         }
 
-        // macOS: the caption and leading icon column -> a leading inset for the AppKit traffic lights.
         NSLayoutConstraint.activate([
-            actionsButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 78),
+            actionsButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.trafficLightsInset),
             scroll.leadingAnchor.constraint(equalTo: actionsButton.trailingAnchor),
-            // macOS: TabView's 10 pt top margin dropped so the tab row centres on the traffic lights.
             scroll.topAnchor.constraint(equalTo: content.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             addButton.leadingAnchor.constraint(equalTo: scroll.trailingAnchor),
@@ -279,8 +289,9 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             stack.heightAnchor.constraint(equalTo: scroll.heightAnchor)
         ])
         // TabStripHeader and TabStripFooter buttons are 30 high, aligned with the tabs.
+        // macOS: 32, TabViewItemMinHeight, so they keep upstream's proportion to the taller strip.
         for button in [addButton, actionsButton] {
-            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 32).isActive = true
             button.centerYAnchor.constraint(equalTo: scroll.centerYAnchor).isActive = true
         }
         let actionsWidth = actionsButton.widthAnchor.constraint(equalToConstant: 40)
@@ -308,7 +319,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     override func layout() {
-        let leading = 78 + (actionsWidth?.constant ?? 0)
+        let leading = Self.trafficLightsInset + (actionsWidth?.constant ?? 0)
         let available = bounds.width - leading - Self.addButtonWidth - Self.dragAreaWidth - 2 * Self.flare
         let tabWidth = Self.equalTabWidth(available: available, count: rows.count)
         for header in rows.values where header.width.constant != tabWidth { header.width.constant = tabWidth }
@@ -410,7 +421,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
 
     // LeftBottomBorderLine and RightBottomBorderLine on either side of the strip.
     override func draw(_ dirtyRect: NSRect) {
-        App.brush("CardStrokeColorDefaultBrush").setFill()
+        NSColor.separatorColor.setFill()
         NSRect(x: 0, y: 0, width: scroll.frame.minX, height: 1).fill(using: .sourceOver)
         NSRect(x: scroll.frame.maxX, y: 0, width: bounds.maxX - scroll.frame.maxX, height: 1).fill(using: .sourceOver)
     }
