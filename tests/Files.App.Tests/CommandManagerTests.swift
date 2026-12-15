@@ -169,7 +169,11 @@ struct CommandManagerTests {
         var shortcuts: [String] = []
         func walk(_ menu: NSMenu) {
             for item in menu.items {
-                if let code = (item.representedObject as? App.MenuCommand)?.command.code { reached.insert(code) }
+                if let code = (item.representedObject as? App.MenuCommand)?.command.code {
+                    reached.insert(code)
+                    // AppKit's own items (About, Hide) keep its automatic image choice.
+                    if #available(macOS 27, *), item.image != nil { #expect(item.preferredImageVisibility == .visible) }
+                }
                 if !item.keyEquivalent.isEmpty { shortcuts.append("\(item.keyEquivalentModifierMask.rawValue) \(item.keyEquivalent)") }
                 if let submenu = item.submenu { walk(submenu) }
             }

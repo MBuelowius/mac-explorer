@@ -115,7 +115,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                 }
                 let item = menu.addItem(withTitle: "OpenWith".getLocalizedResource(), action: nil, keyEquivalent: "")
                 item.submenu = openWith
-                item.image = ToolbarButton.menuImage(forThemedIcon: "OpenWith", appearance: .currentDrawing())
+                item.setVisibleImage(ToolbarButton.menuImage(forThemedIcon: "OpenWith", appearance: .currentDrawing()))
             }
             addMenuItem("OpenFileLocation", icon: "\u{E8DA}", to: menu) { [weak self] in
                 guard let shell = self?.shell else { return }
@@ -140,7 +140,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
     func addMenuItem(_ resource: String, icon: String? = nil, asksForInput: Bool = false, to menu: NSMenu,
                      perform: @escaping () -> Void) {
         let item = appendItem(resource.getLocalizedResource() + (asksForInput ? "\u{2026}" : ""), to: menu, perform: perform)
-        item.image = icon.flatMap { ToolbarButton.menuImage(forThemedIcon: $0, appearance: .currentDrawing()) }
+        item.setVisibleImage(icon.flatMap { ToolbarButton.menuImage(forThemedIcon: $0, appearance: .currentDrawing()) })
     }
 
     @discardableResult
@@ -169,7 +169,7 @@ class BaseWidgetViewModel: NSObject, IWidgetViewModel {
                 catch { showError(error) }
             }
         }
-        entry.image = command.glyph.menuImage()
+        entry.setVisibleImage(command.glyph.menuImage())
     }
 
     private func showProperties(_ url: URL) {

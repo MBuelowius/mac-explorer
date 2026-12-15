@@ -42,7 +42,7 @@ enum ContextFlyoutModelToElementHelper {
                 guard submenu.numberOfItems > 0 else { continue }
                 item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = submenu
-                item.image = glyph.menuImage(appearance: target.effectiveAppearance)
+                item.setVisibleImage(glyph.menuImage(appearance: target.effectiveAppearance))
             }
             if needsSeparator { menu.addItem(.separator()); needsSeparator = false }
             menu.addItem(item)
@@ -57,7 +57,7 @@ enum ContextFlyoutModelToElementHelper {
         item.target = target
         item.representedObject = command
         item.state = command.isToggle && command.isOn ? .on : .off
-        item.image = command.glyph.menuImage(appearance: target.effectiveAppearance)
+        item.setVisibleImage(command.glyph.menuImage(appearance: target.effectiveAppearance))
         return item
     }
 }

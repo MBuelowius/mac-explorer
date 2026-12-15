@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import AppKit
+import FilesAppControls
 import Combine
 
 @MainActor
@@ -172,8 +173,8 @@ final class TagsPage: NSView, NSTextFieldDelegate {
         let names = NSWorkspace.shared.fileLabels
         for (index, rgb) in FileTagsHelper.finderLabelColors.enumerated() {
             let item = NSMenuItem(title: names.indices.contains(index + 1) ? names[index + 1] : "", action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(paletteColors: [NSColor(argb: 0xFF00_0000 | rgb)]))
+            item.setVisibleImage(NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [NSColor(argb: 0xFF00_0000 | rgb)])))
             popup.menu?.addItem(item)
         }
         popup.setAccessibilityLabel("TagColor".getLocalizedResource())

@@ -243,7 +243,7 @@ public final class Toolbar: NSView {
         entry.toolTip = item.keyboardAcceleratorTextOverride
         // macOS: overflow and flyout menus show the same SF Symbols as the buttons, as AppKit menus do.
         if let key = item.themedIcon, labelMode != .labelsOnly {
-            entry.image = ToolbarButton.menuImage(forThemedIcon: key, appearance: effectiveAppearance)
+            entry.setVisibleImage(ToolbarButton.menuImage(forThemedIcon: key, appearance: effectiveAppearance))
         }
         return entry
     }

@@ -293,3 +293,12 @@ public class ToolbarButton: NSButton {
         ])
     }
 }
+
+extension NSMenuItem {
+    // macOS: macOS 27 hides menu item images unless the item asks to keep them; WinUI flyouts always show their glyph,
+    // and tag colours and app icons carry information the title does not.
+    public func setVisibleImage(_ image: NSImage?) {
+        self.image = image
+        if #available(macOS 27, *) { preferredImageVisibility = .visible }
+    }
+}

@@ -168,7 +168,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         let item = NSMenuItem(title: command.menuLabel, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
         item.target = NSApp?.delegate
         item.representedObject = MenuCommand(command: command, prepare: prepare)
-        item.image = command.glyph.menuImage()
+        item.setVisibleImage(command.glyph.menuImage())
         configure(item, for: command)
         return item
     }
@@ -193,7 +193,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemVa
         let title = resource.getLocalizedResource()
         let item = CommandSubmenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = commandMenu(codes, title: title, ioc: ioc)
-        item.image = glyph.flatMap { RichGlyph(themedIconStyle: "App.ThemedIcons.\($0)").menuImage() }
+        item.setVisibleImage(glyph.flatMap { RichGlyph(themedIconStyle: "App.ThemedIcons.\($0)").menuImage() })
         return item
     }
 
