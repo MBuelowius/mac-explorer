@@ -15,6 +15,8 @@ final class DialogService: IDialogService {
         dialogs = Dictionary(uniqueKeysWithValues: [
             entry(ElevateConfirmDialog.init),
             entry(FilesystemOperationDialog.init),
+            entry(CompressSkippedItemsDialog.init),
+            entry(DecompressArchiveDialog.init),
             entry(FileTooLargeDialog.init)
         ])
     }

@@ -50,6 +50,7 @@ enum AppLifecycleHelper {
         ioc.register(UIFilesystemHelpers.self, filesystemHelpers)
         ioc.register(TransferHelpers.self, filesystemHelpers)
         ioc.register(IDialogService.self, factory: { DialogService() })
+        ioc.register(IStorageArchiveService.self, factory: { StorageArchiveService() })
         ioc.register(IWindowsRecentItemsService.self, factory: { WindowsRecentItemsService(settings: generalSettings, trash: trash) })
         ioc.register(RecycleBinLocationItem.self, factory: { RecycleBinLocationItem(trash: trash) })
         ioc.register(IRemovableDrivesService.self, removableDrives)
