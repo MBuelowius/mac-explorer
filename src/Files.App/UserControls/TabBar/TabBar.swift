@@ -72,7 +72,6 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
             let tabs = arrangedSubviews.map(\.frame)
             let selected = selectedIndex.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil }
             NSColor.separatorColor.setFill()
-            NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill(using: .sourceOver)
             for index in tabs.indices where TabBar.showsSeparator(at: index, selected: selectedIndex, hovered: hoveredIndex) {
                 // TabViewItemSeparatorMargin 0,8,0,8.
                 NSRect(x: tabs[index].maxX - 1, y: tabs[index].minY + 8, width: 1, height: tabs[index].height - 16).fill(using: .sourceOver)
@@ -404,13 +403,6 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         super.viewDidChangeEffectiveAppearance()
         updateTabs()
         stack.needsDisplay = true
-    }
-
-    // LeftBottomBorderLine and RightBottomBorderLine on either side of the strip.
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: 0, width: scroll.frame.minX, height: 1).fill(using: .sourceOver)
-        NSRect(x: scroll.frame.maxX, y: 0, width: bounds.maxX - scroll.frame.maxX, height: 1).fill(using: .sourceOver)
     }
 
     // macOS: WinUI's caption drag region -> NSWindow's native title-bar dragging.

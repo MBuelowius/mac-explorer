@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import Foundation
 import Testing
 @testable import FilesApp
@@ -25,7 +26,7 @@ struct FileTagsTests {
         #expect(try url.resourceValues(forKeys: [.tagNamesKey]).tagNames == ["Work", "Custom"])
 
         let shown = FileTagsHelper.tagViewModels(try FileTagsHelper.readFileTag(url.path), definitions: [work])
-        #expect(shown[0] === work)
+        #expect(shown[0].uid == work.uid && shown[0].color == FileTagsHelper.color(forFinderLabel: 6))
         #expect(shown[1].name == "Custom" && shown[1].color == "#FF67B2FE")
 
         try FileTagsHelper.writeFileTag(url.path, [])
@@ -50,6 +51,12 @@ struct FileTagsTests {
         let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let settings = FileTagsSettingsService(directory: directory)
+        settings.fileTagList = [
+            TagViewModel(name: "Home", color: "#0072BD", uid: "home"),
+            TagViewModel(name: "Work", color: "#D95319", uid: "work"),
+            TagViewModel(name: "Photos", color: "#EDB120", uid: "photos"),
+            TagViewModel(name: "Important", color: "#77AC30", uid: "important")
+        ]
         var retags: [String] = []
         let viewModel = TagsViewModel(fileTagsSettingsService: settings) { retags.append("\($0)>\($1 ?? "nil")") }
         let work = viewModel.tags[1]
@@ -74,5 +81,15 @@ struct FileTagsTests {
         viewModel.newTagNameChanged("Fresh")
         viewModel.saveNewTag()
         #expect(viewModel.tags.last?.tag.name == "Fresh" && FileTagsHelper.finderLabel(forColor: viewModel.newTag.color) > 0)
+    }
+
+    @Test func finderLabelsAndAttachedTagsAreAvailableWithoutInventingColors() {
+        let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = FileTagsSettingsService(directory: directory).fileTagList
+        #expect(defaults.compactMap(\.name) == NSWorkspace.shared.fileLabels.dropFirst().filter { !$0.isEmpty })
+        let tags = FileTagsContextMenu.menuTags(definitions: defaults, attached: ["External\n0", "external\n0"])
+        #expect(tags.count == defaults.count + 1)
+        #expect(FileTagsContextMenu.toggled([], tags[0], add: true) == ["External\n0"])
     }
 }

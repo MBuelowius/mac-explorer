@@ -136,17 +136,13 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    // A flat fill, not glass, so this row and the selected tab above it render as one surface in every window state.
-    // macOS: LayerOnMicaBaseAltFillColorDefault over Mica -> the window background, which the command bar and the
-    // file area's surroundings below share.
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
-        // An address bar colour from the settings file tints the row, as App.Theme.AddressBar.BackgroundBrush does.
         if let color = resources.customColor(for: "App.Theme.AddressBar.BackgroundBrush") {
             color.setFill()
             bounds.fill(using: .sourceOver)
         }
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 1).fill()
     }
 
     override func viewDidChangeEffectiveAppearance() {

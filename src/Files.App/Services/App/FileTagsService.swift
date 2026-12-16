@@ -32,7 +32,9 @@ final class FileTagsService: IFileTagsService {
 
     // A tag UID from settings resolves to its name; any other value is taken as a Finder tag name.
     func getItemsForTagAsync(_ tagUid: String) async throws -> [TaggedItemModel] {
-        let name = settings.fileTagList.first { $0.uid == tagUid }?.name ?? tagUid
+        let name = settings.fileTagList.first { $0.uid == tagUid }?.name
+            ?? FileTagsSettingsService.legacyDefaults.first { $0.uid == tagUid }?.name
+            ?? tagUid
         return try await taggedItems(Self.tagQuery(name))
     }
 

@@ -47,9 +47,10 @@ final class SidebarViewModel {
                 return NSImageView(image: image)
             }
             // macOS: a tag row shows its colour as a dot, as Finder does, instead of upstream's tinted tag glyph.
-            if let color = (location as? FileTagItem)?.fileTag.flatMap({ NSColor(argbHexString: $0.color) }) {
-                let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [color])))
+            if let tag = (location as? FileTagItem)?.fileTag {
+                let symbol = FileTagsHelper.finderLabel(forColor: tag.color) == 0 ? "circle" : "circle.fill"
+                let dot = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [tag.displayColor])))
                 return NSImageView(image: dot ?? NSImage())
             }
             // macOS: upstream's Fluent glyphs and shell icons -> template SF Symbols, which the source list tints

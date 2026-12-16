@@ -58,10 +58,16 @@ enum FileTagsHelper {
     static func finderLabel(forColor color: String) -> Int {
         let digits = color.drop { $0 == "#" }
         guard digits.count == 6 || digits.count == 8, let value = UInt32(digits.suffix(6), radix: 16) else { return 0 }
+        if digits.count == 8, digits.prefix(2) == "00" { return 0 }
         func channels(_ rgb: UInt32) -> [Int] { [Int(rgb >> 16 & 0xFF), Int(rgb >> 8 & 0xFF), Int(rgb & 0xFF)] }
         let target = channels(value)
         let distances = finderLabelColors.map { zip(channels($0), target).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) } }
         return distances.indices.min { distances[$0] < distances[$1] }.map { $0 + 1 } ?? 0
+    }
+
+    static func color(forFinderLabel label: Int) -> String {
+        guard (1...finderLabelColors.count).contains(label) else { return "#00000000" }
+        return String(format: "#FF%06X", finderLabelColors[label - 1])
     }
 
     static func finderTag(_ tag: TagViewModel) -> String {
@@ -79,14 +85,13 @@ enum FileTagsHelper {
         }
     }
 
-    // Tags defined in settings show with their definition; other Finder tags show with their Finder colour and are not saved.
+    // The label index on the file takes precedence over a saved definition's color.
     static func tagViewModels(_ tags: [String], definitions: [TagViewModel]) -> [TagViewModel] {
         tags.map { tag in
             let name = self.name(tag)
-            if let definition = definitions.first(where: { $0.name.map { isSameTag(tag, $0) } == true }) { return definition }
+            let definition = definitions.first { $0.name.map { isSameTag(tag, $0) } == true }
             let label = Int(tag.drop { $0 != "\n" }.dropFirst()) ?? 0
-            let color = (1...7).contains(label) ? String(format: "#FF%06X", finderLabelColors[label - 1]) : "#FF9EA3A1"
-            return TagViewModel(name: name, color: color, uid: name)
+            return TagViewModel(name: name, color: color(forFinderLabel: label), uid: definition?.uid ?? name)
         }
     }
 }

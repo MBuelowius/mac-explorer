@@ -54,7 +54,7 @@ final class MainPage: NSView, NSMenuDelegate {
         // window's left and bottom edges, as AppKit sidebars are.
         sidebarControl.useFloatingPaneStyle = false
 
-        // AppKit's title bar material dims with the window. The navigation row has a separate background below it.
+        // Use the same AppKit material under both chrome rows so they dim together.
         let titlebarMaterial = NSVisualEffectView()
         titlebarMaterial.material = .titlebar
         titlebarMaterial.blendingMode = .behindWindow
@@ -86,7 +86,7 @@ final class MainPage: NSView, NSMenuDelegate {
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),
             titlebarMaterial.topAnchor.constraint(equalTo: topAnchor),
-            titlebarMaterial.bottomAnchor.constraint(equalTo: tabControl.bottomAnchor),
+            titlebarMaterial.bottomAnchor.constraint(equalTo: navToolbar.bottomAnchor),
             titlebarMaterial.leadingAnchor.constraint(equalTo: leadingAnchor),
             titlebarMaterial.trailingAnchor.constraint(equalTo: trailingAnchor),
             appBackground.topAnchor.constraint(equalTo: topAnchor),

@@ -1,6 +1,7 @@
 // Copyright (c) Files Community
 // Licensed under the MIT License.
 
+import AppKit
 import Combine
 import FilesShared
 import Foundation
@@ -13,6 +14,13 @@ final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService,
     let onTagsUpdated = PassthroughSubject<Void, Never>()
 
     private static var defaultFileTags: [TagViewModel] {
+        NSWorkspace.shared.fileLabels.dropFirst().enumerated().compactMap { offset, name in
+            guard !name.isEmpty, FileTagsHelper.finderLabelColors.indices.contains(offset) else { return nil }
+            return TagViewModel(name: name, color: FileTagsHelper.color(forFinderLabel: offset + 1), uid: "finder-label-\(offset + 1)")
+        }
+    }
+
+    static var legacyDefaults: [TagViewModel] {
         [
             TagViewModel(name: "Home", color: "#0072BD", uid: "f7e0e137-2eb5-4fa4-a50d-ddd65df17c34"),
             TagViewModel(name: "Work", color: "#D95319", uid: "c84a8131-c4de-47d9-9440-26e859d14b3d"),
@@ -40,7 +48,11 @@ final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService,
                     tag.color = "#FF9EA3A1"
                 }
             }
-            return tags
+            let legacy = Self.legacyDefaults
+            let isLegacyDefault = tags.count == legacy.count && zip(tags, legacy).allSatisfy { tag, original in
+                tag.uid == original.uid && tag.name == original.name && tag.color == "#FF" + original.color.dropFirst()
+            }
+            return isLegacyDefault ? Self.defaultFileTags : tags
         }
         set {
             if !set(newValue, key: "FileTagList") { onTagsUpdated.send(()) }
@@ -62,7 +74,7 @@ final class FileTagsSettingsService: BaseJsonSettings, IFileTagsSettingsService,
             tags = Self.defaultFileTags
         }
 
-        let tag = tags.first { $0.uid == uid }
+        let tag = tags.first { $0.uid == uid } ?? Self.legacyDefaults.first { $0.uid == uid }
         let discoveredTag = tag == nil && !uid.isEmpty
             ? TagViewModel(name: "Unknown".getLocalizedResource(), color: "#9ea3a1", uid: uid)
             : nil
