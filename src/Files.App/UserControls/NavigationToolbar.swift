@@ -37,8 +37,23 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         let content = NSView()
         fill(with: content)
 
-        let left = NSStackView(views: [sidebarButton, back, more, forward, up, refresh])
-        left.spacing = 4
+        let history = NSStackView(views: [back, forward, up, refresh, more])
+        history.spacing = 0
+        let navigationGlass = NSGlassEffectView()
+        navigationGlass.cornerRadius = 18
+        if #available(macOS 27.0, *) {
+            navigationGlass.effectIsInteractive = true
+        }
+        navigationGlass.contentView = history
+        history.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            history.leadingAnchor.constraint(equalTo: navigationGlass.leadingAnchor, constant: 2),
+            history.trailingAnchor.constraint(equalTo: navigationGlass.trailingAnchor, constant: -2),
+            history.topAnchor.constraint(equalTo: navigationGlass.topAnchor),
+            history.bottomAnchor.constraint(equalTo: navigationGlass.bottomAnchor)
+        ])
+        let left = NSStackView(views: [sidebarButton, navigationGlass])
+        left.spacing = 6
         labels.addArrangedSubview(shelf)
         labels.addArrangedSubview(statusCenter.button)
         labels.spacing = 4
@@ -61,7 +76,7 @@ final class NavigationToolbar: NSView, NSMenuDelegate {
         omnibarAlignment.priority = .defaultHigh
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 48),
-            left.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            left.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
             left.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             omnibar.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 4),
             omnibarAlignment,

@@ -54,8 +54,7 @@ final class MainPage: NSView, NSMenuDelegate {
         // window's left and bottom edges, as AppKit sidebars are.
         sidebarControl.useFloatingPaneStyle = false
 
-        // macOS: WinUI's Mica backdrop under the tab strip -> the titlebar material, dimmed with the window as AppKit
-        // title bars are; the navigation row below and the selected tab are the opaque window background.
+        // AppKit's title bar material dims with the window. The navigation row has a separate background below it.
         let titlebarMaterial = NSVisualEffectView()
         titlebarMaterial.material = .titlebar
         titlebarMaterial.blendingMode = .behindWindow
@@ -83,7 +82,6 @@ final class MainPage: NSView, NSMenuDelegate {
         }
         NSLayoutConstraint.activate([
             tabControl.topAnchor.constraint(equalTo: topAnchor),
-            // The selected tab meets the address bar below it.
             tabControl.heightAnchor.constraint(equalToConstant: TabBar.height),
             navToolbar.topAnchor.constraint(equalTo: tabControl.bottomAnchor),
             sidebarControl.topAnchor.constraint(equalTo: navToolbar.bottomAnchor),

@@ -7,17 +7,14 @@ import FilesAppControls
 
 @MainActor
 final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
-    // TabView_themeresources.xaml: TabViewItemMinWidth, TabViewItemMaxWidth, OverlayCornerRadius.
+    // TabView_themeresources.xaml: TabViewItemMinWidth and TabViewItemMaxWidth.
     nonisolated static let tabMinWidth: CGFloat = 100
     nonisolated static let tabMaxWidth: CGFloat = 240
     private static let cornerRadius: CGFloat = 8
-    // TabViewItem.UpdateTabGeometry: the selected tab curves out by 4 at both bottom corners.
-    private static let flare: CGFloat = 4
+    private static let stripHorizontalInset: CGFloat = 4
     // macOS: upstream's title-bar row (TabView's 10 px top margin over 32 px tabs) -> 40 pt, the height of the
     // unified-compact title bar MainWindow uses, so the traffic lights, tab content and buttons share one centre line.
     nonisolated static let height: CGFloat = 40
-    // macOS: TabView's top margin -> the gap left above each tab; content still centres on the strip, not the tab.
-    private static let topGap: CGFloat = 6
     // macOS: the caption and leading icon column -> room for the unified-compact traffic lights, which end at 72 pt.
     private static let trafficLightsInset: CGFloat = 80
     // macOS: UpdateTitleBarInsets reserves the caption inset + 40 (138 without one); with no caption
@@ -25,6 +22,10 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
     private static let dragAreaWidth: CGFloat = 40
     // macOS: upstream's 30 px add button -> 32 pt square, scaled with the taller strip.
     private static let addButtonWidth: CGFloat = 32
+
+    private static func tabShape(in rect: NSRect) -> NSBezierPath {
+        NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 5), xRadius: cornerRadius, yRadius: cornerRadius)
+    }
 
     // TabView.UpdateTabWidths with the default TabWidthMode Equal.
     nonisolated static func equalTabWidth(available: CGFloat, count: Int) -> CGFloat {
@@ -70,29 +71,23 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         override func draw(_ dirtyRect: NSRect) {
             let tabs = arrangedSubviews.map(\.frame)
             let selected = selectedIndex.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil }
-            // BottomBorderLine under unselected tabs, interrupted by the selected tab and its flares;
-            // TabBar draws the rest of the line outside the strip.
-            // macOS: CardStrokeColorDefault, DividerStrokeColorDefault and the header hex brushes -> semantic colours,
-            // which follow Increase Contrast and the window's appearance.
             NSColor.separatorColor.setFill()
-            let gap = selected.map { ($0.minX - TabBar.flare, $0.maxX + TabBar.flare) } ?? (bounds.maxX, bounds.maxX)
-            NSRect(x: 0, y: 0, width: gap.0, height: 1).fill(using: .sourceOver)
-            NSRect(x: gap.1, y: 0, width: bounds.maxX - gap.1, height: 1).fill(using: .sourceOver)
+            NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill(using: .sourceOver)
             for index in tabs.indices where TabBar.showsSeparator(at: index, selected: selectedIndex, hovered: hoveredIndex) {
                 // TabViewItemSeparatorMargin 0,8,0,8.
                 NSRect(x: tabs[index].maxX - 1, y: tabs[index].minY + 8, width: 1, height: tabs[index].height - 16).fill(using: .sourceOver)
             }
             if let hoveredIndex, hoveredIndex != selectedIndex, tabs.indices.contains(hoveredIndex) {
                 NSColor.quaternarySystemFill.setFill()
-                Self.tabShape(tabs[hoveredIndex], flare: 0).fill()
+                TabBar.tabShape(in: tabs[hoveredIndex]).fill()
             }
             if let selected {
-                // macOS: the selected tab takes the navigation row's window background, so the two read as one surface.
-                NSColor.windowBackgroundColor.setFill()
-                Self.tabShape(selected, flare: TabBar.flare).fill()
+                let shape = TabBar.tabShape(in: selected)
+                NSColor.tertiarySystemFill.setFill()
+                shape.fill()
                 if let color = Ioc.default.getRequiredService(IResourcesService.self).customColor(for: "TabViewItemHeaderBackgroundSelected") {
                     color.setFill()
-                    Self.tabShape(selected, flare: TabBar.flare).fill()
+                    shape.fill()
                 }
             }
             // macOS: TabView's insertion gap for a tab from another window -> a 2 pt accent bar at the insertion point.
@@ -101,20 +96,6 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
                 NSColor.controlAccentColor.setFill()
                 NSRect(x: x - 1, y: 6, width: 2, height: bounds.height - 12).fill()
             }
-        }
-
-        // TabViewItem.UpdateTabGeometry; with no flare it is the hover fill's top-rounded TabContainer.
-        private static func tabShape(_ rect: NSRect, flare f: CGFloat) -> NSBezierPath {
-            let r = TabBar.cornerRadius
-            let left = rect.minX, right = rect.maxX, top = rect.maxY - TabBar.topGap, bottom = rect.minY
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: left - f, y: bottom))
-            path.appendArc(from: NSPoint(x: left, y: bottom), to: NSPoint(x: left, y: bottom + f), radius: f)
-            path.appendArc(from: NSPoint(x: left, y: top), to: NSPoint(x: right, y: top), radius: r)
-            path.appendArc(from: NSPoint(x: right, y: top), to: NSPoint(x: right, y: bottom), radius: r)
-            path.appendArc(from: NSPoint(x: right, y: bottom), to: NSPoint(x: right + f, y: bottom), radius: f)
-            path.close()
-            return path
         }
     }
 
@@ -155,7 +136,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
                 view.translatesAutoresizingMaskIntoConstraints = false
             }
             // TabViewItemHeaderPadding 8,3,4,3, icon 16 with margin 0,0,10,0, close button 32x24 with margin 4,0,0,0.
-            // macOS: the close button shrinks to 24x20 so its hover fill stays inside the tab below the top gap.
+            // The close button's hover fill fits inside the tab outline.
             NSLayoutConstraint.activate([
                 width,
                 icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -214,8 +195,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
 
         override var acceptsFirstResponder: Bool { true }
         override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
-        override var focusRingMaskBounds: NSRect { bounds }
-        override func drawFocusRingMask() { bounds.fill() }
+        override var focusRingMaskBounds: NSRect { TabBar.tabShape(in: bounds).bounds }
+        override func drawFocusRingMask() { TabBar.tabShape(in: bounds).fill() }
 
         override func keyDown(with event: NSEvent) {
             if event.charactersIgnoringModifiers == " " || event.keyCode == 36 { select?() } else { super.keyDown(with: event) }
@@ -272,8 +253,8 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         stack.orientation = .horizontal
         stack.spacing = 0
         stack.alignment = .height
-        // Room for the selected tab's flares at either end of the strip.
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: Self.flare, bottom: 0, right: Self.flare)
+        // Keep the focus outline clear of the scroll view's edges.
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: Self.stripHorizontalInset, bottom: 0, right: Self.stripHorizontalInset)
         stack.translatesAutoresizingMaskIntoConstraints = false
         for view in [actionsButton, scroll, addButton] {
             content.addSubview(view)
@@ -326,7 +307,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
 
     override func layout() {
         let leading = Self.trafficLightsInset + (actionsWidth?.constant ?? 0)
-        let available = bounds.width - leading - Self.addButtonWidth - Self.dragAreaWidth - 2 * Self.flare
+        let available = bounds.width - leading - Self.addButtonWidth - Self.dragAreaWidth - 2 * Self.stripHorizontalInset
         let tabWidth = Self.equalTabWidth(available: available, count: rows.count)
         for header in rows.values where header.width.constant != tabWidth { header.width.constant = tabWidth }
         super.layout()
@@ -334,7 +315,7 @@ final class TabBar: BaseTabBar, NSMenuDelegate, NSDraggingSource {
         if scrollsToSelection, let current = currentTab, let header = rows[ObjectIdentifier(current)] {
             scrollsToSelection = false
             stack.layoutSubtreeIfNeeded()
-            stack.scrollToVisible(header.frame.insetBy(dx: -Self.flare, dy: 0))
+            stack.scrollToVisible(header.frame.insetBy(dx: -Self.stripHorizontalInset, dy: 0))
         }
     }
 
