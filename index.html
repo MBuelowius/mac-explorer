@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Refiles is a native Mac file manager with tabs, dual panes, file previews, and archive tools.">
+  <title>Refiles — File manager for Mac</title>
+  <link rel="icon" href="refiles.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <span class="brand"><img src="refiles.png" width="46" height="46" alt="">Refiles</span>
+    <a href="#features">Features</a>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="headline">
+      <div class="pitch">
+        <h1 id="headline">Two folders.<br>One window.</h1>
+        <p>Refiles is a native Mac file manager. Work across folders side by side, keep projects open in tabs, and preview files as you browse.</p>
+        <a class="action" href="https://github.com/MBuelowius/refiles">View on GitHub <span aria-hidden="true">↗</span></a>
+        <small>For macOS 26.0 and later</small>
+      </div>
+      <figure>
+        <div class="stage" role="img" aria-label="Illustration of the Field Notes folder beside its Editions folder in Refiles.">
+          <div class="window" aria-hidden="true">
+            <div class="toolbar"><i></i><i></i><i></i><b>Field Notes</b></div>
+            <div class="panes">
+              <div class="pane">
+                <div class="path">Projects / <strong>Field Notes</strong></div>
+                <span class="column">Name</span>
+                <ul>
+                  <li class="folder">Drafts</li>
+                  <li class="folder selected">Editions</li>
+                  <li class="folder">Photographs</li>
+                  <li>Index.md</li>
+                </ul>
+              </div>
+              <div class="pane">
+                <div class="path">Field Notes / <strong>Editions</strong></div>
+                <span class="column">Name</span>
+                <ul>
+                  <li>Coast.pdf</li>
+                  <li>Forest.pdf</li>
+                  <li>Mountain.pdf</li>
+                </ul>
+              </div>
+            </div>
+            <div class="status">4 items<span>3 items</span></div>
+          </div>
+        </div>
+        <figcaption>Dual-pane view · Interface illustration</figcaption>
+      </figure>
+    </section>
+    <section class="features" id="features" aria-labelledby="feature-title">
+      <h2 id="feature-title">Inside Refiles</h2>
+      <dl>
+        <div><dt>Tabs &amp; panes</dt><dd>Keep a folder open in its own tab, or split the window to see two locations at once.</dd></div>
+        <div><dt>File previews</dt><dd>Read a PDF, check an image, or skim Markdown in the preview pane.</dd></div>
+        <div><dt>Archives</dt><dd>Pack a folder into a ZIP or 7z archive, or extract an archive into its own folder.</dd></div>
+        <div><dt>Live Activities</dt><dd>Follow a file operation after switching apps with a native Live Activity on macOS 27.3 or later.</dd></div>
+      </dl>
+    </section>
+  </main>
+  <footer>Refiles <span>Built with Swift and AppKit</span></footer>
+</body>
+</html>

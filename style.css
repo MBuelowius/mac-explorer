@@ -1,0 +1,87 @@
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172a37;
+  background: #fafaf7;
+  --muted: #50606a;
+  --line: #cbd1d1;
+  --blue: #125caa;
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; width: min(1232px, 91%); }
+a { color: inherit; }
+a:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+.masthead, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 20px;
+}
+.masthead { border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 7px; font-size: 24px; font-weight: 670; letter-spacing: -.05em; }
+.masthead a { padding: 8px 0; text-underline-offset: 4px; }
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 64px);
+  padding-block: clamp(60px, 7vw, 104px);
+}
+h1, h2, p, figure, dl, dd { margin: 0; }
+h1, h2 { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-weight: 400; }
+h1 { font-size: clamp(56px, 6.7vw, 100px); line-height: .99; letter-spacing: -.065em; }
+.pitch p { max-width: 39ch; font-size: 18px; line-height: 1.55; margin: 24px 0 28px; color: var(--muted); }
+.action {
+  display: inline-flex; gap: 20px; align-items: center; padding: 13px 18px;
+  background: var(--blue); color: white; border-radius: 6px; font-weight: 600; text-decoration: none;
+}
+.action:hover { background: #104c89; }
+small, figcaption, footer { font-size: 13px; color: var(--muted); }
+small { display: block; margin-top: 12px; }
+.stage {
+  background: #c8dff2; border-radius: 10px; min-height: clamp(300px, 29vw, 410px);
+  display: grid; align-items: center; padding: 7%;
+}
+.window {
+  background: white; border: 1px solid #879dac; border-radius: 9px;
+  overflow: hidden; box-shadow: 0 12px 24px #334a6326;
+  font-size: clamp(11px, 1vw, 14px); color: #37414c;
+}
+.toolbar {
+  display: flex; align-items: center; gap: 5px; position: relative; padding-inline: 12px;
+  height: 38px; background: #edf0f2; border-bottom: 1px solid #c8cfd5;
+}
+.toolbar i { width: 9px; height: 9px; border-radius: 50%; background: #e78378; }
+.toolbar i:nth-child(2) { background: #e5bf62; }
+.toolbar i:nth-child(3) { background: #7ebd8a; }
+.toolbar b { position: absolute; inset-inline: 25%; text-align: center; }
+.panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pane + .pane { border-left: 1px solid #c8cfd5; }
+.path, .column { display: block; padding: 9px 10px; }
+.path { border-bottom: 1px solid #e1e4e6; }
+.column { padding-block: 6px; background: #f5f6f7; color: #59636b; font-size: .9em; }
+ul { list-style: none; margin: 0; padding: 5px 5px 16px; }
+li { display: flex; gap: 8px; align-items: center; padding: 6px; }
+li::before { content: ""; width: 10px; height: 13px; border: 1px solid #939da5; border-radius: 2px; background: #f1f3f5; }
+li.folder::before { width: 15px; height: 12px; border: 0; background: #4a9ee3; clip-path: polygon(0 0, 37% 0, 49% 18%, 100% 18%, 100% 100%, 0 100%); }
+.selected { color: #fff; background: #2868ae; border-radius: 4px; }
+.selected.folder::before { background: #c8e8ff; }
+.status { display: grid; grid-template-columns: 1fr 1fr; padding-block: 6px; text-indent: 10px; border-top: 1px solid #d5dadf; background: #f6f7f8; }
+figcaption { margin-top: 9px; }
+.features { display: grid; grid-template-columns: 1fr 2fr; gap: 24px; padding-block: 42px 60px; border-top: 1px solid var(--line); }
+h2 { font-size: clamp(35px, 4vw, 58px); letter-spacing: -.05em; line-height: 1.1; }
+dl > div { display: grid; grid-template-columns: minmax(125px, .7fr) 1.5fr; gap: 18px; padding-block: 18px; border-bottom: 1px solid var(--line); }
+dl > div:first-child { padding-top: 6px; }
+dt { font-weight: 650; }
+dd { line-height: 1.5; max-width: 48ch; color: var(--muted); }
+footer { border-top: 1px solid var(--line); }
+@media (max-width: 780px) {
+  .intro, .features { grid-template-columns: 1fr; }
+  .intro { padding-block: 45px; gap: 34px; }
+  .stage { min-height: 290px; }
+  .features { padding-block: 32px 42px; }
+}
+@media (max-width: 450px) {
+  .stage { padding: 16px 9px; min-height: 248px; }
+  dl > div { grid-template-columns: 1fr; gap: 6px; }
+}
